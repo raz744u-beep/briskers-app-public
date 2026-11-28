@@ -142,7 +142,7 @@ class LocalFinancialCache {
       return rows.whereType<Map>()
           .map((row) => Map<String,dynamic>.from(row)).toList();
     } catch (_) {
-      if (strict) rethrow;
+      if (strict) throw const FormatException('Unreadable saved payment receipts.');
       return const [];
     }
   }

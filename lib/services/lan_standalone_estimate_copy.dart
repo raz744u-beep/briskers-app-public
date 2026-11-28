@@ -261,9 +261,14 @@ class LanStandaloneEstimateCopy {
         ids.every((id) => id is String && id.trim().isNotEmpty);
   }
 
-  Future<Set<String>> _invoicesWithReceipts(String business) async {
+  Future<Set<String>?> _invoicesWithReceipts(String business) async {
     final cache = financial.LocalFinancialCache(database: db);
-    final receipts = await cache.loadInvoiceReceipts(business);
+    final List<Map<String, dynamic>> receipts;
+    try {
+      receipts = await cache.loadInvoiceReceipts(business, strict: true);
+    } on FormatException {
+      return null;
+    }
     final income = await cache.loadTransactions(
       business,
       direction: 'income',
@@ -304,7 +309,9 @@ class LanStandaloneEstimateCopy {
     if (cursor == null || cursor < 0) return null;
     final blocked = await _blocked(business);
     if (kind == 'invoice') {
-      blocked.addAll(await _invoicesWithReceipts(business));
+      final receipts = await _invoicesWithReceipts(business);
+      if (receipts == null) return null;
+      blocked.addAll(receipts);
     }
     final details = await _details(business, kind);
     final docs =
@@ -406,7 +413,9 @@ class LanStandaloneEstimateCopy {
 
     final blocked = await _blocked(business);
     if (kind == 'invoice') {
-      blocked.addAll(await _invoicesWithReceipts(business));
+      final receipts = await _invoicesWithReceipts(business);
+      if (receipts == null) return 0;
+      blocked.addAll(receipts);
     }
     final groups = LanEstimateRepairGroups(db);
     final existingGroups = await groups.read(business);
