@@ -410,14 +410,14 @@ void main() {
     await receiver.customStatement(
       "UPDATE local_jobs SET title='Inspection' WHERE id='linked-job'",
     );
-    expect(await apply(), (customers: 0, vehicles: 0, jobs: 0, estimates: 1, invoices: 1));
+    expect(await apply(), (customers: 0, vehicles: 0, jobs: 0, estimates: 1, invoices: 2));
     final linked = await (receiver.select(receiver.localDocuments)
       ..where((row) => row.id.equals('linked'))).getSingle();
     expect(linked.jobId, 'linked-job');
     expect(await apply(), (customers: 0, vehicles: 0, jobs: 0, estimates: 0, invoices: 0));
     expect(
       (await receiver.select(receiver.localDocuments).get()).map((row) => row.id),
-      unorderedEquals(['eligible', 'existing', 'grouped', 'linked', 'unpaid']),
+      unorderedEquals(['eligible', 'existing', 'grouped', 'linked', 'unpaid', 'with-labor']),
     );
     final raw = await LocalDocumentSqlStore.read(
       receiver,

@@ -1,3 +1,4 @@
+import 'invoice_labor_work_summary.dart';
 import 'dart:convert';
 
 import 'package:cryptography/dart.dart';
@@ -114,6 +115,7 @@ class LanStandaloneEstimateCopy {
               (data['lines'] as List).any(
                 (line) => !const {
                   'part',
+                  'labor',
                   'fee',
                   'discount',
                   'supply',
@@ -221,6 +223,44 @@ class LanStandaloneEstimateCopy {
     );
   }
 
+  Future<bool> _canCopyInvoiceLabor(
+    String business,
+    LocalJob? job,
+    Map<String, dynamic> detail,
+  ) async {
+    if (!(detail['lines'] as List).any(
+      (line) => isInvoiceLaborLine(line as Map),
+    )) {
+      return true;
+    }
+    if (job == null ||
+        !job.isUnassigned ||
+        job.assignedEmployeeId != null ||
+        job.status != 'open') {
+      return false;
+    }
+    final tables = await db
+        .customSelect(
+          "SELECT name FROM sqlite_master WHERE type='table' AND name IN "
+          "('regular_payroll_tasks','regular_payroll_job_lead','local_job_assignments')",
+        )
+        .get();
+    for (final table in tables) {
+      final name = table.read<String>('name');
+      final row = await db
+          .customSelect(
+            'SELECT 1 FROM $name WHERE business_id=? AND job_id=? LIMIT 1',
+            variables: [Variable(business), Variable(job.id)],
+          )
+          .getSingleOrNull();
+      if (row != null) return false;
+    }
+    final lines = (detail['lines'] as List).cast<Map>();
+    final ids = lines.map((line) => line['id']).toSet();
+    return ids.length == lines.length &&
+        ids.every((id) => id is String && id.trim().isNotEmpty);
+  }
+
   Future<Set<String>> _invoicesWithReceipts(String business) async {
     final cache = financial.LocalFinancialCache(database: db);
     final receipts = await cache.loadInvoiceReceipts(business);
@@ -294,7 +334,11 @@ class LanStandaloneEstimateCopy {
       final detail = _detail(details[row.id], row);
       if (detail == null) continue;
       final snapshot = snapshots[row.id];
-      if (kind == 'invoice' && snapshot != null) continue;
+      if (kind == 'invoice' &&
+          (snapshot != null ||
+              !await _canCopyInvoiceLabor(business, jobs[row.jobId], detail))) {
+        continue;
+      }
       final record = {'index': row.toJson(), 'detail': details[row.id]};
       if (row.jobId != null) {
         final fingerprint = _jobFingerprint(jobs[row.jobId], row, detail);
@@ -446,6 +490,10 @@ class LanStandaloneEstimateCopy {
       if (linked &&
           _jobFingerprint(jobs[row.jobId], row, detail) !=
               raw['jobFingerprint']) {
+        continue;
+      }
+      if (kind == 'invoice' &&
+          !await _canCopyInvoiceLabor(business, jobs[row.jobId], detail)) {
         continue;
       }
       final customer = sourceCustomers[row.customerId];
