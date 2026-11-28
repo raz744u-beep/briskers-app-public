@@ -163,32 +163,82 @@ class _LanInventoryPreviewScreenState extends State<LanInventoryPreviewScreen> {
     final difference = _difference;
     final source = _sourceInventory;
     if (code == null || difference == null || source == null) return;
-    final eligible = {
-      for (final item in difference.onlyOnSource)
-        if (_copyKinds.contains(item.kind)) item.identity,
-    };
-    if (eligible.isEmpty) return;
-    final confirmed = await showDialog<bool>(
+    final candidates = difference.onlyOnSource
+        .where((item) => _copyKinds.contains(item.kind))
+        .toList();
+    if (candidates.isEmpty) return;
+    final selected = <String>{};
+    final approved = await showDialog<Set<String>>(
       context: context,
-      builder: (dialog) => AlertDialog(
-        title: const Text('Copy missing records?'),
-        content: const Text(
-          'This can add eligible customers, vehicles, open unassigned jobs, and standalone estimates. Records already saved here stay as they are. '
-          'Review any records this step skips before copying them.',
+      builder: (dialog) => StatefulBuilder(
+        builder: (context, update) => AlertDialog(
+          title: const Text('Choose records to copy'),
+          content: SizedBox(
+            width: 420,
+            height: 360,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Text(
+                  'Select any missing customer, vehicle, or job that the record needs.',
+                ),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton(
+                    onPressed: () => update(() {
+                      if (selected.length == candidates.length) {
+                        selected.clear();
+                      } else {
+                        selected.addAll(
+                          candidates.map((entry) => entry.identity),
+                        );
+                      }
+                    }),
+                    child: Text(
+                      selected.length == candidates.length
+                          ? 'Clear selection'
+                          : 'Select all',
+                    ),
+                  ),
+                ),
+                Expanded(
+                  child: ListView.builder(
+                    itemCount: candidates.length,
+                    itemBuilder: (context, index) {
+                      final entry = candidates[index];
+                      return CheckboxListTile(
+                        value: selected.contains(entry.identity),
+                        title: Text(_recordLabel(entry)),
+                        onChanged: (checked) => update(() {
+                          if (checked == true) {
+                            selected.add(entry.identity);
+                          } else {
+                            selected.remove(entry.identity);
+                          }
+                        }),
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialog),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: selected.isEmpty
+                  ? null
+                  : () => Navigator.pop(dialog, Set<String>.of(selected)),
+              child: Text('Copy selected (${selected.length})'),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialog, false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(dialog, true),
-            child: const Text('Copy to this phone'),
-          ),
-        ],
       ),
     );
-    if (confirmed != true || !mounted) return;
+    if (approved == null || !mounted) return;
     final bundle = await LanInventorySession.fetchRecordCopy(
       code,
       widget.businessId,
@@ -197,11 +247,11 @@ class _LanInventoryPreviewScreenState extends State<LanInventoryPreviewScreen> {
     final result = await LanCustomerVehicleCopy(localDatabase).copyMissing(
       business: widget.businessId,
       bundle: bundle,
-      approvedIdentities: eligible,
+      approvedIdentities: approved,
     );
     if (!mounted) return;
     final remaining =
-        eligible.length -
+        approved.length -
         result.customers -
         result.vehicles -
         result.jobs -
@@ -232,8 +282,23 @@ class _LanInventoryPreviewScreenState extends State<LanInventoryPreviewScreen> {
       offered,
       (key) => LanInventorySession.fetchPhoto(code, business, key),
     );
-    if (mounted) setState(() => _copyResult = 'Copied $copied photo and receipt files.');
+    if (mounted) {
+      setState(() => _copyResult = 'Copied $copied photo and receipt files.');
+    }
   });
+
+  String _recordLabel(LanInventoryEntry entry) {
+    final fields = entry.review;
+    final label =
+        fields['Number'] ??
+        fields['Name'] ??
+        [
+          fields['Year'],
+          fields['Make'],
+          fields['Model'],
+        ].whereType<String>().where((value) => value.isNotEmpty).join(' ');
+    return label.isEmpty ? entry.kind : '${entry.kind} · $label';
+  }
 
   Widget _result(
     String title,
@@ -270,24 +335,11 @@ class _LanInventoryPreviewScreenState extends State<LanInventoryPreviewScreen> {
                   final entry = entries[index];
                   final local = destination[entry.identity];
                   final sourceFields = entry.review;
-                  final label =
-                      sourceFields['Number'] ??
-                      sourceFields['Name'] ??
-                      [
-                            sourceFields['Year'],
-                            sourceFields['Make'],
-                            sourceFields['Model'],
-                          ]
-                          .whereType<String>()
-                          .where((value) => value.isNotEmpty)
-                          .join(' ');
                   final changed = {...sourceFields.keys, ...?local?.review.keys}
                       .where((key) => sourceFields[key] != local?.review[key])
                       .toList();
                   return ExpansionTile(
-                    title: Text(
-                      label.isEmpty ? entry.kind : '${entry.kind} · $label',
-                    ),
+                    title: Text(_recordLabel(entry)),
                     subtitle: local == null
                         ? null
                         : const Text('Source phone and this phone'),
@@ -429,7 +481,7 @@ class _LanInventoryPreviewScreenState extends State<LanInventoryPreviewScreen> {
             ))
               OutlinedButton(
                 onPressed: _busy ? null : _copyMissingRecords,
-                child: const Text('Copy eligible records'),
+                child: const Text('Choose records to copy'),
               ),
             _result(
               'Only on source phone',
