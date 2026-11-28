@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:convert';
 
 import 'package:briskers_app/local/briskers_local_database.dart';
 import 'package:briskers_app/services/lan_job_photo_copy.dart';
@@ -132,6 +133,62 @@ void main() {
       (await receiver.select(receiver.localPreInspectionPhotos).getSingle())
           .localFilePath,
       saved,
+    );
+    for (final db in [source, receiver]) {
+      await db.customStatement(
+        "INSERT INTO local_financial_cache (business_id,cache_key,payload_json) "
+        "VALUES ('shop','transaction_detail_expense',?)",
+        [
+          jsonEncode({
+            'id': 'expense',
+            'business_id': 'shop',
+            'direction': 'expense',
+            'amount': db == receiver ? 42 : 55,
+            'attachments': [
+              {
+                'id': 'receipt',
+                'bucket': 'photos',
+                'key': 'key',
+                'byte_size': 3,
+                if (db == source) 'local_file_path': original.path,
+              },
+            ],
+          }),
+        ],
+      );
+    }
+    final withReceipt = await LanJobPhotoCopy(
+      source,
+      directory: () async => root,
+      cache: _SavedAttachment(original),
+    ).offer('shop');
+    expect(withReceipt, hasLength(3));
+    expect(
+      await copy.copyMissing(
+        'shop',
+        withReceipt.keys.toSet(),
+        (key) => withReceipt[key]!.readAsBytes(),
+      ),
+      1,
+    );
+    final detail = jsonDecode(
+      (await receiver.select(receiver.localFinancialCache).getSingle())
+          .payloadJson,
+    );
+    expect(detail['amount'], 42);
+    expect(
+      await File(
+        detail['attachments'][0]['local_file_path'] as String,
+      ).readAsBytes(),
+      [1, 2, 3],
+    );
+    expect(
+      await copy.copyMissing(
+        'shop',
+        withReceipt.keys.toSet(),
+        (_) async => throw StateError('Unexpected fetch'),
+      ),
+      0,
     );
     expect(await receiver.select(receiver.syncOutbox).get(), isEmpty);
   });

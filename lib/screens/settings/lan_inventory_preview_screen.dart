@@ -232,7 +232,7 @@ class _LanInventoryPreviewScreenState extends State<LanInventoryPreviewScreen> {
       offered,
       (key) => LanInventorySession.fetchPhoto(code, business, key),
     );
-    if (mounted) setState(() => _copyResult = 'Copied $copied job photos.');
+    if (mounted) setState(() => _copyResult = 'Copied $copied photo and receipt files.');
   });
 
   Widget _result(
@@ -346,7 +346,7 @@ class _LanInventoryPreviewScreenState extends State<LanInventoryPreviewScreen> {
           if (offer == null) ...[
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
-              title: const Text('Allow copying records and job photos'),
+              title: const Text('Allow copying records, photos, and receipts'),
               subtitle: const Text(
                 'Use this only on the source phone. The code can read customer contact details on this Wi-Fi session.',
               ),
@@ -422,7 +422,7 @@ class _LanInventoryPreviewScreenState extends State<LanInventoryPreviewScreen> {
           if (difference != null) ...[
             OutlinedButton(
               onPressed: _busy ? null : _copyJobPhotos,
-              child: const Text('Copy missing job photos'),
+              child: const Text('Copy missing job photos and receipts'),
             ),
             if (difference.onlyOnSource.any(
               (item) => _copyKinds.contains(item.kind),

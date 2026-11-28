@@ -7,11 +7,12 @@ import 'package:path_provider/path_provider.dart';
 
 import '../local/briskers_local_database.dart';
 import 'local_attachment_cache.dart';
+import 'local_financial_cache.dart' as financial;
 import 'local_job_deletion_v3.dart';
 import 'local_job_quarantine.dart';
 import 'local_job_retirement.dart';
 
-/// Copies files for existing, synchronized pre-inspection and finding photos.
+/// Copies files for existing, synchronized job photos and expense receipts.
 class LanJobPhotoCopy {
   LanJobPhotoCopy(
     this.db, {
@@ -25,16 +26,23 @@ class LanJobPhotoCopy {
   final Future<Directory> Function() directory;
   static const maxBytes = 8 * 1024 * 1024;
 
-  Future<Map<String, QueryRow>> _photos(String business) async {
+  Future<Map<String, QueryRow>> _photos(
+    String business, {
+    QueryRow? only,
+  }) async {
+    final kind = only?.data['kind'];
+    final id = only?.read<String>('id');
     final blocked = {
       ...await LocalJobRetirement.blockedJobIds(db, business),
       ...await LocalJobDeletionV3.blockedIds(db, business),
       ...await LocalJobQuarantine.blockedJobIds(db, business),
       ...await LocalJobQuarantine.blockedEntityIds(db, business),
     };
-    final rows = await db
-        .customSelect(
-          '''
+    final rows = kind != null
+        ? <QueryRow>[]
+        : await db
+              .customSelect(
+                '''
       SELECT p.id, p.inspection_id, p.attachment_id, i.job_id, j.vehicle_id,
              p.storage_bucket, p.storage_key, p.byte_size, p.local_file_path
       FROM local_pre_inspection_photos p
@@ -44,14 +52,22 @@ class LanJobPhotoCopy {
         AND j.sync_state='synced' AND j.access_scope='full'
         AND p.byte_size BETWEEN 1 AND ?
         AND p.storage_bucket<>'' AND p.storage_key<>''
+        AND (? IS NULL OR p.id=?)
       ORDER BY p.id
     ''',
-          variables: [Variable(business), const Variable(maxBytes)],
-        )
-        .get();
-    final findings = await db
-        .customSelect(
-          '''
+                variables: [
+                  Variable(business),
+                  const Variable(maxBytes),
+                  Variable(id),
+                  Variable(id),
+                ],
+              )
+              .get();
+    final findings = only != null && kind != 'finding'
+        ? <QueryRow>[]
+        : await db
+              .customSelect(
+                '''
       SELECT 'finding' AS kind, p.id, p.finding_id, p.attachment_id,
              f.found_job_id AS job_id, f.repair_job_id, f.vehicle_id,
              p.storage_bucket, p.storage_key, p.byte_size, p.local_file_path
@@ -63,13 +79,22 @@ class LanJobPhotoCopy {
         AND j.sync_state='synced' AND j.access_scope='full'
         AND p.byte_size BETWEEN 1 AND ?
         AND p.storage_bucket<>'' AND p.storage_key<>''
+        AND (? IS NULL OR p.id=?)
       ORDER BY p.id
     ''',
-          variables: [Variable(business), const Variable(maxBytes)],
-        )
-        .get();
+                variables: [
+                  Variable(business),
+                  const Variable(maxBytes),
+                  Variable(id),
+                  Variable(id),
+                ],
+              )
+              .get();
+    final receipts = only == null || kind == 'receipt'
+        ? await _receipts(business, cacheKey: only?.read<String>('cache_key'))
+        : <QueryRow>[];
     return {
-      for (final row in [...rows, ...findings])
+      for (final row in [...rows, ...findings, ...receipts])
         if (![
           'id',
           'inspection_id',
@@ -80,6 +105,89 @@ class LanJobPhotoCopy {
         ].any((column) => blocked.contains(row.data[column])))
           _key(business, row): row,
     };
+  }
+
+  Future<List<QueryRow>> _receipts(String business, {String? cacheKey}) async {
+    const prefix = 'transaction_detail_';
+    final hasDeletions = await db
+        .customSelect(
+          "SELECT 1 FROM sqlite_master WHERE name='local_financial_deletions' AND type='table'",
+        )
+        .getSingleOrNull();
+    final rows = await db
+        .customSelect(
+          "SELECT cache_key,payload_json FROM local_financial_cache c "
+          "WHERE business_id=? AND cache_key GLOB 'transaction_detail_*' "
+          "${cacheKey == null ? '' : 'AND cache_key=? '}"
+          "AND NOT EXISTS (SELECT 1 FROM sync_outbox o WHERE o.business_id=c.business_id "
+          "AND o.entity_id=substr(c.cache_key,${prefix.length + 1}) AND o.state<>'done') "
+          "${hasDeletions == null ? '' : 'AND NOT EXISTS (SELECT 1 FROM local_financial_deletions d '
+                    'WHERE d.business_id=c.business_id AND d.transaction_id=substr(c.cache_key,${prefix.length + 1}))'}",
+          variables: [
+            Variable(business),
+            if (cacheKey != null) Variable(cacheKey),
+          ],
+        )
+        .get();
+    final receipts = <QueryRow>[];
+    for (final row in rows) {
+      final cacheKey = row.read<String>('cache_key');
+      final transactionId = cacheKey.substring(prefix.length);
+      if (transactionId.isEmpty || transactionId.startsWith('local-')) continue;
+      Object? detail;
+      try {
+        detail = jsonDecode(row.read<String>('payload_json'));
+      } on FormatException {
+        continue;
+      }
+      if (detail is! Map<String, dynamic> ||
+          !financial.LocalFinancialCache.matchesTransaction(
+            detail,
+            business,
+            transactionId,
+          ) ||
+          detail['id'] != transactionId ||
+          detail['direction'] != 'expense' ||
+          !const {null, 'synced'}.contains(detail['sync_state']) ||
+          detail['attachments'] is! List) {
+        continue;
+      }
+      for (final (index, raw) in (detail['attachments'] as List).indexed) {
+        if (raw is! Map) continue;
+        final id = raw['attachment_id'] ?? raw['id'];
+        final bucket = raw['bucket'];
+        final key = raw['key'];
+        final size = raw['byte_size'];
+        final localPath = raw['local_file_path'];
+        if (id is! String ||
+            id.isEmpty ||
+            id.startsWith('local-') ||
+            bucket is! String ||
+            bucket.isEmpty ||
+            key is! String ||
+            key.isEmpty ||
+            size is! int ||
+            size < 1 ||
+            size > maxBytes ||
+            !const {null, 'synced'}.contains(raw['upload_state'])) {
+          continue;
+        }
+        receipts.add(
+          QueryRow({
+            'kind': 'receipt',
+            'id': transactionId,
+            'attachment_id': id,
+            'storage_bucket': bucket,
+            'storage_key': key,
+            'byte_size': size,
+            'cache_key': cacheKey,
+            'attachment_index': index,
+            'local_file_path': localPath is String ? localPath : null,
+          }, db),
+        );
+      }
+    }
+    return receipts;
   }
 
   static String _key(String business, QueryRow row) => base64UrlEncode(
@@ -164,7 +272,7 @@ class LanJobPhotoCopy {
           '${folder.path}/photo',
         ).writeAsBytes(bytes, flush: true);
         saved = await db.transaction(() async {
-          final current = (await _photos(business))[key];
+          final current = (await _photos(business, only: candidate))[key];
           if (current == null) return false;
           final previous = current.readNullable<String>('local_file_path');
           if (previous != null &&
@@ -173,7 +281,19 @@ class LanJobPhotoCopy {
             return false;
           }
           final id = current.read<String>('id');
-          if (current.data['kind'] == 'finding') {
+          if (current.data['kind'] == 'receipt') {
+            final index = current.read<int>('attachment_index');
+            await db.customStatement(
+              'UPDATE local_financial_cache SET payload_json=json_set(payload_json,?,?) '
+              'WHERE business_id=? AND cache_key=?',
+              [
+                '\$.attachments[$index].local_file_path',
+                file.path,
+                business,
+                current.read<String>('cache_key'),
+              ],
+            );
+          } else if (current.data['kind'] == 'finding') {
             await (db.update(db.localFindingPhotos)..where(
                   (row) => row.businessId.equals(business) & row.id.equals(id),
                 ))
