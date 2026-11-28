@@ -98,6 +98,15 @@ void main() {
     await cache.saveTransactions('shop', [income]);
     expect(await copy.copyPostedReceipts('shop', [receipt], selected), 0);
     await cache.saveServerConfirmedTransactions('shop', [income]);
+    await cache.saveInvoiceReceipts('shop', [
+      {
+        'receipt_id': 'payment',
+        'invoice_id': 'invoice',
+        'receipt_state': 'posted',
+      },
+    ]);
+    expect(await copy.copyPostedReceipts('shop', [receipt], selected), 0);
+    await cache.saveInvoiceReceipts('shop', []);
     expect(await copy.copyPostedReceipts('shop', [receipt], selected), 1);
     expect(await copy.copyPostedReceipts('shop', [receipt], selected), 0);
     expect(await cache.loadInvoiceReceipts('shop'), [receipt]);

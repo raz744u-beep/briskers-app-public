@@ -115,6 +115,16 @@ class LanFinancialInventory {
           jsonEncode([row['invoice_id'], row['server_payment_id']]),
         );
 
+  static Set<String> _receiptAliases(Map<String, dynamic> row) => {
+    for (final key in [
+      'receipt_id',
+      'server_payment_id',
+      'transaction_id',
+      'operation_id',
+    ])
+      if (row[key] case final String id when id.isNotEmpty) id,
+  };
+
   Future<int> copyPostedReceipts(
     String business,
     List<Map<String, dynamic>> records,
@@ -134,25 +144,21 @@ class LanFinancialInventory {
         )
         .get();
     final pending = {for (final row in queued) row.read<String>('entity_id')};
+    final occupied = {
+      for (final row in [...existing, ...projected]) ..._receiptAliases(row),
+    };
     final copied = <Map<String, dynamic>>[];
     for (final row in records) {
       final identity = receiptIdentity(business, row);
       if (identity == null ||
           !approved.contains(identity) ||
+          (row['business_id'] != null && row['business_id'] != business) ||
           pending.contains(row['invoice_id']) ||
           pending.contains(row['transaction_id'])) {
         continue;
       }
-      if ([...existing, ...projected, ...copied].any(
-        (other) => [
-          'receipt_id',
-          'server_payment_id',
-          'transaction_id',
-          'operation_id',
-        ].any((key) => row[key] != null && row[key] == other[key]),
-      )) {
-        continue;
-      }
+      final aliases = _receiptAliases(row);
+      if (aliases.any(occupied.contains)) continue;
       final matching = income.where(
         (item) =>
             item['id'] == row['transaction_id'] &&
@@ -166,6 +172,7 @@ class LanFinancialInventory {
       );
       if (matching.length != 1) continue;
       copied.add(row);
+      occupied.addAll(aliases);
     }
     if (copied.isNotEmpty) {
       await cache.saveInvoiceReceipts(business, [...existing, ...copied]);
