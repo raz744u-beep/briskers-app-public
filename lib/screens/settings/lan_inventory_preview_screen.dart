@@ -9,6 +9,7 @@ import '../../local/local_database_provider.dart';
 import '../../services/lan_customer_vehicle_copy.dart';
 import '../../services/lan_inventory_session.dart';
 import '../../services/lan_job_photo_copy.dart';
+import '../../services/lan_general_task_copy.dart';
 import '../../services/lan_record_inventory.dart';
 import 'lan_pairing_scanner_screen.dart';
 
@@ -167,76 +168,14 @@ class _LanInventoryPreviewScreenState extends State<LanInventoryPreviewScreen> {
         .where((item) => _copyKinds.contains(item.kind))
         .toList();
     if (candidates.isEmpty) return;
-    final selected = <String>{};
-    final approved = await showDialog<Set<String>>(
-      context: context,
-      builder: (dialog) => StatefulBuilder(
-        builder: (context, update) => AlertDialog(
-          title: const Text('Choose records to copy'),
-          content: SizedBox(
-            width: 420,
-            height: 360,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                const Text(
-                  'Select any missing customer, vehicle, or job that the record needs.',
-                ),
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: TextButton(
-                    onPressed: () => update(() {
-                      if (selected.length == candidates.length) {
-                        selected.clear();
-                      } else {
-                        selected.addAll(
-                          candidates.map((entry) => entry.identity),
-                        );
-                      }
-                    }),
-                    child: Text(
-                      selected.length == candidates.length
-                          ? 'Clear selection'
-                          : 'Select all',
-                    ),
-                  ),
-                ),
-                Expanded(
-                  child: ListView.builder(
-                    itemCount: candidates.length,
-                    itemBuilder: (context, index) {
-                      final entry = candidates[index];
-                      return CheckboxListTile(
-                        value: selected.contains(entry.identity),
-                        title: Text(_recordLabel(entry)),
-                        onChanged: (checked) => update(() {
-                          if (checked == true) {
-                            selected.add(entry.identity);
-                          } else {
-                            selected.remove(entry.identity);
-                          }
-                        }),
-                      );
-                    },
-                  ),
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialog),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: selected.isEmpty
-                  ? null
-                  : () => Navigator.pop(dialog, Set<String>.of(selected)),
-              child: Text('Copy selected (${selected.length})'),
-            ),
-          ],
-        ),
-      ),
+    final approved = await _chooseCopy(
+      title: 'Choose records to copy',
+      instructions:
+          'Select any missing customer, vehicle, or job that the record needs.',
+      candidates: [
+        for (final entry in candidates)
+          MapEntry(entry.identity, _recordLabel(entry)),
+      ],
     );
     if (approved == null || !mounted) return;
     final bundle = await LanInventorySession.fetchRecordCopy(
@@ -266,6 +205,113 @@ class _LanInventoryPreviewScreenState extends State<LanInventoryPreviewScreen> {
     ).read(widget.businessId);
     if (mounted) {
       setState(() => _difference = LanRecordInventory.compare(source, here));
+    }
+  });
+
+  Future<Set<String>?> _chooseCopy({
+    required String title,
+    required String instructions,
+    required List<MapEntry<String, String>> candidates,
+  }) {
+    final selected = <String>{};
+    return showDialog<Set<String>>(
+      context: context,
+      builder: (dialog) => StatefulBuilder(
+        builder: (context, update) => AlertDialog(
+          title: Text(title),
+          content: SizedBox(
+            width: 420,
+            height: 360,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(instructions),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton(
+                    onPressed: () => update(() {
+                      if (selected.length == candidates.length) {
+                        selected.clear();
+                      } else {
+                        selected.addAll(candidates.map((entry) => entry.key));
+                      }
+                    }),
+                    child: Text(
+                      selected.length == candidates.length
+                          ? 'Clear selection'
+                          : 'Select all',
+                    ),
+                  ),
+                ),
+                Expanded(
+                  child: ListView.builder(
+                    itemCount: candidates.length,
+                    itemBuilder: (context, index) {
+                      final entry = candidates[index];
+                      return CheckboxListTile(
+                        value: selected.contains(entry.key),
+                        title: Text(entry.value),
+                        onChanged: (checked) => update(() {
+                          if (checked == true) {
+                            selected.add(entry.key);
+                          } else {
+                            selected.remove(entry.key);
+                          }
+                        }),
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialog),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: selected.isEmpty
+                  ? null
+                  : () => Navigator.pop(dialog, Set<String>.of(selected)),
+              child: Text('Copy selected (${selected.length})'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _copyGeneralTasks() => _run(() async {
+    final code = _comparedCode;
+    if (code == null) return;
+    final business = widget.businessId;
+    final bundle = await LanInventorySession.fetchRecordCopy(code, business);
+    if (!mounted) return;
+    final raw = bundle['generalTasks'] ?? const [];
+    if (raw is! List || raw.any((item) => !LanGeneralTaskCopy.valid(item))) {
+      throw const FormatException('Invalid general task copy.');
+    }
+    final records = raw.cast<Map<String, dynamic>>();
+    if (records.isEmpty) {
+      setState(() => _copyResult = 'The source has no eligible general tasks.');
+      return;
+    }
+    final approved = await _chooseCopy(
+      title: 'Choose general tasks to copy',
+      instructions:
+          'Open general tasks without job links or reminders can be copied to matching employees.',
+      candidates: [
+        for (final row in records)
+          MapEntry(row['operation_id'] as String, row['description'] as String),
+      ],
+    );
+    if (approved == null || !mounted) return;
+    final copied = await LanGeneralTaskCopy(
+      localDatabase,
+    ).copyMissing(business, records, approved);
+    if (mounted) {
+      setState(() => _copyResult = 'Copied $copied general tasks.');
     }
   });
 
@@ -472,6 +518,10 @@ class _LanInventoryPreviewScreenState extends State<LanInventoryPreviewScreen> {
           if (_error case final error?) Text(error),
           if (_copyResult case final result?) Text(result),
           if (difference != null) ...[
+            OutlinedButton(
+              onPressed: _busy ? null : _copyGeneralTasks,
+              child: const Text('Copy general tasks'),
+            ),
             OutlinedButton(
               onPressed: _busy ? null : _copyJobPhotos,
               child: const Text('Copy missing job photos and receipts'),

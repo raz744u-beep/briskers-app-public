@@ -2,6 +2,7 @@ import 'package:drift/drift.dart';
 
 import '../local/briskers_local_database.dart';
 import 'lan_record_inventory.dart';
+import 'lan_general_task_copy.dart';
 import 'lan_standalone_job_copy.dart';
 import 'lan_standalone_estimate_copy.dart';
 
@@ -62,6 +63,7 @@ class LanCustomerVehicleCopy {
           'version': 1,
           'jobs': await LanStandaloneJobCopy(db).share(business),
           'estimates': await LanStandaloneEstimateCopy(db).share(business),
+          'generalTasks': await LanGeneralTaskCopy(db).share(business),
           'cursor': cursor,
           'customers': [
             for (final row in customers)
