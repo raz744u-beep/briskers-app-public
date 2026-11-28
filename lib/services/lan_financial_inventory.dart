@@ -36,7 +36,10 @@ class LanFinancialInventory {
     for (final receipt in payments) {
       final invoice = receipt['invoice_id'];
       final id = receipt['server_payment_id'] ?? receipt['receipt_id'];
-      if (invoice is! String || invoice.isEmpty || id is! String || id.isEmpty) {
+      if (invoice is! String ||
+          invoice.isEmpty ||
+          id is! String ||
+          id.isEmpty) {
         continue;
       }
       final entry = entryFor(business, jsonEncode([invoice, id]), {
@@ -75,6 +78,99 @@ class LanFinancialInventory {
           entryFor(business, id, row, pendingIds.contains(id)),
       ...paymentEntries.values,
     ];
+  });
+
+  static bool _posted(Map<String, dynamic> row) {
+    final amount = num.tryParse('${row['amount']}');
+    return row['receipt_state'] == 'posted' &&
+        amount != null &&
+        amount.isFinite &&
+        amount > 0 &&
+        [
+          'invoice_id',
+          'receipt_id',
+          'transaction_id',
+          'server_payment_id',
+        ].every(
+          (key) =>
+              row[key] is String &&
+              (row[key] as String).isNotEmpty &&
+              !(row[key] as String).startsWith('local-'),
+        );
+  }
+
+  Future<List<Map<String, dynamic>>> sharePostedReceipts(
+    String business,
+  ) async {
+    final cache = financial.LocalFinancialCache(database: db);
+    return (await cache.loadInvoiceReceipts(business)).where(_posted).toList();
+  }
+
+  static String? receiptIdentity(String business, Map<String, dynamic> row) =>
+      !_posted(row)
+      ? null
+      : LanRecordInventory.recordIdentity(
+          business,
+          'payment',
+          jsonEncode([row['invoice_id'], row['server_payment_id']]),
+        );
+
+  Future<int> copyPostedReceipts(
+    String business,
+    List<Map<String, dynamic>> records,
+    Set<String> approved,
+  ) => db.transaction(() async {
+    if (approved.isEmpty) return 0;
+    final cache = financial.LocalFinancialCache(database: db);
+    if (!await cache.hasServerInvoiceReceipts(business)) return 0;
+    final existing = await cache.loadInvoiceReceipts(business);
+    final projected = await InvoicePaymentFeed(database: db).load(business);
+    final income = await cache.loadTransactions(business, direction: 'income');
+    final confirmed = await cache.loadServerConfirmedTransactions(business);
+    final queued = await db
+        .customSelect(
+          "SELECT entity_id FROM sync_outbox WHERE business_id=? AND state<>'done'",
+          variables: [Variable(business)],
+        )
+        .get();
+    final pending = {for (final row in queued) row.read<String>('entity_id')};
+    final copied = <Map<String, dynamic>>[];
+    for (final row in records) {
+      final identity = receiptIdentity(business, row);
+      if (identity == null ||
+          !approved.contains(identity) ||
+          pending.contains(row['invoice_id']) ||
+          pending.contains(row['transaction_id'])) {
+        continue;
+      }
+      if ([...existing, ...projected, ...copied].any(
+        (other) => [
+          'receipt_id',
+          'server_payment_id',
+          'transaction_id',
+          'operation_id',
+        ].any((key) => row[key] != null && row[key] == other[key]),
+      )) {
+        continue;
+      }
+      final matching = income.where(
+        (item) =>
+            item['id'] == row['transaction_id'] &&
+            item['document_id'] == row['invoice_id'] &&
+            item['invoice_payment_id'] == row['server_payment_id'] &&
+            num.tryParse('${item['amount']}') ==
+                num.tryParse('${row['amount']}') &&
+            item['transaction_date'] == row['transaction_date'] &&
+            confirmed[item['id']] ==
+                financial.LocalFinancialCache.serverTransactionSignature(item),
+      );
+      if (matching.length != 1) continue;
+      copied.add(row);
+    }
+    if (copied.isNotEmpty) {
+      await cache.saveInvoiceReceipts(business, [...existing, ...copied]);
+    }
+    return copied.length;
   });
 
   static LanInventoryEntry entryFor(

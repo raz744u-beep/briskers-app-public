@@ -308,7 +308,7 @@ class _LanInventoryPreviewScreenState extends State<LanInventoryPreviewScreen> {
     final difference = LanRecordInventory.compare(source, local);
     if (!mounted) return;
     final missingExpenses = difference.onlyOnSource
-        .where((entry) => entry.kind == 'expense')
+        .where((entry) => entry.kind == 'expense' || entry.kind == 'payment')
         .toList();
     final chooseExpenses = await Navigator.push<bool>(
       context,
@@ -320,7 +320,7 @@ class _LanInventoryPreviewScreenState extends State<LanInventoryPreviewScreen> {
               if (missingExpenses.isNotEmpty)
                 OutlinedButton(
                   onPressed: () => Navigator.pop(context, true),
-                  child: const Text('Choose missing expenses to copy'),
+                  child: const Text('Choose missing expenses or receipts'),
                 ),
 
               _result(
@@ -363,9 +363,17 @@ class _LanInventoryPreviewScreenState extends State<LanInventoryPreviewScreen> {
         offered[entry.identity] = entry.fingerprint;
       }
     }
+    final receipts = (bundle['postedReceipts'] as List? ?? const [])
+        .whereType<Map<String, dynamic>>()
+        .toList();
+    final receiptIds = {
+      for (final receipt in receipts)
+        LanFinancialInventory.receiptIdentity(business, receipt),
+    };
     final candidates = [
       for (final entry in missingExpenses)
-        if (offered[entry.identity] == entry.fingerprint)
+        if (offered[entry.identity] == entry.fingerprint ||
+            receiptIds.contains(entry.identity))
           MapEntry(
             entry.identity,
             "${_recordLabel(entry)} · ${entry.review['Date']} · ${entry.review['Amount']}",
@@ -373,25 +381,28 @@ class _LanInventoryPreviewScreenState extends State<LanInventoryPreviewScreen> {
     ];
     if (candidates.isEmpty) {
       setState(
-        () =>
-            _copyResult = 'No missing expenses have a verified copy available.',
+        () => _copyResult =
+            'No missing expenses or receipts have a verified copy available.',
       );
       return;
     }
     final approved = await _chooseCopy(
-      title: 'Choose expenses to copy',
+      title: 'Choose expenses or receipts',
       instructions:
-          'Only posted standalone expenses with matching account records can be copied.',
+          'Expenses need matching accounts. Receipts need matching posted income on this phone.',
       candidates: candidates,
     );
     if (approved == null || !mounted) return;
     final copied = await LanExpenseCopy(
       localDatabase,
     ).copyMissing(business, raw, approved);
+    final copiedReceipts = await LanFinancialInventory(
+      localDatabase,
+    ).copyPostedReceipts(business, receipts, approved);
     if (mounted) {
       setState(
         () => _copyResult =
-            'Copied $copied expenses. ${approved.length - copied} still need review.',
+            'Copied $copied expenses and $copiedReceipts receipts. ${approved.length - copied - copiedReceipts} still need review.',
       );
     }
   });

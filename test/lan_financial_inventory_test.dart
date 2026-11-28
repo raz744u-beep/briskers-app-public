@@ -71,4 +71,37 @@ void main() {
       );
     },
   );
+  test('copies a posted receipt only for matching confirmed income', () async {
+    final db = BriskersLocalDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+    final cache = financial.LocalFinancialCache(database: db);
+    final copy = LanFinancialInventory(db);
+    final receipt = <String, dynamic>{
+      'invoice_id': 'invoice',
+      'receipt_id': 'receipt',
+      'server_payment_id': 'payment',
+      'transaction_id': 'income',
+      'amount': 25,
+      'receipt_state': 'posted',
+      'transaction_date': '2026-11-28',
+    };
+    final selected = {LanFinancialInventory.receiptIdentity('shop', receipt)!};
+    final income = <String, dynamic>{
+      'id': 'income',
+      'direction': 'income',
+      'document_id': 'invoice',
+      'invoice_payment_id': 'payment',
+      'amount': 25,
+      'transaction_date': '2026-11-28',
+    };
+    await cache.saveInvoiceReceipts('shop', []);
+    await cache.saveTransactions('shop', [income]);
+    expect(await copy.copyPostedReceipts('shop', [receipt], selected), 0);
+    await cache.saveServerConfirmedTransactions('shop', [income]);
+    expect(await copy.copyPostedReceipts('shop', [receipt], selected), 1);
+    expect(await copy.copyPostedReceipts('shop', [receipt], selected), 0);
+    expect(await cache.loadInvoiceReceipts('shop'), [receipt]);
+    expect(await cache.loadTransactions('shop'), [income]);
+    expect(await db.select(db.syncOutbox).get(), isEmpty);
+  });
 }
