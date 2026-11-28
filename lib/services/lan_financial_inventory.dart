@@ -40,11 +40,11 @@ class LanFinancialInventory {
                   id,
                 ) &&
                 const {'expense', 'income'}.contains(row['direction']))
-          _entry(business, id, row, pendingIds.contains(id)),
+          entryFor(business, id, row, pendingIds.contains(id)),
     ];
   });
 
-  static LanInventoryEntry _entry(
+  static LanInventoryEntry entryFor(
     String business,
     String id,
     Map<String, dynamic> row,

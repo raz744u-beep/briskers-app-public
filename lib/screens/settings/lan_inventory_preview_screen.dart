@@ -11,6 +11,7 @@ import '../../services/lan_inventory_session.dart';
 import '../../services/lan_job_photo_copy.dart';
 import '../../services/lan_general_task_copy.dart';
 import '../../services/lan_financial_inventory.dart';
+import '../../services/lan_expense_copy.dart';
 import '../../services/lan_record_inventory.dart';
 import 'lan_pairing_scanner_screen.dart';
 
@@ -299,13 +300,22 @@ class _LanInventoryPreviewScreenState extends State<LanInventoryPreviewScreen> {
     final local = await LanFinancialInventory(localDatabase).read(business);
     final difference = LanRecordInventory.compare(source, local);
     if (!mounted) return;
-    await Navigator.push<void>(
+    final missingExpenses = difference.onlyOnSource
+        .where((entry) => entry.kind == 'expense')
+        .toList();
+    final chooseExpenses = await Navigator.push<bool>(
       context,
       MaterialPageRoute(
         builder: (_) => Scaffold(
           appBar: AppBar(title: const Text('Compare saved transactions')),
           body: ListView(
             children: [
+              if (missingExpenses.isNotEmpty)
+                OutlinedButton(
+                  onPressed: () => Navigator.pop(context, true),
+                  child: const Text('Choose missing expenses to copy'),
+                ),
+
               _result(
                 'Only on source phone',
                 difference.onlyOnSource,
@@ -333,6 +343,50 @@ class _LanInventoryPreviewScreenState extends State<LanInventoryPreviewScreen> {
         ),
       ),
     );
+    if (chooseExpenses != true || !mounted) return;
+    final bundle = await LanInventorySession.fetchRecordCopy(code, business);
+    if (!mounted) return;
+    final raw = bundle['expenses'] ?? const [];
+    if (raw is! List) throw const FormatException('Invalid expense copy.');
+    final offered = <String, String>{};
+    for (final row in raw.whereType<Map<String, dynamic>>()) {
+      final id = row['id'];
+      if (id is String && row['direction'] == 'expense') {
+        final entry = LanFinancialInventory.entryFor(business, id, row, false);
+        offered[entry.identity] = entry.fingerprint;
+      }
+    }
+    final candidates = [
+      for (final entry in missingExpenses)
+        if (offered[entry.identity] == entry.fingerprint)
+          MapEntry(
+            entry.identity,
+            "${_recordLabel(entry)} · ${entry.review['Date']} · ${entry.review['Amount']}",
+          ),
+    ];
+    if (candidates.isEmpty) {
+      setState(
+        () =>
+            _copyResult = 'No missing expenses have a verified copy available.',
+      );
+      return;
+    }
+    final approved = await _chooseCopy(
+      title: 'Choose expenses to copy',
+      instructions:
+          'Only posted standalone expenses with matching account records can be copied.',
+      candidates: candidates,
+    );
+    if (approved == null || !mounted) return;
+    final copied = await LanExpenseCopy(
+      localDatabase,
+    ).copyMissing(business, raw, approved);
+    if (mounted) {
+      setState(
+        () => _copyResult =
+            'Copied $copied expenses. ${approved.length - copied} still need review.',
+      );
+    }
   });
 
   Future<void> _copyGeneralTasks() => _run(() async {
