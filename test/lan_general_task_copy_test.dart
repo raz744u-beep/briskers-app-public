@@ -30,6 +30,19 @@ void main() {
           "VALUES ('shop','employee','Employee',0)",
         );
       }
+      for (final db in [source, receiver]) {
+        await db.customStatement(
+          "INSERT INTO local_jobs (id,business_id,access_scope,title,status) "
+          "VALUES ('job','shop','full','Service','open')",
+        );
+      }
+      await sourceRepo.saveGeneralTask(
+        operation: 'linked-task',
+        employee: 'employee',
+        description: 'Call customer',
+        category: 'Office',
+        job: 'job',
+      );
       final id = await sourceRepo.saveGeneralTask(
         operation: 'supply-order',
         employee: 'employee',
@@ -76,6 +89,28 @@ void main() {
             .customSelect('SELECT * FROM regular_payroll_payments')
             .get(),
         isEmpty,
+      );
+      final linked = await LanGeneralTaskCopy(
+        source,
+      ).share(business, linked: true);
+      expect(linked.single['operation_id'], 'linked-task');
+      await receiver.customStatement(
+        "UPDATE local_jobs SET title='Edited' WHERE id='job'",
+      );
+      expect(await copy.copyMissing(business, linked, {'linked-task'}), 0);
+      await receiver.customStatement(
+        "UPDATE local_jobs SET title='Service' WHERE id='job'",
+      );
+      expect(await copy.copyMissing(business, linked, {'linked-task'}), 1);
+      expect(await copy.copyMissing(business, linked, {'linked-task'}), 0);
+      expect(
+        (await receiver
+                .customSelect(
+                  'SELECT job_id FROM regular_payroll_shop_task_jobs',
+                )
+                .getSingle())
+            .read<String>('job_id'),
+        'job',
       );
       expect(await receiver.select(receiver.syncOutbox).get(), isEmpty);
     },

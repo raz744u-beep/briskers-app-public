@@ -395,8 +395,13 @@ class _LanInventoryPreviewScreenState extends State<LanInventoryPreviewScreen> {
     final business = widget.businessId;
     final bundle = await LanInventorySession.fetchRecordCopy(code, business);
     if (!mounted) return;
-    final raw = bundle['generalTasks'] ?? const [];
-    if (raw is! List || raw.any((item) => !LanGeneralTaskCopy.valid(item))) {
+    final standalone = bundle['generalTasks'] ?? const [];
+    final linked = bundle['linkedGeneralTasks'] ?? const [];
+    if (standalone is! List || linked is! List) {
+      throw const FormatException('Invalid general task copy.');
+    }
+    final raw = [...standalone, ...linked];
+    if (raw.any((item) => !LanGeneralTaskCopy.valid(item))) {
       throw const FormatException('Invalid general task copy.');
     }
     final records = raw.cast<Map<String, dynamic>>();
@@ -407,7 +412,7 @@ class _LanInventoryPreviewScreenState extends State<LanInventoryPreviewScreen> {
     final approved = await _chooseCopy(
       title: 'Choose general tasks to copy',
       instructions:
-          'Open general tasks without job links or reminders can be copied to matching employees.',
+          'Open general tasks can copy to matching employees and jobs. Tasks with reminders are held for review.',
       candidates: [
         for (final row in records)
           MapEntry(row['operation_id'] as String, row['description'] as String),

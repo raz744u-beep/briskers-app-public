@@ -66,6 +66,7 @@ class LanCustomerVehicleCopy {
           'estimates': await LanStandaloneEstimateCopy(db).share(business),
           'expenses': await LanExpenseCopy(db).share(business),
           'generalTasks': await LanGeneralTaskCopy(db).share(business),
+          'linkedGeneralTasks': await LanGeneralTaskCopy(db).share(business, linked: true),
           'cursor': cursor,
           'customers': [
             for (final row in customers)
