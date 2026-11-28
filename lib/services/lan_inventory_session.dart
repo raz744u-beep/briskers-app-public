@@ -191,7 +191,7 @@ class LanInventorySession {
     final route = financial ? '/financial-inventory' : '/inventory';
     final data = await _fetchPayload(code, shop, route, _inventoryLimit);
     final kinds = financial
-        ? const {'expense', 'income'}
+        ? const {'expense', 'income', 'payment'}
         : const {'customer', 'vehicle', 'job', 'estimate', 'invoice'};
     if (data is! List || data.isEmpty || data.first != shop) {
       throw const FormatException('The inventory belongs to a different shop.');

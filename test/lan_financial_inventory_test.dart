@@ -34,6 +34,15 @@ void main() {
       final cache = financial.LocalFinancialCache(database: receiver);
       await cache.saveTransactions('shop', [expense('shared', 40, 'Cash')]);
 
+      await cache.saveInvoiceReceipts('shop', [
+        {
+          'receipt_id': 'payment-1',
+          'invoice_id': 'invoice-1',
+          'amount': 10,
+          'receipt_state': 'posted',
+          'payment_method': 'Cash',
+        },
+      ]);
       final before = await cache.loadTransactions('shop');
       final sourceInventory = await LanFinancialInventory(source).read('shop');
       final receiverInventory = await LanFinancialInventory(
@@ -44,6 +53,8 @@ void main() {
         receiverInventory,
       );
       expect(result.onlyOnSource.single.review['Amount'], '21.00');
+      expect(result.onlyOnDestination.single.kind, 'payment');
+      expect(result.onlyOnDestination.single.review['Method'], 'Cash');
       final changed = result.different.single;
       expect(changed.review['Account'], 'Checking');
       expect(changed.review['Amount'], '42.00');

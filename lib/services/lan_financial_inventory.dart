@@ -5,6 +5,7 @@ import 'package:drift/drift.dart';
 
 import '../local/briskers_local_database.dart';
 import 'lan_record_inventory.dart';
+import 'invoice_payment_feed.dart';
 import 'local_financial_cache.dart' as financial;
 
 /// A shop-scoped view of saved ledger records for comparison only.
@@ -30,6 +31,37 @@ class LanFinancialInventory {
     final pendingIds = {
       for (final row in pendingRows) row.read<String>('entity_id'),
     };
+    final payments = await InvoicePaymentFeed(database: db).load(business);
+    final paymentEntries = <String, LanInventoryEntry>{};
+    for (final receipt in payments) {
+      final invoice = receipt['invoice_id'];
+      final id = receipt['server_payment_id'] ?? receipt['receipt_id'];
+      if (invoice is! String || invoice.isEmpty || id is! String || id.isEmpty) {
+        continue;
+      }
+      final entry = entryFor(business, jsonEncode([invoice, id]), {
+        'direction': 'payment',
+        'counterparty': receipt['customer_name'],
+        'transaction_date': receipt['transaction_date'],
+        'amount': receipt['amount'],
+        'status': receipt['receipt_state'],
+        'document_number': receipt['document_number'],
+        'document_id': invoice,
+        'payment_method': receipt['payment_method'],
+      }, receipt['receipt_state'] != 'posted' || pendingIds.contains(invoice));
+      if (paymentEntries.containsKey(entry.identity)) {
+        paymentEntries[entry.identity] = (
+          kind: entry.kind,
+          identity: entry.identity,
+          fingerprint: entry.fingerprint,
+          pending: true,
+          hasDocumentDetail: entry.hasDocumentDetail,
+          review: entry.review,
+        );
+      } else {
+        paymentEntries[entry.identity] = entry;
+      }
+    }
     return [
       for (final row in records)
         if (row['id'] case final String id
@@ -41,6 +73,7 @@ class LanFinancialInventory {
                 ) &&
                 const {'expense', 'income'}.contains(row['direction']))
           entryFor(business, id, row, pendingIds.contains(id)),
+      ...paymentEntries.values,
     ];
   });
 
@@ -55,11 +88,14 @@ class LanFinancialInventory {
     final fields = {
       'Name': row['counterparty'],
       'Date': row['transaction_date'],
-      'Amount': amount != null && amount.isFinite ? amount.toStringAsFixed(2) : null,
+      'Amount': amount != null && amount.isFinite
+          ? amount.toStringAsFixed(2)
+          : null,
       'Account': row['account'],
       'Category': row['category'],
       'Status': row['status'],
       'Invoice': row['document_number'],
+      if (kind == 'payment') 'Method': row['payment_method'],
     };
     final fingerprint = base64UrlEncode(
       const DartSha256()
