@@ -30,7 +30,7 @@ void main() {
     expect(LanInventorySession.isComparisonCode('192.168.0.25:43210/short'), isFalse);
   });
 
-  test('fetches a job copy bundle from an encrypted Wi-Fi session', () async {
+  test('fetches a job bundle and photo from an encrypted Wi-Fi session', () async {
     final List<InternetAddress> addresses;
     try {
       addresses = await LanInventorySession.addresses();
@@ -55,11 +55,15 @@ void main() {
         ],
       },
     };
+    final root = await Directory.systemTemp.createTemp('lan-session-');
+    addTearDown(() => root.delete(recursive: true));
+    final photo = await File('${root.path}/photo').writeAsBytes([1, 2, 3]);
     final session = await LanInventorySession.offer(
       address: addresses.first,
       business: business,
       inventory: [job],
       recordCopy: bundle,
+      photoFiles: {'photo-key': photo},
     );
     addTearDown(session.close);
 
@@ -69,6 +73,8 @@ void main() {
       await LanInventorySession.fetchRecordCopy(session.code, business),
       bundle,
     );
+    expect(await LanInventorySession.fetchPhotoManifest(session.code, business), {'photo-key'});
+    expect(await LanInventorySession.fetchPhoto(session.code, business, 'photo-key'), [1, 2, 3]);
   });
 
   test('compares stable IDs and separates unverified records from differences', () {

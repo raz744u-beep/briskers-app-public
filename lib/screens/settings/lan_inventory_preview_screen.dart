@@ -8,6 +8,7 @@ import 'package:qr/qr.dart';
 import '../../local/local_database_provider.dart';
 import '../../services/lan_customer_vehicle_copy.dart';
 import '../../services/lan_inventory_session.dart';
+import '../../services/lan_job_photo_copy.dart';
 import '../../services/lan_record_inventory.dart';
 import 'lan_pairing_scanner_screen.dart';
 
@@ -91,11 +92,16 @@ class _LanInventoryPreviewScreenState extends State<LanInventoryPreviewScreen> {
       ),
     );
     if (!mounted) return;
+    final photoFiles = _allowCopy
+        ? await LanJobPhotoCopy(db).offer(widget.businessId)
+        : null;
+    if (!mounted) return;
     final offer = await LanInventorySession.offer(
       address: address,
       business: widget.businessId,
       inventory: inventory,
       recordCopy: recordCopy,
+      photoFiles: photoFiles,
     );
     if (!mounted) {
       await offer.close();
@@ -195,7 +201,11 @@ class _LanInventoryPreviewScreenState extends State<LanInventoryPreviewScreen> {
     );
     if (!mounted) return;
     final remaining =
-        eligible.length - result.customers - result.vehicles - result.jobs - result.estimates;
+        eligible.length -
+        result.customers -
+        result.vehicles -
+        result.jobs -
+        result.estimates;
     setState(() {
       _copyResult =
           'Copied ${result.customers} customers, ${result.vehicles} vehicles, ${result.jobs} jobs, and ${result.estimates} estimates. '
@@ -207,6 +217,22 @@ class _LanInventoryPreviewScreenState extends State<LanInventoryPreviewScreen> {
     if (mounted) {
       setState(() => _difference = LanRecordInventory.compare(source, here));
     }
+  });
+
+  Future<void> _copyJobPhotos() => _run(() async {
+    final code = _comparedCode;
+    if (code == null) return;
+    final business = widget.businessId;
+    final offered = await LanInventorySession.fetchPhotoManifest(
+      code,
+      business,
+    );
+    final copied = await LanJobPhotoCopy(localDatabase).copyMissing(
+      business,
+      offered,
+      (key) => LanInventorySession.fetchPhoto(code, business, key),
+    );
+    if (mounted) setState(() => _copyResult = 'Copied $copied job photos.');
   });
 
   Widget _result(
@@ -320,7 +346,7 @@ class _LanInventoryPreviewScreenState extends State<LanInventoryPreviewScreen> {
           if (offer == null) ...[
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
-              title: const Text('Allow copying eligible records'),
+              title: const Text('Allow copying records and job photos'),
               subtitle: const Text(
                 'Use this only on the source phone. The code can read customer contact details on this Wi-Fi session.',
               ),
@@ -394,6 +420,10 @@ class _LanInventoryPreviewScreenState extends State<LanInventoryPreviewScreen> {
           if (_error case final error?) Text(error),
           if (_copyResult case final result?) Text(result),
           if (difference != null) ...[
+            OutlinedButton(
+              onPressed: _busy ? null : _copyJobPhotos,
+              child: const Text('Copy missing job photos'),
+            ),
             if (difference.onlyOnSource.any(
               (item) => _copyKinds.contains(item.kind),
             ))

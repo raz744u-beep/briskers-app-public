@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'package:cryptography/cryptography.dart';
 
 import 'lan_record_inventory.dart';
+import 'lan_job_photo_copy.dart';
 
 /// The session shares an encrypted inventory and an optional record copy. The connection
 /// code contains the decryption key and is shared separately by the Owner.
@@ -21,7 +22,11 @@ class LanInventorySession {
   static const _inventoryLimit = 4 * 1024 * 1024;
   static const _recordCopyLimit = 16 * 1024 * 1024;
   static List<int> _binding(String shop, String path) => utf8.encode(
-    path == '/inventory' ? shop : '$shop/customer-vehicle-copy-v1',
+    path == '/inventory'
+        ? shop
+        : path == '/customer-vehicle-copy'
+        ? '$shop/customer-vehicle-copy-v1'
+        : '$shop$path',
   );
 
   static bool _private(InternetAddress address) {
@@ -45,6 +50,7 @@ class LanInventorySession {
     required String business,
     required List<LanInventoryEntry> inventory,
     Map<String, dynamic>? recordCopy,
+    Map<String, File>? photoFiles,
   }) async {
     if (!_private(address)) throw StateError('Choose a private Wi-Fi address.');
     final shop = LanRecordInventory.shopFingerprint(business);
@@ -83,14 +89,40 @@ class LanInventorySession {
         '/customer-vehicle-copy',
       );
     }
+    if (photoFiles != null) {
+      final manifest = utf8.encode(jsonEncode(photoFiles.keys.toList()));
+      if (manifest.length > _inventoryLimit) {
+        throw StateError('The photo list is too large for one session.');
+      }
+      payloads['/job-photos'] = await seal(manifest, '/job-photos');
+    }
     final server = await HttpServer.bind(address, 0);
     server.listen((request) async {
       final remote = request.connectionInfo?.remoteAddress;
-      final bytes = payloads[request.uri.path];
-      if (request.method == 'GET' &&
-          bytes != null &&
-          remote != null &&
-          _private(remote)) {
+      final route = request.uri.path;
+      List<int>? bytes;
+      if (request.method == 'GET' && remote != null && _private(remote)) {
+        bytes = payloads[route];
+        if (route.startsWith('/job-photos/')) {
+          final file = photoFiles?[route.substring('/job-photos/'.length)];
+          if (file != null) {
+            try {
+              final length = await file.length();
+              if (length > 0 && length <= LanJobPhotoCopy.maxBytes) {
+                final content = await file
+                    .openRead(0, length)
+                    .fold<List<int>>([], (all, chunk) => all..addAll(chunk));
+                if (content.length == length) {
+                  bytes = await seal(content, route);
+                }
+              }
+            } on FileSystemException {
+              bytes = null;
+            }
+          }
+        }
+      }
+      if (bytes != null) {
         request.response.headers.contentType = ContentType.binary;
         request.response.contentLength = bytes.length;
         request.response.add(bytes);
@@ -123,8 +155,9 @@ class LanInventorySession {
   static ({InternetAddress address, int port, String key}) _parseComparisonCode(
     String code,
   ) {
-    final match = RegExp(r'^([0-9.]+):([0-9]{1,5})/([A-Za-z0-9_-]{43}=)$')
-        .firstMatch(code.trim());
+    final match = RegExp(
+      r'^([0-9.]+):([0-9]{1,5})/([A-Za-z0-9_-]{43}=)$',
+    ).firstMatch(code.trim());
     if (match == null) {
       throw const FormatException('Enter the full comparison code.');
     }
@@ -211,12 +244,44 @@ class LanInventorySession {
     return data;
   }
 
+  static Future<Set<String>> fetchPhotoManifest(
+    String code,
+    String business,
+  ) async {
+    final data = await _fetchPayload(
+      code,
+      LanRecordInventory.shopFingerprint(business),
+      '/job-photos',
+      _inventoryLimit,
+    );
+    if (data is! List || data.any((key) => key is! String)) {
+      throw const FormatException('Invalid job photo list.');
+    }
+    return data.cast<String>().toSet();
+  }
+
+  static Future<List<int>> fetchPhoto(
+    String code,
+    String business,
+    String key,
+  ) async {
+    final data = await _fetchPayload(
+      code,
+      LanRecordInventory.shopFingerprint(business),
+      '/job-photos/$key',
+      LanJobPhotoCopy.maxBytes,
+      binary: true,
+    );
+    return data as List<int>;
+  }
+
   static Future<Object?> _fetchPayload(
     String code,
     String shop,
     String path,
-    int limit,
-  ) async {
+    int limit, {
+    bool binary = false,
+  }) async {
     final (:address, :port, :key) = _parseComparisonCode(code);
     final client = HttpClient()
       ..connectionTimeout = const Duration(seconds: 8)
@@ -233,7 +298,9 @@ class LanInventorySession {
       );
       if (response.statusCode != HttpStatus.ok) {
         throw StateError(
-          path == '/inventory' ? 'The inventory session is unavailable.' : 'The copy session is unavailable. Enable record copying on the source phone and share again.',
+          path == '/inventory'
+              ? 'The inventory session is unavailable.'
+              : 'The copy session is unavailable. Enable record copying on the source phone and share again.',
         );
       }
       final bytes = BytesBuilder(copy: false);
@@ -248,12 +315,14 @@ class LanInventorySession {
       }
       final plain = await _cipher.decrypt(
         SecretBox.fromConcatenation(
-          bytes.takeBytes(), nonceLength: 12, macLength: 16,
+          bytes.takeBytes(),
+          nonceLength: 12,
+          macLength: 16,
         ),
         secretKey: SecretKey(base64Url.decode(key)),
         aad: _binding(shop, path),
       );
-      return jsonDecode(utf8.decode(plain));
+      return binary ? plain : jsonDecode(utf8.decode(plain));
     } finally {
       client.close(force: true);
     }
