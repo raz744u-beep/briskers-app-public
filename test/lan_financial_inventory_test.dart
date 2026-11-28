@@ -1,0 +1,63 @@
+import 'package:briskers_app/local/briskers_local_database.dart';
+import 'package:briskers_app/services/lan_financial_inventory.dart';
+import 'package:briskers_app/services/lan_record_inventory.dart';
+import 'package:briskers_app/services/local_financial_cache.dart' as financial;
+import 'package:drift/native.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+void main() {
+  test(
+    'compares expense accounts and amounts without writing ledger changes',
+    () async {
+      final source = BriskersLocalDatabase(NativeDatabase.memory());
+      final receiver = BriskersLocalDatabase(NativeDatabase.memory());
+      addTearDown(source.close);
+      addTearDown(receiver.close);
+
+      Map<String, dynamic> expense(String id, int amount, String account) => {
+        'id': id,
+        'direction': 'expense',
+        'transaction_date': '2026-11-28',
+        'amount': amount,
+        'account': account,
+        'account_id': account,
+        'counterparty': 'Parts supplier',
+      };
+
+      await financial.LocalFinancialCache(
+        database: source,
+      ).saveTransactions('shop', [
+        expense('shared', 42, 'Checking'),
+        expense('only-source', 21, 'Checking'),
+        expense('local-queued', 55, 'Checking'),
+      ]);
+      final cache = financial.LocalFinancialCache(database: receiver);
+      await cache.saveTransactions('shop', [expense('shared', 40, 'Cash')]);
+
+      final before = await cache.loadTransactions('shop');
+      final sourceInventory = await LanFinancialInventory(source).read('shop');
+      final receiverInventory = await LanFinancialInventory(
+        receiver,
+      ).read('shop');
+      final result = LanRecordInventory.compare(
+        sourceInventory,
+        receiverInventory,
+      );
+      expect(result.onlyOnSource.single.review['Amount'], '21.00');
+      final changed = result.different.single;
+      expect(changed.review['Account'], 'Checking');
+      expect(changed.review['Amount'], '42.00');
+      expect(
+        result.destinationVersions[changed.identity]!.review['Account'],
+        'Cash',
+      );
+      expect(result.unverified.single.review['Amount'], '55.00');
+      expect(await cache.loadTransactions('shop'), before);
+      expect(await receiver.select(receiver.syncOutbox).get(), isEmpty);
+      expect(
+        await LanFinancialInventory(receiver).read('another-shop'),
+        isEmpty,
+      );
+    },
+  );
+}

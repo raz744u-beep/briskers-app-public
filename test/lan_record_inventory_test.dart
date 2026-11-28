@@ -64,11 +64,14 @@ void main() {
       inventory: [job],
       recordCopy: bundle,
       photoFiles: {'photo-key': photo},
+      financialInventory: [entry('expense-key', kind: 'expense')],
     );
     addTearDown(session.close);
 
     final inventory = await LanInventorySession.fetch(session.code, business);
     expect(inventory.single.identity, job.identity);
+    final ledger = await LanInventorySession.fetch(session.code, business, financial: true);
+    expect(ledger.single.identity, 'expense-key');
     expect(
       await LanInventorySession.fetchRecordCopy(session.code, business),
       bundle,

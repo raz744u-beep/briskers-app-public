@@ -51,13 +51,14 @@ class LanInventorySession {
     required List<LanInventoryEntry> inventory,
     Map<String, dynamic>? recordCopy,
     Map<String, File>? photoFiles,
+    List<LanInventoryEntry>? financialInventory,
   }) async {
     if (!_private(address)) throw StateError('Choose a private Wi-Fi address.');
     final shop = LanRecordInventory.shopFingerprint(business);
-    final payload = utf8.encode(
+    List<int> encodeInventory(List<LanInventoryEntry> entries) => utf8.encode(
       jsonEncode([
         shop,
-        for (final item in inventory)
+        for (final item in entries)
           [
             item.kind,
             item.identity,
@@ -68,6 +69,7 @@ class LanInventorySession {
           ],
       ]),
     );
+    final payload = encodeInventory(inventory);
     if (payload.length > _inventoryLimit) {
       throw StateError('This inventory is too large for a preview.');
     }
@@ -79,6 +81,15 @@ class LanInventorySession {
           aad: _binding(shop, path),
         )).concatenation();
     final payloads = {'/inventory': await seal(payload, '/inventory')};
+    if (financialInventory != null) {
+      final financial = encodeInventory(financialInventory);
+      if (financial.length <= _inventoryLimit) {
+        payloads['/financial-inventory'] = await seal(
+          financial,
+          '/financial-inventory',
+        );
+      }
+    }
     if (recordCopy != null) {
       final plain = utf8.encode(jsonEncode(recordCopy));
       if (plain.length > _recordCopyLimit) {
@@ -173,10 +184,15 @@ class LanInventorySession {
 
   static Future<List<LanInventoryEntry>> fetch(
     String code,
-    String business,
-  ) async {
+    String business, {
+    bool financial = false,
+  }) async {
     final shop = LanRecordInventory.shopFingerprint(business);
-    final data = await _fetchPayload(code, shop, '/inventory', _inventoryLimit);
+    final route = financial ? '/financial-inventory' : '/inventory';
+    final data = await _fetchPayload(code, shop, route, _inventoryLimit);
+    final kinds = financial
+        ? const {'expense', 'income'}
+        : const {'customer', 'vehicle', 'job', 'estimate', 'invoice'};
     if (data is! List || data.isEmpty || data.first != shop) {
       throw const FormatException('The inventory belongs to a different shop.');
     }
@@ -184,13 +200,7 @@ class LanInventorySession {
     for (final item in data.skip(1)) {
       if (item is! List ||
           (item.length != 5 && item.length != 6) ||
-          !const {
-            'customer',
-            'vehicle',
-            'job',
-            'estimate',
-            'invoice',
-          }.contains(item[0]) ||
+          !kinds.contains(item[0]) ||
           item[1] is! String ||
           item[2] is! String ||
           item[3] is! bool ||

@@ -10,6 +10,7 @@ import '../../services/lan_customer_vehicle_copy.dart';
 import '../../services/lan_inventory_session.dart';
 import '../../services/lan_job_photo_copy.dart';
 import '../../services/lan_general_task_copy.dart';
+import '../../services/lan_financial_inventory.dart';
 import '../../services/lan_record_inventory.dart';
 import 'lan_pairing_scanner_screen.dart';
 
@@ -96,6 +97,9 @@ class _LanInventoryPreviewScreenState extends State<LanInventoryPreviewScreen> {
     final photoFiles = _allowCopy
         ? await LanJobPhotoCopy(db).offer(widget.businessId)
         : null;
+    final financialInventory = _allowCopy
+        ? await LanFinancialInventory(db).read(widget.businessId)
+        : null;
     if (!mounted) return;
     final offer = await LanInventorySession.offer(
       address: address,
@@ -103,6 +107,7 @@ class _LanInventoryPreviewScreenState extends State<LanInventoryPreviewScreen> {
       inventory: inventory,
       recordCopy: recordCopy,
       photoFiles: photoFiles,
+      financialInventory: financialInventory,
     );
     if (!mounted) {
       await offer.close();
@@ -282,6 +287,54 @@ class _LanInventoryPreviewScreenState extends State<LanInventoryPreviewScreen> {
     );
   }
 
+  Future<void> _compareFinances() => _run(() async {
+    final code = _comparedCode;
+    if (code == null) return;
+    final business = widget.businessId;
+    final source = await LanInventorySession.fetch(
+      code,
+      business,
+      financial: true,
+    );
+    final local = await LanFinancialInventory(localDatabase).read(business);
+    final difference = LanRecordInventory.compare(source, local);
+    if (!mounted) return;
+    await Navigator.push<void>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => Scaffold(
+          appBar: AppBar(title: const Text('Compare saved transactions')),
+          body: ListView(
+            children: [
+              _result(
+                'Only on source phone',
+                difference.onlyOnSource,
+                showRecords: true,
+              ),
+              _result(
+                'Only on this phone',
+                difference.onlyOnDestination,
+                showRecords: true,
+              ),
+              _result(
+                'Different on both phones',
+                difference.different,
+                showRecords: true,
+                destination: difference.destinationVersions,
+              ),
+              _result(
+                'Needs verification',
+                difference.unverified,
+                showRecords: true,
+                destination: difference.destinationVersions,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  });
+
   Future<void> _copyGeneralTasks() => _run(() async {
     final code = _comparedCode;
     if (code == null) return;
@@ -446,7 +499,7 @@ class _LanInventoryPreviewScreenState extends State<LanInventoryPreviewScreen> {
               contentPadding: EdgeInsets.zero,
               title: const Text('Allow copying records, photos, and receipts'),
               subtitle: const Text(
-                'Use this only on the source phone. The code can read customer contact details on this Wi-Fi session.',
+                'Use this only on the source phone. The code gives access to customer contact and saved transaction details during this Wi-Fi session.',
               ),
               value: _allowCopy,
               onChanged: _busy
@@ -518,6 +571,10 @@ class _LanInventoryPreviewScreenState extends State<LanInventoryPreviewScreen> {
           if (_error case final error?) Text(error),
           if (_copyResult case final result?) Text(result),
           if (difference != null) ...[
+            OutlinedButton(
+              onPressed: _busy ? null : _compareFinances,
+              child: const Text('Compare saved transactions'),
+            ),
             OutlinedButton(
               onPressed: _busy ? null : _copyGeneralTasks,
               child: const Text('Copy general tasks'),
