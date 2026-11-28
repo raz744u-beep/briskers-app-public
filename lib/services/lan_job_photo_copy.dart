@@ -10,7 +10,7 @@ import 'local_job_deletion_v3.dart';
 import 'local_job_quarantine.dart';
 import 'local_job_retirement.dart';
 
-/// Copies files for existing, synchronized pre-inspection photos.
+/// Copies files for existing, synchronized pre-inspection and finding photos.
 class LanJobPhotoCopy {
   LanJobPhotoCopy(this.db, {Future<Directory> Function()? directory})
     : directory = directory ?? getApplicationSupportDirectory;
@@ -43,14 +43,35 @@ class LanJobPhotoCopy {
           variables: [Variable(business), const Variable(maxBytes)],
         )
         .get();
+    final findings = await db
+        .customSelect(
+          '''
+      SELECT 'finding' AS kind, p.id, p.finding_id, p.attachment_id,
+             f.found_job_id AS job_id, f.repair_job_id, f.vehicle_id,
+             p.storage_bucket, p.storage_key, p.byte_size, p.local_file_path
+      FROM local_finding_photos p
+      JOIN local_findings f ON f.id=p.finding_id AND f.business_id=p.business_id
+      JOIN local_jobs j ON j.id=f.found_job_id AND j.business_id=f.business_id
+        AND j.vehicle_id=f.vehicle_id
+      WHERE p.business_id=? AND p.upload_state='synced' AND f.sync_state='synced'
+        AND j.sync_state='synced' AND j.access_scope='full'
+        AND p.byte_size BETWEEN 1 AND ?
+        AND p.storage_bucket<>'' AND p.storage_key<>''
+      ORDER BY p.id
+    ''',
+          variables: [Variable(business), const Variable(maxBytes)],
+        )
+        .get();
     return {
-      for (final row in rows)
+      for (final row in [...rows, ...findings])
         if (![
           'id',
           'inspection_id',
+          'finding_id',
+          'repair_job_id',
           'attachment_id',
           'job_id',
-        ].any((column) => blocked.contains(row.read<String>(column))))
+        ].any((column) => blocked.contains(row.data[column])))
           _key(business, row): row,
     };
   }
@@ -132,16 +153,24 @@ class LanJobPhotoCopy {
               await File(previous).exists()) {
             return false;
           }
-          await (db.update(db.localPreInspectionPhotos)..where(
-                (row) =>
-                    row.businessId.equals(business) &
-                    row.id.equals(current.read<String>('id')),
-              ))
-              .write(
-                LocalPreInspectionPhotosCompanion(
-                  localFilePath: Value(file.path),
-                ),
-              );
+          final id = current.read<String>('id');
+          if (current.data['kind'] == 'finding') {
+            await (db.update(db.localFindingPhotos)..where(
+                  (row) => row.businessId.equals(business) & row.id.equals(id),
+                ))
+                .write(
+                  LocalFindingPhotosCompanion(localFilePath: Value(file.path)),
+                );
+          } else {
+            await (db.update(db.localPreInspectionPhotos)..where(
+                  (row) => row.businessId.equals(business) & row.id.equals(id),
+                ))
+                .write(
+                  LocalPreInspectionPhotosCompanion(
+                    localFilePath: Value(file.path),
+                  ),
+                );
+          }
           return true;
         });
         if (saved) copied++;

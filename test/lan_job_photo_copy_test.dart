@@ -68,6 +68,57 @@ void main() {
       ),
       0,
     );
+    for (final db in [source, receiver]) {
+      await db.customStatement(
+        "UPDATE local_jobs SET vehicle_id='car' WHERE id='job'",
+      );
+      await db.customStatement(
+        "INSERT INTO local_findings (id,business_id,vehicle_id,found_job_id,body,status) "
+        "VALUES ('finding','shop','car','job','Brake wear','unresolved')",
+      );
+      await db.customStatement(
+        "INSERT INTO local_finding_photos "
+        "(id,business_id,finding_id,attachment_id,storage_bucket,storage_key,byte_size,local_file_path) "
+        "VALUES ('photo','shop','finding','attachment','photos','key',3,?)",
+        [db == source ? original.path : null],
+      );
+    }
+    final withFinding = await LanJobPhotoCopy(
+      source,
+      directory: () async => root,
+    ).offer('shop');
+    expect(withFinding, hasLength(2));
+    await receiver.customStatement(
+      "UPDATE local_findings SET repair_job_id='different-job' WHERE id='finding'",
+    );
+    expect(
+      await copy.copyMissing(
+        'shop',
+        withFinding.keys.toSet(),
+        (_) async => throw StateError('Unexpected fetch'),
+      ),
+      0,
+    );
+    await receiver.customStatement(
+      "UPDATE local_findings SET repair_job_id=NULL WHERE id='finding'",
+    );
+    expect(
+      await copy.copyMissing(
+        'shop',
+        withFinding.keys.toSet(),
+        (key) => withFinding[key]!.readAsBytes(),
+      ),
+      1,
+    );
+    final findingPhoto = await receiver
+        .select(receiver.localFindingPhotos)
+        .getSingle();
+    expect(await File(findingPhoto.localFilePath!).readAsBytes(), [1, 2, 3]);
+    expect(
+      (await receiver.select(receiver.localPreInspectionPhotos).getSingle())
+          .localFilePath,
+      saved,
+    );
     expect(await receiver.select(receiver.syncOutbox).get(), isEmpty);
   });
 }
