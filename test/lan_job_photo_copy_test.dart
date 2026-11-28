@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:briskers_app/local/briskers_local_database.dart';
 import 'package:briskers_app/services/lan_job_photo_copy.dart';
 import 'package:briskers_app/services/local_attachment_cache.dart';
+import 'package:briskers_app/services/local_financial_cache.dart' as financial;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -189,6 +190,23 @@ void main() {
         (_) async => throw StateError('Unexpected fetch'),
       ),
       0,
+    );
+    final expenseCache = financial.LocalFinancialCache(database: receiver);
+    await expenseCache.saveTransactionDetail('shop', 'expense', {
+      'id': 'expense',
+      'direction': 'expense',
+      'amount': 42,
+      'attachments': [
+        {'id': 'receipt', 'bucket': 'photos', 'key': 'key', 'byte_size': 3},
+      ],
+    });
+    final refreshed = await expenseCache.loadTransactionDetail(
+      'shop',
+      'expense',
+    );
+    expect(
+      refreshed!['attachments'][0]['local_file_path'],
+      detail['attachments'][0]['local_file_path'],
     );
     expect(await receiver.select(receiver.syncOutbox).get(), isEmpty);
   });
