@@ -405,12 +405,16 @@ class _LanInventoryPreviewScreenState extends State<LanInventoryPreviewScreen> {
       candidates: candidates,
     );
     if (approved == null || !mounted) return;
-    final copied = await LanExpenseCopy(
-      localDatabase,
-    ).copyMissing(business, raw, approved);
-    final copiedReceipts = await LanFinancialInventory(
-      localDatabase,
-    ).copyPostedReceipts(business, receipts, approved);
+    final db = localDatabase;
+    final (copied, copiedReceipts) = await db.transaction(() async {
+      final expenses = await LanExpenseCopy(
+        db,
+      ).copyMissing(business, raw, approved);
+      final payments = await LanFinancialInventory(
+        db,
+      ).copyPostedReceipts(business, receipts, approved);
+      return (expenses, payments);
+    });
     if (mounted) {
       setState(
         () => _copyResult =

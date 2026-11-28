@@ -131,13 +131,20 @@ class LocalFinancialCache {
   Future<bool> hasServerInvoiceReceipts(String businessId) async =>
       await _load(businessId, _invoiceReceiptsKey) != null;
 
-  Future<List<Map<String,dynamic>>> loadInvoiceReceipts(String businessId) async {
+  Future<List<Map<String,dynamic>>> loadInvoiceReceipts(String businessId, {bool strict = false}) async {
     final raw = await _load(businessId, _invoiceReceiptsKey);
-    if (raw == null || raw.isEmpty) return const [];
+    if (raw == null) return const [];
     try {
-      return (jsonDecode(raw) as List).whereType<Map>()
+      final rows = jsonDecode(raw) as List;
+      if (strict && rows.any((row) => row is! Map<String, dynamic>)) {
+        throw const FormatException('Unreadable saved payment receipts.');
+      }
+      return rows.whereType<Map>()
           .map((row) => Map<String,dynamic>.from(row)).toList();
-    } catch (_) { return const []; }
+    } catch (_) {
+      if (strict) rethrow;
+      return const [];
+    }
   }
 
 

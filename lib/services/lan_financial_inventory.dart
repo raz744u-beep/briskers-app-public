@@ -142,10 +142,12 @@ class LanFinancialInventory {
     List<Map<String, dynamic>> records,
     Set<String> approved,
   ) => db.transaction(() async {
-    if (approved.isEmpty) return 0;
+    if (!records.any((row) => approved.contains(receiptIdentity(business, row)))) {
+      return 0;
+    }
     final cache = financial.LocalFinancialCache(database: db);
     if (!await cache.hasServerInvoiceReceipts(business)) return 0;
-    final existing = await cache.loadInvoiceReceipts(business);
+    final existing = await cache.loadInvoiceReceipts(business, strict: true);
     final projected = await InvoicePaymentFeed(database: db).load(business);
     final income = await cache.loadTransactions(business, direction: 'income');
     final confirmed = await cache.loadServerConfirmedTransactions(business);

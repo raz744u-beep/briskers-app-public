@@ -118,6 +118,21 @@ void main() {
     expect(await copy.copyPostedReceipts('shop', [receipt], selected), 0);
     expect(await cache.loadInvoiceReceipts('shop'), [receipt]);
     expect(await cache.loadTransactions('shop'), [income]);
+    await db.customStatement(
+      "UPDATE local_financial_cache SET payload_json='broken' "
+      "WHERE business_id='shop' AND cache_key='invoice_receipts_v1'",
+    );
+    await expectLater(
+      copy.copyPostedReceipts('shop', [receipt], selected),
+      throwsFormatException,
+    );
+    final saved = await db
+        .customSelect(
+          "SELECT payload_json FROM local_financial_cache "
+          "WHERE business_id='shop' AND cache_key='invoice_receipts_v1'",
+        )
+        .getSingle();
+    expect(saved.read<String>('payload_json'), 'broken');
     expect(await db.select(db.syncOutbox).get(), isEmpty);
   });
 }
