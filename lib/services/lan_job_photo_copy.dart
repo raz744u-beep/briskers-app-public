@@ -6,16 +6,22 @@ import 'package:drift/drift.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../local/briskers_local_database.dart';
+import 'local_attachment_cache.dart';
 import 'local_job_deletion_v3.dart';
 import 'local_job_quarantine.dart';
 import 'local_job_retirement.dart';
 
 /// Copies files for existing, synchronized pre-inspection and finding photos.
 class LanJobPhotoCopy {
-  LanJobPhotoCopy(this.db, {Future<Directory> Function()? directory})
-    : directory = directory ?? getApplicationSupportDirectory;
+  LanJobPhotoCopy(
+    this.db, {
+    Future<Directory> Function()? directory,
+    LocalAttachmentCache? cache,
+  }) : directory = directory ?? getApplicationSupportDirectory,
+       _cache = cache ?? LocalAttachmentCache();
 
   final BriskersLocalDatabase db;
+  final LocalAttachmentCache _cache;
   final Future<Directory> Function() directory;
   static const maxBytes = 8 * 1024 * 1024;
 
@@ -96,23 +102,36 @@ class LanJobPhotoCopy {
     final photos = await _photos(business);
     final files = <String, File>{};
     for (final entry in photos.entries) {
-      final name = entry.value.readNullable<String>('local_file_path');
-      if (name == null ||
-          name.isEmpty ||
-          !name.startsWith('${support.path}${Platform.pathSeparator}')) {
-        continue;
+      final row = entry.value;
+      final name = row.readNullable<String>('local_file_path');
+      File? file;
+      if (name != null &&
+          name.startsWith('${support.path}${Platform.pathSeparator}')) {
+        file = await _shareable(File(name), root, row);
       }
-      try {
-        final file = File(await File(name).resolveSymbolicLinks());
-        if (file.path.startsWith('$root${Platform.pathSeparator}') &&
-            await file.length() == entry.value.read<int>('byte_size')) {
-          files[entry.key] = file;
-        }
-      } on FileSystemException {
-        continue;
+      if (file == null) {
+        final cached = await _cache.existing(
+          row.read<String>('storage_bucket'),
+          row.read<String>('storage_key'),
+        );
+        if (cached != null) file = await _shareable(cached, root, row);
       }
+      if (file != null) files[entry.key] = file;
     }
     return files;
+  }
+
+  Future<File?> _shareable(File candidate, String root, QueryRow row) async {
+    try {
+      final file = File(await candidate.resolveSymbolicLinks());
+      if (file.path.startsWith('$root${Platform.pathSeparator}') &&
+          await file.length() == row.read<int>('byte_size')) {
+        return file;
+      }
+    } on FileSystemException {
+      return null;
+    }
+    return null;
   }
 
   Future<int> copyMissing(

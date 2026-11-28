@@ -2,8 +2,18 @@ import 'dart:io';
 
 import 'package:briskers_app/local/briskers_local_database.dart';
 import 'package:briskers_app/services/lan_job_photo_copy.dart';
+import 'package:briskers_app/services/local_attachment_cache.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+class _SavedAttachment extends LocalAttachmentCache {
+  _SavedAttachment(this.file);
+  final File file;
+
+  @override
+  Future<File?> existing(String bucket, String key) async =>
+      bucket == 'photos' && key == 'key' ? file : null;
+}
 
 void main() {
   test('retries an incomplete photo and preserves the saved copy', () async {
@@ -83,9 +93,13 @@ void main() {
         [db == source ? original.path : null],
       );
     }
+    await source.customStatement(
+      "UPDATE local_finding_photos SET local_file_path=NULL WHERE id='photo'",
+    );
     final withFinding = await LanJobPhotoCopy(
       source,
       directory: () async => root,
+      cache: _SavedAttachment(original),
     ).offer('shop');
     expect(withFinding, hasLength(2));
     await receiver.customStatement(
