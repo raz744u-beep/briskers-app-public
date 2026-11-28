@@ -14,6 +14,7 @@ import 'local_job_deletion_v3.dart';
 import 'local_job_retirement.dart';
 import 'local_job_quarantine.dart';
 import 'local_number_allocator.dart';
+import 'local_financial_cache.dart' as financial;
 import 'recovery_commit_store.dart';
 
 /// A standalone, unconverted estimate can move with its complete saved detail.
@@ -34,14 +35,24 @@ class LanStandaloneEstimateCopy {
     return row?.lastServerCursor;
   }
 
-  static int? _number(Object? value) {
+  static int? _number(Object? value, String kind) {
+    if (kind == 'invoice') {
+      final digits =
+          value?.toString().trim().toUpperCase().replaceFirst(
+            RegExp(r'^(?:I-|MB-)'),
+            '',
+          ) ??
+          '';
+      return RegExp(r'^\d+$').hasMatch(digits) ? int.tryParse(digits) : null;
+    }
     final number = LocalEstimateNumber.existing(value);
     return number == null ? null : int.parse(number.substring(2));
   }
 
-  static bool _eligible(LocalDocument row, String business) =>
+  static bool _eligible(LocalDocument row, String business, String kind) =>
       row.businessId == business &&
-      row.kind == 'estimate' &&
+      row.kind == kind &&
+      (kind == 'estimate' || (row.status == 'open' && row.jobId != null)) &&
       row.syncState == 'synced' &&
       row.id.isNotEmpty &&
       !row.id.startsWith('local-') &&
@@ -50,7 +61,7 @@ class LanStandaloneEstimateCopy {
       row.closedAt == null &&
       const {'draft', 'open'}.contains(row.status) &&
       const {null, 'draft', 'open'}.contains(row.displayStatusCode) &&
-      _number(row.documentNumber) != null;
+      (_number(row.documentNumber, kind) ?? 0) > 0;
 
   static Map<String, dynamic>? _detail(String? raw, LocalDocument row) {
     if (raw == null) return null;
@@ -70,7 +81,8 @@ class LanStandaloneEstimateCopy {
             'open',
           }.contains(data['display_status_code']) ||
           (row.rowVersion != null && data['row_version'] != row.rowVersion) ||
-          _number(data['document_number']) != _number(row.documentNumber) ||
+          _number(data['document_number'], row.kind) !=
+              _number(row.documentNumber, row.kind) ||
           data['converted'] == true ||
           data['converted_invoice_id'] != null ||
           data['_local_draft'] == true ||
@@ -88,6 +100,26 @@ class LanStandaloneEstimateCopy {
           (data['lines'] as List).any(
             (line) => line is! Map<String, dynamic>,
           )) {
+        return null;
+      }
+      if (row.kind == 'invoice' &&
+          (num.tryParse('${data['paid_amount']}') != 0 ||
+              num.tryParse('${data['pending_payment']}') != 0 ||
+              data['payments'] is! List ||
+              (data['payments'] as List).isNotEmpty ||
+              data['converted_from_estimate_id'] != null ||
+              data['estimate_id'] != null ||
+              data['claim_number'] != null ||
+              num.tryParse('${data['total_amount']}') != row.total ||
+              (data['lines'] as List).any(
+                (line) => !const {
+                  'part',
+                  'fee',
+                  'discount',
+                  'supply',
+                  'shop_supplies',
+                }.contains(line['line_kind']),
+              ))) {
         return null;
       }
       return data;
@@ -136,14 +168,14 @@ class LanStandaloneEstimateCopy {
     };
   }
 
-  Future<Map<String, String?>> _details(String business) async {
+  Future<Map<String, String?>> _details(String business, String kind) async {
     final prefix = LocalDocumentDetailCache.key(business, '');
     final rows = await db
         .customSelect(
           "SELECT d.id, c.payload_json FROM local_documents d "
           "JOIN local_document_details c ON c.cache_key=? || d.id "
-          "WHERE d.business_id=? AND d.kind='estimate'",
-          variables: [Variable(prefix), Variable(business)],
+          "WHERE d.business_id=? AND d.kind=?",
+          variables: [Variable(prefix), Variable(business), Variable(kind)],
         )
         .get();
     return {
@@ -189,21 +221,61 @@ class LanStandaloneEstimateCopy {
     );
   }
 
-  Future<Map<String, dynamic>?> share(String business) async {
+  Future<Set<String>> _invoicesWithReceipts(String business) async {
+    final cache = financial.LocalFinancialCache(database: db);
+    final receipts = await cache.loadInvoiceReceipts(business);
+    final income = await cache.loadTransactions(
+      business,
+      direction: 'income',
+      includeCachedDetails: true,
+    );
+    final tables = await db
+        .customSelect(
+          "SELECT name FROM sqlite_master WHERE type='table' AND name IN "
+          "('local_estimate_conversion_evidence','local_invoice_closures',"
+          "'local_invoice_closed_receipts','local_finalized_invoice_income','invoice_finalization_intents_v1')",
+        )
+        .get();
+    final blocked = <String>{};
+    for (final table in tables) {
+      final name = table.read<String>('name');
+      final ids = await db
+          .customSelect(
+            'SELECT DISTINCT invoice_id FROM $name WHERE business_id=?',
+            variables: [Variable(business)],
+          )
+          .get();
+      blocked.addAll(ids.map((row) => row.read<String>('invoice_id')));
+    }
+    return {
+      ...blocked,
+      for (final row in receipts)
+        if (row['invoice_id'] case final String id) id,
+      for (final row in income)
+        if (row['document_id'] case final String id) id,
+    };
+  }
+
+  Future<Map<String, dynamic>?> share(
+    String business, {
+    String kind = 'estimate',
+  }) async {
     final cursor = await _cursor(business);
     if (cursor == null || cursor < 0) return null;
     final blocked = await _blocked(business);
-    final details = await _details(business);
+    if (kind == 'invoice') {
+      blocked.addAll(await _invoicesWithReceipts(business));
+    }
+    final details = await _details(business, kind);
     final docs =
         await (db.select(db.localDocuments)..where(
-              (row) =>
-                  row.businessId.equals(business) & row.kind.equals('estimate'),
+              (row) => row.businessId.equals(business) & row.kind.equals(kind),
             ))
             .get();
     final counts = <int?, int>{};
     for (final row in docs) {
       counts.update(
-        _number(row.documentNumber),
+        _number(row.documentNumber, kind),
         (count) => count + 1,
         ifAbsent: () => 1,
       );
@@ -214,14 +286,15 @@ class LanStandaloneEstimateCopy {
     final linkedRecords = <Map<String, Object?>>[];
     final jobs = await _matchingJobs(business);
     for (final row in docs) {
-      if (!_eligible(row, business) ||
+      if (!_eligible(row, business, kind) ||
           blocked.contains(row.id) ||
-          counts[_number(row.documentNumber)] != 1) {
+          counts[_number(row.documentNumber, kind)] != 1) {
         continue;
       }
       final detail = _detail(details[row.id], row);
       if (detail == null) continue;
       final snapshot = snapshots[row.id];
+      if (kind == 'invoice' && snapshot != null) continue;
       final record = {'index': row.toJson(), 'detail': details[row.id]};
       if (row.jobId != null) {
         final fingerprint = _jobFingerprint(jobs[row.jobId], row, detail);
@@ -264,6 +337,7 @@ class LanStandaloneEstimateCopy {
     required Map<String, List<LocalCustomerVehicle>> sourceLinks,
     required Set<String> queuedIds,
     required Set<String> approvedIdentities,
+    String kind = 'estimate',
   }) async {
     if (bundle == null) return 0;
     if (bundle is! Map<String, dynamic> ||
@@ -287,6 +361,9 @@ class LanStandaloneEstimateCopy {
     }
 
     final blocked = await _blocked(business);
+    if (kind == 'invoice') {
+      blocked.addAll(await _invoicesWithReceipts(business));
+    }
     final groups = LanEstimateRepairGroups(db);
     final existingGroups = await groups.read(business);
     final prefix = LocalDocumentDetailCache.key(business, '');
@@ -306,7 +383,7 @@ class LanStandaloneEstimateCopy {
     };
     final numbers = await LocalNumberAllocator(
       db,
-    ).occupiedNumbers(business, 'estimate');
+    ).occupiedNumbers(business, kind);
     final ids = <String>{};
     final sourceNumbers = <int>{};
     var copied = 0;
@@ -326,11 +403,16 @@ class LanStandaloneEstimateCopy {
       final row = LocalDocument.fromJson(raw['index'] as Map<String, dynamic>);
       final serialized = raw['detail'] as String;
       final detail = _detail(serialized, row);
-      if (!_eligible(row, business) || detail == null || !ids.add(row.id)) {
+      if (!_eligible(row, business, kind) ||
+          detail == null ||
+          !ids.add(row.id)) {
         throw const FormatException('Invalid or duplicate LAN estimate.');
       }
       final snapshot = raw['repairGroups'];
       final hasGroups = grouped || (linked && raw.containsKey('repairGroups'));
+      if (kind == 'invoice' && (hasGroups || !linked)) {
+        throw const FormatException('Invalid LAN unpaid invoice.');
+      }
       if (hasGroups
           ? !LanEstimateRepairGroups.isComplete(
               snapshot,
@@ -343,13 +425,13 @@ class LanStandaloneEstimateCopy {
           (linked && raw['jobFingerprint'] is! String)) {
         throw const FormatException('Invalid LAN estimate job link.');
       }
-      final number = _number(row.documentNumber)!;
+      final number = _number(row.documentNumber, kind)!;
       if (!sourceNumbers.add(number)) {
         throw const FormatException('Duplicate LAN estimate number.');
       }
       final key = LocalDocumentDetailCache.key(business, row.id);
       if (!approvedIdentities.contains(
-            LanRecordInventory.recordIdentity(business, 'estimate', row.id),
+            LanRecordInventory.recordIdentity(business, kind, row.id),
           ) ||
           blocked.contains(row.id) ||
           existing.contains(row.id) ||

@@ -71,7 +71,7 @@ void main() {
       bundle: bundle,
       approvedIdentities: approval,
     );
-    expect(result, (customers: 1, vehicles: 1, jobs: 0, estimates: 0));
+    expect(result, (customers: 1, vehicles: 1, jobs: 0, estimates: 0, invoices: 0));
     final customers = {
       for (final row in await receiver.select(receiver.localCustomers).get())
         row.id: row.displayName,
@@ -97,7 +97,7 @@ void main() {
         bundle: bundle,
         approvedIdentities: approval,
       ),
-      (customers: 0, vehicles: 0, jobs: 0, estimates: 0),
+      (customers: 0, vehicles: 0, jobs: 0, estimates: 0, invoices: 0),
     );
   });
 
@@ -172,7 +172,7 @@ void main() {
         jsonEncode(await LanCustomerVehicleCopy(sender).share(shop)),
       ) as Map<String, dynamic>;
       final copy = LanCustomerVehicleCopy(receiver);
-      Future<({int customers, int vehicles, int jobs, int estimates})> apply() =>
+      Future<({int customers, int vehicles, int jobs, int estimates, int invoices})> apply() =>
           copy.copyMissing(
             business: shop,
             bundle: bundle,
@@ -192,7 +192,7 @@ void main() {
       await receiver.customStatement(
         "UPDATE local_sync_states SET last_server_cursor=41 WHERE business_id='shop' AND scope='jobs'",
       );
-      expect(await apply(), (customers: 0, vehicles: 0, jobs: 0, estimates: 0));
+      expect(await apply(), (customers: 0, vehicles: 0, jobs: 0, estimates: 0, invoices: 0));
       await receiver.customStatement(
         "UPDATE local_sync_states SET last_server_cursor=40 WHERE business_id='shop' AND scope='jobs'",
       );
@@ -225,8 +225,8 @@ void main() {
         ),
         throwsFormatException,
       );
-      expect(await apply(), (customers: 0, vehicles: 0, jobs: 3, estimates: 0));
-      expect(await apply(), (customers: 0, vehicles: 0, jobs: 0, estimates: 0));
+      expect(await apply(), (customers: 0, vehicles: 0, jobs: 3, estimates: 0, invoices: 0));
+      expect(await apply(), (customers: 0, vehicles: 0, jobs: 0, estimates: 0, invoices: 0));
       final saved = await receiver.select(receiver.localJobs).get();
       expect(
         saved.map((job) => job.id),
@@ -317,6 +317,29 @@ void main() {
       }
     }
 
+    Future<void> seedInvoice(String id, String number, String lineKind) async {
+      await sender.customStatement(
+        "INSERT INTO local_documents (id,business_id,customer_id,kind,document_number,status,total,row_version,job_id) "
+        "VALUES (?,'shop','customer','invoice',?,'open',145,2,'linked-job')",
+        [id, number],
+      );
+      await LocalDocumentSqlStore.write(
+        sender, LocalDocumentDetailCache.key(shop, id), jsonEncode({
+          'id': id, 'kind': 'invoice', 'customer_id': 'customer', 'job_id': 'linked-job',
+          'document_number': number, 'status': 'open', 'row_version': 2,
+          'paid_amount': 0, 'pending_payment': 0, 'payments': [], 'total_amount': 145,
+          'lines': [{'id': 'line', 'line_kind': lineKind, 'name': 'Part'}],
+        }),
+      );
+    }
+    await seedInvoice('unpaid', '101', 'part');
+    await seedInvoice('with-labor', '102', 'labor');
+    await seedInvoice('with-receipt', '103', 'part');
+    await receiver.customStatement(
+      "INSERT INTO local_financial_cache (business_id,cache_key,payload_json) "
+      "VALUES ('shop','invoice_receipts_v1',?)",
+      [jsonEncode([{'invoice_id': 'with-receipt'}])],
+    );
     await seedEstimate(sender, 'eligible', 'E-81');
     await seedEstimate(sender, 'number-conflict', 'E-82');
     await seedEstimate(sender, 'list-only', 'E-83', withDetail: false);
@@ -345,7 +368,7 @@ void main() {
       jsonEncode(await LanCustomerVehicleCopy(sender).share(shop)),
     ) as Map<String, dynamic>;
     final copy = LanCustomerVehicleCopy(receiver);
-    Future<({int customers, int vehicles, int jobs, int estimates})> apply() =>
+    Future<({int customers, int vehicles, int jobs, int estimates, int invoices})> apply() =>
         copy.copyMissing(
           business: shop,
           bundle: bundle,
@@ -355,6 +378,8 @@ void main() {
               'orphaned-member', 'receiver-has-groups', 'linked',
             ])
               identity('estimate', id),
+            for (final id in ['unpaid', 'with-labor', 'with-receipt'])
+              identity('invoice', id),
           },
         );
 
@@ -381,18 +406,18 @@ void main() {
     await receiver.customStatement(
       "UPDATE local_jobs SET title='Receiver edit' WHERE id='linked-job'",
     );
-    expect(await apply(), (customers: 0, vehicles: 0, jobs: 0, estimates: 2));
+    expect(await apply(), (customers: 0, vehicles: 0, jobs: 0, estimates: 2, invoices: 0));
     await receiver.customStatement(
       "UPDATE local_jobs SET title='Inspection' WHERE id='linked-job'",
     );
-    expect(await apply(), (customers: 0, vehicles: 0, jobs: 0, estimates: 1));
+    expect(await apply(), (customers: 0, vehicles: 0, jobs: 0, estimates: 1, invoices: 1));
     final linked = await (receiver.select(receiver.localDocuments)
       ..where((row) => row.id.equals('linked'))).getSingle();
     expect(linked.jobId, 'linked-job');
-    expect(await apply(), (customers: 0, vehicles: 0, jobs: 0, estimates: 0));
+    expect(await apply(), (customers: 0, vehicles: 0, jobs: 0, estimates: 0, invoices: 0));
     expect(
       (await receiver.select(receiver.localDocuments).get()).map((row) => row.id),
-      unorderedEquals(['eligible', 'existing', 'grouped', 'linked']),
+      unorderedEquals(['eligible', 'existing', 'grouped', 'linked', 'unpaid']),
     );
     final raw = await LocalDocumentSqlStore.read(
       receiver,

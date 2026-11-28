@@ -64,9 +64,14 @@ class LanCustomerVehicleCopy {
           'version': 1,
           'jobs': await LanStandaloneJobCopy(db).share(business),
           'estimates': await LanStandaloneEstimateCopy(db).share(business),
+          'invoices': await LanStandaloneEstimateCopy(
+            db,
+          ).share(business, kind: 'invoice'),
           'expenses': await LanExpenseCopy(db).share(business),
           'generalTasks': await LanGeneralTaskCopy(db).share(business),
-          'linkedGeneralTasks': await LanGeneralTaskCopy(db).share(business, linked: true),
+          'linkedGeneralTasks': await LanGeneralTaskCopy(
+            db,
+          ).share(business, linked: true),
           'cursor': cursor,
           'customers': [
             for (final row in customers)
@@ -83,7 +88,8 @@ class LanCustomerVehicleCopy {
         };
       });
 
-  Future<({int customers, int vehicles, int jobs, int estimates})> copyMissing({
+  Future<({int customers, int vehicles, int jobs, int estimates, int invoices})>
+  copyMissing({
     required String business,
     required Map<String, dynamic> bundle,
     required Set<String> approvedIdentities,
@@ -244,9 +250,20 @@ class LanCustomerVehicleCopy {
       queuedIds: queued,
       approvedIdentities: approvedIdentities,
     );
+    final copiedInvoices = await LanStandaloneEstimateCopy(db).copyMissing(
+      business: business,
+      bundle: bundle['invoices'],
+      sourceCustomers: sourceCustomers,
+      sourceVehicles: sourceVehicles,
+      sourceLinks: linksByVehicle,
+      queuedIds: queued,
+      approvedIdentities: approvedIdentities,
+      kind: 'invoice',
+    );
     return (
       jobs: copiedJobs,
       estimates: copiedEstimates,
+      invoices: copiedInvoices,
       customers: customerCandidates.length,
       vehicles: vehicleCandidates.length,
     );

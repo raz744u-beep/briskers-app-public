@@ -163,7 +163,13 @@ class _LanInventoryPreviewScreenState extends State<LanInventoryPreviewScreen> {
     }
   });
 
-  static const _copyKinds = {'customer', 'vehicle', 'job', 'estimate'};
+  static const _copyKinds = {
+    'customer',
+    'vehicle',
+    'job',
+    'estimate',
+    'invoice',
+  };
 
   Future<void> _copyMissingRecords() => _run(() async {
     final code = _comparedCode;
@@ -200,10 +206,11 @@ class _LanInventoryPreviewScreenState extends State<LanInventoryPreviewScreen> {
         result.customers -
         result.vehicles -
         result.jobs -
-        result.estimates;
+        result.estimates -
+        result.invoices;
     setState(() {
       _copyResult =
-          'Copied ${result.customers} customers, ${result.vehicles} vehicles, ${result.jobs} jobs, and ${result.estimates} estimates. '
+          'Copied ${result.customers} customers, ${result.vehicles} vehicles, ${result.jobs} jobs, ${result.estimates} estimates, and ${result.invoices} invoices. '
           '$remaining copy candidates still need review.';
     });
     final here = await LanRecordInventory(
