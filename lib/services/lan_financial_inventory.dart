@@ -34,24 +34,12 @@ class LanFinancialInventory {
     final payments = await InvoicePaymentFeed(database: db).load(business);
     final paymentEntries = <String, LanInventoryEntry>{};
     for (final receipt in payments) {
-      final invoice = receipt['invoice_id'];
-      final id = receipt['server_payment_id'] ?? receipt['receipt_id'];
-      if (invoice is! String ||
-          invoice.isEmpty ||
-          id is! String ||
-          id.isEmpty) {
-        continue;
-      }
-      final entry = entryFor(business, jsonEncode([invoice, id]), {
-        'direction': 'payment',
-        'counterparty': receipt['customer_name'],
-        'transaction_date': receipt['transaction_date'],
-        'amount': receipt['amount'],
-        'status': receipt['receipt_state'],
-        'document_number': receipt['document_number'],
-        'document_id': invoice,
-        'payment_method': receipt['payment_method'],
-      }, receipt['receipt_state'] != 'posted' || pendingIds.contains(invoice));
+      final entry = receiptEntry(
+        business,
+        receipt,
+        pendingIds.contains(receipt['invoice_id']),
+      );
+      if (entry == null) continue;
       if (paymentEntries.containsKey(entry.identity)) {
         paymentEntries[entry.identity] = (
           kind: entry.kind,
@@ -79,6 +67,30 @@ class LanFinancialInventory {
       ...paymentEntries.values,
     ];
   });
+
+  static LanInventoryEntry? receiptEntry(
+    String business,
+    Map<String, dynamic> receipt,
+    bool queued,
+  ) {
+    final invoice = receipt['invoice_id'];
+    final id = receipt['server_payment_id'] ?? receipt['receipt_id'];
+    if (invoice is! String || invoice.isEmpty || id is! String || id.isEmpty) {
+      return null;
+    }
+    return entryFor(business, jsonEncode([invoice, id]), {
+      'direction': 'payment',
+      'counterparty': receipt['customer_name'],
+      'transaction_date': receipt['transaction_date'],
+      'amount': receipt['amount'],
+      'status': receipt['receipt_state'],
+      'document_number': receipt['document_number'],
+      'document_id': invoice,
+      'invoice_payment_id': receipt['server_payment_id'],
+      'receipt_transaction_id': receipt['transaction_id'],
+      'payment_method': receipt['payment_method'],
+    }, receipt['receipt_state'] != 'posted' || queued);
+  }
 
   static bool _posted(Map<String, dynamic> row) {
     final amount = num.tryParse('${row['amount']}');
@@ -213,6 +225,7 @@ class LanFinancialInventory {
                   'job_id',
                   'document_id',
                   'invoice_payment_id',
+                  if (kind == 'payment') 'receipt_transaction_id',
                   'payroll_operation_id',
                 ])
                   row[key],

@@ -363,8 +363,20 @@ class _LanInventoryPreviewScreenState extends State<LanInventoryPreviewScreen> {
         offered[entry.identity] = entry.fingerprint;
       }
     }
+    final previews = {
+      for (final entry in missingExpenses)
+        if (entry.kind == 'payment') entry.identity: entry.fingerprint,
+    };
     final receipts = (bundle['postedReceipts'] as List? ?? const [])
         .whereType<Map<String, dynamic>>()
+        .where((receipt) {
+          final entry = LanFinancialInventory.receiptEntry(
+            business,
+            receipt,
+            false,
+          );
+          return entry != null && previews[entry.identity] == entry.fingerprint;
+        })
         .toList();
     final receiptIds = {
       for (final receipt in receipts)

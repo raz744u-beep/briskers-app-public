@@ -85,6 +85,13 @@ void main() {
       'receipt_state': 'posted',
       'transaction_date': '2026-11-28',
     };
+    final preview = LanFinancialInventory.receiptEntry('shop', receipt, false)!;
+    final changed = LanFinancialInventory.receiptEntry('shop', {
+      ...receipt,
+      'transaction_id': 'other-income',
+    }, false)!;
+    expect(changed.identity, preview.identity);
+    expect(changed.fingerprint, isNot(preview.fingerprint));
     final selected = {LanFinancialInventory.receiptIdentity('shop', receipt)!};
     final income = <String, dynamic>{
       'id': 'income',
