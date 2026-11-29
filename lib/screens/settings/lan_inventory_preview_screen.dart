@@ -13,6 +13,7 @@ import '../../services/lan_general_task_copy.dart';
 import '../../services/lan_financial_inventory.dart';
 import '../../services/lan_expense_copy.dart';
 import '../../services/lan_record_inventory.dart';
+import '../payroll/owner_payroll_connection.dart';
 import 'lan_pairing_scanner_screen.dart';
 
 class LanInventoryPreviewScreen extends StatefulWidget {
@@ -659,6 +660,12 @@ class _LanInventoryPreviewScreenState extends State<LanInventoryPreviewScreen> {
           FilledButton(
             onPressed: _busy ? null : _compare,
             child: const Text('Compare records'),
+          ),
+          OutlinedButton(
+            onPressed: _busy
+                ? null
+                : () => showOwnerPayrollConnection(context, widget.businessId),
+            child: const Text('Sync service tasks and payroll'),
           ),
           if (_busy) const LinearProgressIndicator(),
           if (_error case final error?) Text(error),

@@ -69,6 +69,11 @@ class PayrollOwnerLan {
       '(business TEXT NOT NULL,peer TEXT NOT NULL,operation TEXT NOT NULL,'
       'direction TEXT NOT NULL,page INTEGER NOT NULL,body TEXT NOT NULL,'
       'PRIMARY KEY(business,peer,operation,direction,page))');
+    await database.customStatement(
+      "DELETE FROM payroll_owner_pages_v2 WHERE business=? AND operation GLOB 'history-[0-9]*' "
+      'AND CAST(substr(operation,9) AS INTEGER)<?',
+      [lease.business, DateTime.now().subtract(const Duration(days: 1)).microsecondsSinceEpoch],
+    );
   }
   Future<int> listen(InternetAddress address, {int port = 45873}) async {
     if (_server != null) return this.port;
@@ -269,6 +274,9 @@ class PayrollOwnerLan {
   }
   Future<Map<String, dynamic>> _publish(String device, String op, String body) async {
     final chunks = _chunks(body);
+    if (chunks.isEmpty || chunks.length > 4096) {
+      throw const PayrollPending('Payroll history exceeds the Wi-Fi transfer limit.');
+    }
     return database.transaction(() async {
       for (var i = 0; i < chunks.length; i++) { await _page(device, op, 'out', i, chunks[i]); }
       return {'count': chunks.length, 'digest': await PayrollOwnerLease.digest(body)};
@@ -307,6 +315,28 @@ class PayrollOwnerLan {
         return {'body': rows.single.data['body']};
       case 'tasks':
         return _publish(device, op, await ledger.export());
+      case 'history-done':
+        if (!op.startsWith('history-')) throw StateError('Invalid history request.');
+        await _clearHistoryPages(device, op);
+        return {'ok': true};
+      case 'exchange-history':
+        return lease.serial(() async {
+          if ((await lease.state())?['status'] != 'active') {
+            return {'review': 'Reconnect to the current Owner payroll ledger.'};
+          }
+          final incoming = await _assemble(device, op, 'in', message['count'] as int);
+          if (await PayrollOwnerLease.digest(incoming) != message['digest']) {
+            throw StateError('Payroll history digest differs.');
+          }
+          try {
+            return await database.transaction(() async {
+              await ledger.mergeSnapshot(incoming, canonical: false);
+              return _publish(device, op, await ledger.export());
+            });
+          } on PayrollPending catch (error) {
+            return {'review': error.message};
+          }
+        });
       case 'read':
         if (current?['status'] != 'active') throw const PayrollPending('Reconnect to the current payroll ledger.');
         return _publish(device, op, await ledger.export());
@@ -453,6 +483,77 @@ class PayrollOwnerLan {
     }
     throw const PayrollPending('Payment pending: reconnect to the current Owner payroll ledger over shop Wi-Fi.');
   }
+  Future<void> _clearHistoryPages(String device, String operation) =>
+      database.customStatement(
+        'DELETE FROM payroll_owner_pages_v2 WHERE business=? AND peer=? AND operation=?',
+        [lease.business, device, operation],
+      );
+
+  /// Explicit shop Wi-Fi refresh. Task progress can go to the current holder,
+  /// while payroll history travels from that holder without moving the lease.
+  Future<void> syncHistory(LocalOwnerGrant grant) async {
+    grant.assertValid(lease.business, actor);
+    await prepare();
+    final current = await lease.state();
+    final active = current?['status'] == 'active';
+    final paired = await peers();
+    if (paired.isEmpty) {
+      throw const PayrollPending('Connect to your other Owner device first.');
+    }
+    final snapshot = active ? null : await ledger.export();
+    final chunks = snapshot == null ? const <String>[] : _chunks(snapshot);
+    if (chunks.length > 4096) {
+      throw const PayrollPending('This payroll history is too large for one Wi-Fi transfer.');
+    }
+    final digest = snapshot == null ? null : await PayrollOwnerLease.digest(snapshot);
+    String? review;
+    for (final peer in paired) {
+      final operation = 'history-${DateTime.now().microsecondsSinceEpoch}';
+      final String downloaded;
+      try {
+        if (snapshot != null) {
+          for (var i = 0; i < chunks.length; i++) {
+            grant.assertValid(lease.business, actor);
+            await _call(peer, {'command': 'upload', 'operation': operation,
+              'page': i, 'body': chunks[i]});
+          }
+        }
+        final result = await _call(peer, {
+          'command': active ? 'tasks' : 'exchange-history',
+          'operation': operation,
+          if (snapshot != null) ...{'count': chunks.length, 'digest': digest},
+        });
+        if (result['review'] case final String message) {
+          review = message;
+          continue;
+        }
+        downloaded = await _download(peer, operation, result);
+      } on Exception {
+        continue;
+      }
+      await lease.serial(() async {
+        grant.assertValid(lease.business, actor);
+        final latest = await lease.state();
+        if (current?['status'] != latest?['status'] ||
+            current?['operation'] != latest?['operation']) {
+          throw const PayrollPending('Payroll authority changed during sync. Retry to get the current history.');
+        }
+        await ledger.mergeSnapshot(downloaded, canonical: !active);
+      });
+      final device = (peer['server'] == lease.identity.deviceId
+          ? peer['client'] : peer['server']) as String;
+      await _clearHistoryPages(device, operation);
+      try {
+        await _call(peer, {'command': 'history-done', 'operation': operation});
+      } on Exception {
+        // The local commit is complete even if the peer disconnects after it.
+      }
+      return;
+    }
+    throw PayrollPending(review ??
+        'Could not sync task and payroll history. Check the Owner connection and retry.');
+  }
+
   Future<PayrollOwnerProof> acquire(LocalOwnerGrant grant, String paymentOperation) async {
     await prepare();
     try { await lease.migrate(grant); } on PayrollPending { /* A connected Owner can transfer its lease. */ }
