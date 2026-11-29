@@ -264,7 +264,9 @@ class LanStandaloneEstimateCopy {
     final tables = await db
         .customSelect(
           "SELECT name FROM sqlite_master WHERE type='table' AND name IN "
-          "('regular_payroll_tasks','regular_payroll_job_lead','local_job_assignments')",
+          "('regular_payroll_tasks','regular_payroll_job_lead',"
+          "'regular_payroll_shop_task_jobs','local_job_assignments',"
+          "'local_job_task_activity_v1','local_job_status_intent_v1')",
         )
         .get();
     for (final table in tables) {
