@@ -233,46 +233,91 @@ class _LanInventoryPageState extends State<_LanInventoryPage> {
     final difference = _difference;
     final source = _sourceInventory;
     if (code == null || difference == null || source == null) return;
-    final candidates = difference.onlyOnSource
-        .where((item) => _copyKinds.contains(item.kind))
-        .toList();
-    if (candidates.isEmpty) return;
-    final approved = await _chooseCopy(
-      title: 'Choose records to copy',
-      instructions:
-          'Select any missing customer, vehicle, or job that the record needs.',
-      candidates: [
-        for (final entry in candidates)
-          MapEntry(entry.identity, _recordLabel(entry)),
-      ],
-    );
-    if (approved == null || !mounted) return;
     final bundle = await LanInventorySession.fetchRecordCopy(
       code,
       widget.businessId,
     );
     if (!mounted) return;
-    final result = await LanCustomerVehicleCopy(localDatabase).copyMissing(
+    final missing = {
+      for (final entry in difference.onlyOnSource) entry.identity,
+    };
+    final sourceById = {for (final entry in source) entry.identity: entry};
+    final histories = LanCustomerVehicleCopy.historiesIn(bundle);
+    final reviewIds = {
+      for (final row in [...difference.different, ...difference.unverified])
+        row.identity,
+    };
+    final candidates = <MapEntry<String, String>>[];
+    final heldCustomers = <String>{};
+    for (final entry in histories.entries) {
+      final group = entry.value;
+      if (!group.members.any(missing.contains)) continue;
+      final counts = <String, int>{};
+      for (final id in group.members) {
+        final kind = sourceById[id]?.kind;
+        if (kind == null || kind == 'customer') continue;
+        counts.update(kind, (count) => count + 1, ifAbsent: () => 1);
+      }
+      final review = [
+        ...group.review,
+        if (group.members.any((id) => !sourceById.containsKey(id)))
+          'A linked record is unavailable on the source phone.',
+        if (group.members.any(reviewIds.contains))
+          'A linked record differs or needs verification.',
+      ];
+      final evidence = [
+        if (counts.isNotEmpty)
+          counts.entries
+              .map(
+                (item) =>
+                    '${item.value} ${item.key}${item.value == 1 ? '' : 's'}',
+              )
+              .join(' · '),
+        ...review,
+      ];
+      if (review.isNotEmpty) heldCustomers.add(entry.key);
+      candidates.add(MapEntry(entry.key, [group.name, ...evidence].join('\n')));
+    }
+    if (candidates.isEmpty) {
+      setState(
+        () => _copyResult =
+            'There are no missing records linked to a customer in this comparison.',
+      );
+      return;
+    }
+    candidates.sort(
+      (a, b) => a.value.toLowerCase().compareTo(b.value.toLowerCase()),
+    );
+    final approved = await _chooseCopy(
+      title: 'Choose customer histories',
+      instructions: 'Select a customer to copy their linked records together.',
+      candidates: candidates,
+      unavailable: heldCustomers,
+    );
+    if (approved == null || !mounted) return;
+    final results = await LanCustomerVehicleCopy(localDatabase).copyHistories(
       business: widget.businessId,
       bundle: bundle,
-      approvedIdentities: approved,
+      sourceInventory: source,
+      customers: approved,
     );
     if (!mounted) return;
-    final remaining =
-        approved.length -
-        result.customers -
-        result.vehicles -
-        result.jobs -
-        result.estimates -
-        result.invoices;
-    final summary =
-        'Copied ${result.customers} customers, ${result.vehicles} vehicles, '
-        '${result.jobs} jobs, ${result.estimates} estimates, and ${result.invoices} invoices. '
-        '$remaining copy candidates still need review.';
+    final copied = results.where((result) => result.copied > 0).length;
+    final current = results
+        .where((result) => result.review == null && result.copied == 0)
+        .length;
+    final reviewed = results.where((result) => result.review != null).toList();
+    final headline =
+        'Copied $copied customer histories. ${reviewed.length} need review.';
+    final summary = [
+      headline,
+      if (current > 0) '$current already on this phone.',
+      for (final item in reviewed) '${item.name} — ${item.review}',
+    ].join('\n');
     setState(() => _copyResult = summary);
     ScaffoldMessenger.of(
       context,
-    ).showSnackBar(SnackBar(content: Text(summary)));
+    ).showSnackBar(SnackBar(content: Text(headline)));
     final here = await LanRecordInventory(
       localDatabase,
     ).read(widget.businessId);
@@ -285,6 +330,7 @@ class _LanInventoryPageState extends State<_LanInventoryPage> {
     required String title,
     required String instructions,
     required List<MapEntry<String, String>> candidates,
+    Set<String> unavailable = const {},
   }) {
     return Navigator.push<Set<String>>(
       context,
@@ -295,6 +341,7 @@ class _LanInventoryPageState extends State<_LanInventoryPage> {
             title: title,
             instructions: instructions,
             candidates: candidates,
+            unavailable: unavailable,
           ),
         ),
       ),
@@ -735,7 +782,7 @@ class _LanInventoryPageState extends State<_LanInventoryPage> {
                 ))
                   FilledButton(
                     onPressed: _busy ? null : _copyMissingRecords,
-                    child: const Text('Choose records to copy'),
+                    child: const Text('Choose customer histories'),
                   ),
                 _result(
                   'Only on source phone',
@@ -802,11 +849,13 @@ class _LanCopyPicker extends StatefulWidget {
     required this.title,
     required this.instructions,
     required this.candidates,
+    required this.unavailable,
   });
 
   final String title;
   final String instructions;
   final List<MapEntry<String, String>> candidates;
+  final Set<String> unavailable;
 
   @override
   State<_LanCopyPicker> createState() => _LanCopyPickerState();
@@ -824,7 +873,11 @@ class _LanCopyPickerState extends State<_LanCopyPicker> {
 
   @override
   Widget build(BuildContext context) {
-    final allSelected = _selected.length == widget.candidates.length;
+    final available = [
+      for (final entry in widget.candidates)
+        if (!widget.unavailable.contains(entry.key)) entry.key,
+    ];
+    final allSelected = _selected.length == available.length;
     return Scaffold(
       appBar: AppBar(title: Text(widget.title)),
       body: Scrollbar(
@@ -840,18 +893,19 @@ class _LanCopyPickerState extends State<_LanCopyPicker> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(widget.instructions),
-                  TextButton(
-                    onPressed: () => setState(() {
-                      if (allSelected) {
-                        _selected.clear();
-                      } else {
-                        _selected.addAll(
-                          widget.candidates.map((entry) => entry.key),
-                        );
-                      }
-                    }),
-                    child: Text(allSelected ? 'Clear selection' : 'Select all'),
-                  ),
+                  if (available.isNotEmpty)
+                    TextButton(
+                      onPressed: () => setState(() {
+                        if (allSelected) {
+                          _selected.clear();
+                        } else {
+                          _selected.addAll(available);
+                        }
+                      }),
+                      child: Text(
+                        allSelected ? 'Clear selection' : 'Select all',
+                      ),
+                    ),
                 ],
               );
             }
@@ -863,13 +917,15 @@ class _LanCopyPickerState extends State<_LanCopyPicker> {
                   controlAffinity: ListTileControlAffinity.leading,
                   value: _selected.contains(entry.key),
                   title: Text(entry.value),
-                  onChanged: (checked) => setState(() {
-                    if (checked == true) {
-                      _selected.add(entry.key);
-                    } else {
-                      _selected.remove(entry.key);
-                    }
-                  }),
+                  onChanged: widget.unavailable.contains(entry.key)
+                      ? null
+                      : (checked) => setState(() {
+                          if (checked == true) {
+                            _selected.add(entry.key);
+                          } else {
+                            _selected.remove(entry.key);
+                          }
+                        }),
                 ),
               ),
             );

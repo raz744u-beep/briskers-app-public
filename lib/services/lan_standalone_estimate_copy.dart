@@ -9,6 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../local/briskers_local_database.dart';
 import 'lan_estimate_repair_groups.dart';
 import 'lan_record_inventory.dart';
+import 'lan_financial_inventory.dart';
 import 'local_document_detail_cache.dart';
 import 'local_document_sql_store.dart';
 import 'local_estimate_number.dart';
@@ -408,6 +409,48 @@ class LanStandaloneEstimateCopy {
       paidCents += (amount * 100).round();
     }
     return paidCents == (paid * 100).round();
+  }
+
+  Future<bool> verifyInvoiceHistory(
+    String business,
+    Set<String> ids,
+    List<Map<String, dynamic>> sourceReceipts,
+  ) async {
+    if (ids.isEmpty) return true;
+    final history = await _invoiceHistory(business);
+    if (history == null) return false;
+    final expected = {
+      for (final receipt in sourceReceipts)
+        if (LanFinancialInventory.receiptEntry(business, receipt, false)
+            case final entry?)
+          entry.identity: entry.fingerprint,
+    };
+    final saved = {
+      for (final receipt in history.receipts)
+        if (ids.contains(receipt['invoice_id']))
+          if (LanFinancialInventory.receiptEntry(business, receipt, false)
+              case final entry?)
+            entry.identity: entry.fingerprint,
+    };
+    if (expected.length != sourceReceipts.length ||
+        expected.length != saved.length ||
+        expected.entries.any((entry) => saved[entry.key] != entry.value)) {
+      return false;
+    }
+    final details = await _details(business, 'invoice');
+    final rows =
+        await (db.select(db.localDocuments)..where(
+              (row) =>
+                  row.businessId.equals(business) &
+                  row.kind.equals('invoice') &
+                  row.id.isIn(ids),
+            ))
+            .get();
+    return rows.length == ids.length &&
+        rows.every((row) {
+          final detail = _detail(details[row.id], row);
+          return detail != null && _matchesInvoiceHistory(row, detail, history);
+        });
   }
 
   Future<Map<String, dynamic>?> share(

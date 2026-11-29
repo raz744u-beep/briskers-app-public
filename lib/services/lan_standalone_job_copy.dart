@@ -47,7 +47,10 @@ class LanStandaloneJobCopy {
       job.vehicleId != null &&
       (_number(job) ?? 0) > 0;
 
-  Future<Set<String>> _blocked(String business) async {
+  Future<Set<String>> _blocked(
+    String business, {
+    bool withDocuments = false,
+  }) async {
     final ids = {
       ...await LocalJobRetirement.blockedJobIds(db, business),
       ...await LocalJobQuarantine.blockedJobIds(db, business),
@@ -75,7 +78,10 @@ class LanStandaloneJobCopy {
       'sync_outbox': ['entity_id'],
     };
     for (final entry in references.entries) {
-      if (!names.contains(entry.key)) continue;
+      if (!names.contains(entry.key) ||
+          (withDocuments && entry.key == 'local_documents')) {
+        continue;
+      }
       for (final column in entry.value) {
         final rows = await db
             .customSelect(
@@ -119,13 +125,28 @@ class LanStandaloneJobCopy {
     ),
   };
 
-  Future<Map<String, dynamic>?> share(String business) async {
+  Future<Map<String, dynamic>?> share(
+    String business, {
+    bool withDocuments = false,
+  }) async {
     final cursor = await _cursor(business);
     if (cursor == null || cursor < 0) return null;
-    final blocked = await _blocked(business);
+    final blocked = await _blocked(business, withDocuments: withDocuments);
     final jobs = await (db.select(
       db.localJobs,
     )..where((row) => row.businessId.equals(business))).get();
+    final linkedJobs = withDocuments
+        ? {
+            for (final row
+                in await (db.select(db.localDocuments)..where(
+                      (row) =>
+                          row.businessId.equals(business) &
+                          row.jobId.isNotNull(),
+                    ))
+                    .get())
+              row.jobId,
+          }
+        : const <String?>{};
     final numberCounts = <int?, int>{};
     for (final job in jobs) {
       numberCounts.update(
@@ -147,7 +168,8 @@ class LanStandaloneJobCopy {
     final recordsWithVisits = <Map<String, dynamic>>[];
     final recordsWithWorkDates = <Map<String, dynamic>>[];
     for (final job in jobs) {
-      if (!_eligible(job, business) ||
+      if ((withDocuments && !linkedJobs.contains(job.id)) ||
+          !_eligible(job, business) ||
           blocked.contains(job.id) ||
           numberCounts[_number(job)] != 1) {
         continue;
