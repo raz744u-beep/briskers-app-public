@@ -1,3 +1,5 @@
+import 'package:briskers_app/services/local_financial_cache.dart' as financial;
+
 import 'dart:convert';
 
 import 'package:briskers_app/local/briskers_local_database.dart';
@@ -71,7 +73,13 @@ void main() {
       bundle: bundle,
       approvedIdentities: approval,
     );
-    expect(result, (customers: 1, vehicles: 1, jobs: 0, estimates: 0, invoices: 0));
+    expect(result, (
+      customers: 1,
+      vehicles: 1,
+      jobs: 0,
+      estimates: 0,
+      invoices: 0,
+    ));
     final customers = {
       for (final row in await receiver.select(receiver.localCustomers).get())
         row.id: row.displayName,
@@ -135,7 +143,8 @@ void main() {
       await job(sender, 'attached', 'J-82');
       await job(sender, 'dated', 'J-89');
       await job(sender, 'dated-local-conflict', 'J-90');
-      await LocalJobWorkDate(sender).save(shop, 'dated', DateTime(2026, 11, 19));
+      await LocalJobWorkDate(sender)
+          .save(shop, 'dated', DateTime(2026, 11, 19));
       await LocalJobWorkDate(receiver).prepare();
       await receiver.customStatement(
         "INSERT INTO local_job_work_dates VALUES ('shop','dated-local-conflict','2026-11-20')",
@@ -147,12 +156,8 @@ void main() {
       await job(sender, 'unapproved', 'J-84');
       await job(receiver, 'already-here', '0083');
       await job(sender, 'reserved-number', 'J-85');
-      await LocalNumberAllocator(receiver).allocate(
-        shop,
-        'job',
-        'pending-job',
-        requested: 85,
-      );
+      await LocalNumberAllocator(receiver)
+          .allocate(shop, 'job', 'pending-job', requested: 85);
       await sender.customStatement(
         "INSERT INTO local_job_visits (id,business_id,job_id,visit_number,work_summary,sync_state) VALUES "
         "('visit','shop','attached',1,'Brake check','synced'),"
@@ -172,41 +177,54 @@ void main() {
         jsonEncode(await LanCustomerVehicleCopy(sender).share(shop)),
       ) as Map<String, dynamic>;
       final copy = LanCustomerVehicleCopy(receiver);
-      Future<({int customers, int vehicles, int jobs, int estimates, int invoices})> apply() =>
-          copy.copyMissing(
-            business: shop,
-            bundle: bundle,
-            approvedIdentities: {
-              identity('job', 'eligible'),
-              identity('job', 'attached'),
-              identity('job', 'dated'),
-              identity('job', 'dated-local-conflict'),
-              identity('job', 'pending-visit'),
-              identity('job', 'visit-conflict'),
-              identity('job', 'with-finding'),
-              identity('job', 'number-conflict'),
-              identity('job', 'reserved-number'),
-            },
-          );
+      Future<
+        ({int customers, int vehicles, int jobs, int estimates, int invoices})
+      >
+      apply() => copy.copyMissing(
+        business: shop,
+        bundle: bundle,
+        approvedIdentities: {
+          identity('job', 'eligible'),
+          identity('job', 'attached'),
+          identity('job', 'dated'),
+          identity('job', 'dated-local-conflict'),
+          identity('job', 'pending-visit'),
+          identity('job', 'visit-conflict'),
+          identity('job', 'with-finding'),
+          identity('job', 'number-conflict'),
+          identity('job', 'reserved-number'),
+        },
+      );
 
       await receiver.customStatement(
         "UPDATE local_sync_states SET last_server_cursor=41 WHERE business_id='shop' AND scope='jobs'",
       );
-      expect(await apply(), (customers: 0, vehicles: 0, jobs: 0, estimates: 0, invoices: 0));
+      expect(await apply(), (
+        customers: 0,
+        vehicles: 0,
+        jobs: 0,
+        estimates: 0,
+        invoices: 0,
+      ));
       await receiver.customStatement(
         "UPDATE local_sync_states SET last_server_cursor=40 WHERE business_id='shop' AND scope='jobs'",
       );
       final jobBundle = bundle['jobs'] as Map<String, dynamic>;
-      expect((jobBundle['records'] as List).map((row) => row['id']),
-          isNot(contains('attached')));
-      expect((jobBundle['records'] as List).map((row) => row['id']),
-          isNot(contains('dated')));
+      expect(
+        (jobBundle['records'] as List).map((row) => row['id']),
+        isNot(contains('attached')),
+      );
+      expect(
+        (jobBundle['records'] as List).map((row) => row['id']),
+        isNot(contains('dated')),
+      );
       expect(
         (jobBundle['recordsWithVisits'] as List).map((row) => row['job']['id']),
         isNot(contains('dated')),
       );
       final malformed = jsonDecode(jsonEncode(bundle)) as Map<String, dynamic>;
-      malformed['jobs']['recordsWithVisits'][0]['visits'][0]['jobId'] = 'wrong-parent';
+      malformed['jobs']['recordsWithVisits'][0]['visits'][0]['jobId'] =
+          'wrong-parent';
       await expectLater(
         copy.copyMissing(
           business: shop,
@@ -215,7 +233,8 @@ void main() {
         ),
         throwsFormatException,
       );
-      final invalidDate = jsonDecode(jsonEncode(bundle)) as Map<String, dynamic>;
+      final invalidDate =
+          jsonDecode(jsonEncode(bundle)) as Map<String, dynamic>;
       invalidDate['jobs']['recordsWithWorkDates'][0]['workDate'] = '2026-02-30';
       await expectLater(
         copy.copyMissing(
@@ -225,22 +244,45 @@ void main() {
         ),
         throwsFormatException,
       );
-      expect(await apply(), (customers: 0, vehicles: 0, jobs: 3, estimates: 0, invoices: 0));
-      expect(await apply(), (customers: 0, vehicles: 0, jobs: 0, estimates: 0, invoices: 0));
+      expect(await apply(), (
+        customers: 0,
+        vehicles: 0,
+        jobs: 3,
+        estimates: 0,
+        invoices: 0,
+      ));
+      expect(await apply(), (
+        customers: 0,
+        vehicles: 0,
+        jobs: 0,
+        estimates: 0,
+        invoices: 0,
+      ));
       final saved = await receiver.select(receiver.localJobs).get();
       expect(
         saved.map((job) => job.id),
         unorderedEquals(['eligible', 'attached', 'dated', 'already-here']),
       );
-      final history = await receiver.customSelect(
-        "SELECT job_id,work_summary FROM local_job_visits WHERE id='visit'",
-      ).getSingle();
-      expect(history.data, {'job_id': 'attached', 'work_summary': 'Brake check'});
-      expect(await LocalJobWorkDate(receiver).read(shop, 'dated'), DateTime(2026, 11, 19));
+      final history = await receiver
+          .customSelect(
+            "SELECT job_id,work_summary FROM local_job_visits WHERE id='visit'",
+          )
+          .getSingle();
+      expect(history.data, {
+        'job_id': 'attached',
+        'work_summary': 'Brake check',
+      });
       expect(
-        (await receiver.customSelect(
-          "SELECT job_id FROM local_job_visits WHERE id='dated-visit'",
-        ).getSingle()).read<String>('job_id'),
+        await LocalJobWorkDate(receiver).read(shop, 'dated'),
+        DateTime(2026, 11, 19),
+      );
+      expect(
+        (await receiver
+                .customSelect(
+                  "SELECT job_id FROM local_job_visits WHERE id='dated-visit'",
+                )
+                .getSingle())
+            .read<String>('job_id'),
         'dated',
       );
       expect(
@@ -248,12 +290,14 @@ void main() {
         DateTime(2026, 11, 20),
       );
       final sourceInventory = await LanRecordInventory(sender).read(shop);
-      await LocalJobWorkDate(receiver).save(shop, 'dated', DateTime(2026, 11, 24));
+      await LocalJobWorkDate(receiver)
+          .save(shop, 'dated', DateTime(2026, 11, 24));
       await receiver.customStatement(
         "UPDATE local_job_visits SET work_summary='Receiver edit' WHERE id='visit'",
       );
       final differences = LanRecordInventory.compare(
-        sourceInventory, await LanRecordInventory(receiver).read(shop),
+        sourceInventory,
+        await LanRecordInventory(receiver).read(shop),
       );
       expect(
         differences.different.map((entry) => entry.identity),
@@ -311,35 +355,87 @@ void main() {
             'document_number': number,
             'status': 'draft',
             'row_version': 2,
-            'lines': [{'id': 'line-1', 'name': 'Transmission service'}],
+            'lines': [
+              {'id': 'line-1', 'name': 'Transmission service'},
+            ],
           }),
         );
       }
     }
 
-    Future<void> seedInvoice(String id, String number, String lineKind) async {
+    Future<void> seedInvoice(
+      String id,
+      String number,
+      String lineKind, {
+      bool paid = false,
+    }) async {
       await sender.customStatement(
         "INSERT INTO local_documents (id,business_id,customer_id,kind,document_number,status,total,row_version,job_id) "
-        "VALUES (?,'shop','customer','invoice',?,'open',145,2,'linked-job')",
-        [id, number],
+        "VALUES (?,'shop','customer','invoice',?,?,145,2,'linked-job')",
+        [id, number, paid ? 'paid' : 'open'],
       );
       await LocalDocumentSqlStore.write(
-        sender, LocalDocumentDetailCache.key(shop, id), jsonEncode({
-          'id': id, 'kind': 'invoice', 'customer_id': 'customer', 'job_id': 'linked-job',
-          'document_number': number, 'status': 'open', 'row_version': 2,
-          'paid_amount': 0, 'pending_payment': 0, 'payments': [], 'total_amount': 145,
-          'lines': [{'id': 'line', 'line_kind': lineKind, 'name': 'Part'}],
+        sender,
+        LocalDocumentDetailCache.key(shop, id),
+        jsonEncode({
+          'id': id,
+          'kind': 'invoice',
+          'customer_id': 'customer',
+          'job_id': 'linked-job',
+          'document_number': number,
+          'status': paid ? 'paid' : 'open',
+          'row_version': 2,
+          'paid_amount': paid ? 145 : 0,
+          'pending_payment': 0,
+          'payments': [
+            if (paid) {'id': 'pay-1', 'amount': 145},
+          ],
+          'total_amount': 145,
+          'lines': [
+            {'id': 'line', 'line_kind': lineKind, 'name': 'Part'},
+          ],
         }),
       );
     }
+
     await seedInvoice('unpaid', '101', 'part');
     await seedInvoice('with-labor', '102', 'labor');
     await seedInvoice('with-receipt', '103', 'part');
     await receiver.customStatement(
       "INSERT INTO local_financial_cache (business_id,cache_key,payload_json) "
       "VALUES ('shop','invoice_receipts_v1',?)",
-      [jsonEncode([{'invoice_id': 'with-receipt'}])],
+      [
+        jsonEncode([
+          {'invoice_id': 'with-receipt'},
+        ]),
+      ],
     );
+    await seedInvoice('paid-invoice', '104', 'part', paid: true);
+    final posted = <String, dynamic>{
+      'invoice_id': 'paid-invoice',
+      'server_payment_id': 'pay-1',
+      'receipt_id': 'receipt-1',
+      'transaction_id': 'income-1',
+      'receipt_state': 'posted',
+      'amount': 145,
+    };
+    final income = <String, dynamic>{
+      'id': 'income-1',
+      'direction': 'income',
+      'document_id': 'paid-invoice',
+      'invoice_payment_id': 'pay-1',
+      'amount': 145,
+      'transaction_date': '2026-11-28',
+    };
+    for (final db in [sender, receiver]) {
+      final cache = financial.LocalFinancialCache(database: db);
+      await cache.saveInvoiceReceipts(shop, [
+        if (db == receiver) {'invoice_id': 'with-receipt'},
+        posted,
+      ]);
+      await cache.saveTransactions(shop, [income]);
+      if (db == sender) await cache.saveServerConfirmedTransactions(shop, [income]);
+    }
     await seedEstimate(sender, 'eligible', 'E-81');
     await seedEstimate(sender, 'number-conflict', 'E-82');
     await seedEstimate(sender, 'list-only', 'E-83', withDetail: false);
@@ -368,74 +464,134 @@ void main() {
       jsonEncode(await LanCustomerVehicleCopy(sender).share(shop)),
     ) as Map<String, dynamic>;
     final copy = LanCustomerVehicleCopy(receiver);
-    Future<({int customers, int vehicles, int jobs, int estimates, int invoices})> apply() =>
-        copy.copyMissing(
-          business: shop,
-          bundle: bundle,
-          approvedIdentities: {
-            for (final id in [
-              'eligible', 'number-conflict', 'list-only', 'grouped',
-              'orphaned-member', 'receiver-has-groups', 'linked',
-            ])
-              identity('estimate', id),
-            for (final id in ['unpaid', 'with-labor', 'with-receipt'])
-              identity('invoice', id),
-          },
-        );
+    Future<
+      ({int customers, int vehicles, int jobs, int estimates, int invoices})
+    >
+    apply() => copy.copyMissing(
+      business: shop,
+      bundle: bundle,
+      approvedIdentities: {
+        for (final id in [
+          'eligible',
+          'number-conflict',
+          'list-only',
+          'grouped',
+          'orphaned-member',
+          'receiver-has-groups',
+          'linked',
+        ])
+          identity('estimate', id),
+        for (final id in [
+          'unpaid',
+          'with-labor',
+          'with-receipt',
+          'paid-invoice',
+        ])
+          identity('invoice', id),
+      },
+    );
 
     final estimates = bundle['estimates'] as Map<String, dynamic>;
     expect(
       (estimates['records'] as List).map((row) => row['index']['id']),
       isNot(contains('grouped')),
     );
-    final invalidBundle = jsonDecode(jsonEncode(bundle)) as Map<String, dynamic>;
-    final grouped = (invalidBundle['estimates']['groupedRecords'] as List).single;
+    final invalidBundle =
+        jsonDecode(jsonEncode(bundle)) as Map<String, dynamic>;
+    final grouped =
+        (invalidBundle['estimates']['groupedRecords'] as List).single;
     grouped['repairGroups']['members'][0][1] = 'missing-group';
     await expectLater(
       copy.copyMissing(
         business: shop,
         bundle: invalidBundle,
-        approvedIdentities: {identity('estimate', 'eligible'), identity('estimate', 'grouped')},
+        approvedIdentities: {
+          identity('estimate', 'eligible'),
+          identity('estimate', 'grouped'),
+        },
       ),
       throwsFormatException,
     );
     expect(
-      (await receiver.select(receiver.localDocuments).get()).map((row) => row.id),
+      (await receiver.select(receiver.localDocuments).get()).map(
+        (row) => row.id,
+      ),
       ['existing'],
     );
     await receiver.customStatement(
       "UPDATE local_jobs SET title='Receiver edit' WHERE id='linked-job'",
     );
-    expect(await apply(), (customers: 0, vehicles: 0, jobs: 0, estimates: 2, invoices: 0));
+    expect(await apply(), (
+      customers: 0,
+      vehicles: 0,
+      jobs: 0,
+      estimates: 2,
+      invoices: 0,
+    ));
     await receiver.customStatement(
       "UPDATE local_jobs SET title='Inspection' WHERE id='linked-job'",
     );
-    expect(await apply(), (customers: 0, vehicles: 0, jobs: 0, estimates: 1, invoices: 2));
-    final linked = await (receiver.select(receiver.localDocuments)
-      ..where((row) => row.id.equals('linked'))).getSingle();
+    expect(await apply(), (
+      customers: 0,
+      vehicles: 0,
+      jobs: 0,
+      estimates: 1,
+      invoices: 2,
+    ));
+    await financial.LocalFinancialCache(database: receiver)
+        .saveServerConfirmedTransactions(shop, [income]);
+    expect(await apply(), (customers: 0, vehicles: 0, jobs: 0, estimates: 0, invoices: 1));
+    final linked = await (receiver.select(
+      receiver.localDocuments,
+    )..where((row) => row.id.equals('linked'))).getSingle();
     expect(linked.jobId, 'linked-job');
-    expect(await apply(), (customers: 0, vehicles: 0, jobs: 0, estimates: 0, invoices: 0));
+    expect(await apply(), (
+      customers: 0,
+      vehicles: 0,
+      jobs: 0,
+      estimates: 0,
+      invoices: 0,
+    ));
     expect(
-      (await receiver.select(receiver.localDocuments).get()).map((row) => row.id),
-      unorderedEquals(['eligible', 'existing', 'grouped', 'linked', 'unpaid', 'with-labor']),
+      (await receiver.select(receiver.localDocuments).get()).map(
+        (row) => row.id,
+      ),
+      unorderedEquals([
+        'eligible',
+        'existing',
+        'grouped',
+        'linked',
+        'unpaid',
+        'with-labor',
+        'paid-invoice',
+      ]),
     );
     final raw = await LocalDocumentSqlStore.read(
       receiver,
       LocalDocumentDetailCache.key(shop, 'eligible'),
     );
     expect(jsonDecode(raw!)['lines'].single['name'], 'Transmission service');
-    final groups = await receiver.customSelect(
-      "SELECT id,name,description,position FROM repair_groups_v1 "
-      "WHERE business='shop' AND estimate='grouped' ORDER BY position",
-    ).get();
+    final groups = await receiver
+        .customSelect(
+          "SELECT id,name,description,position FROM repair_groups_v1 "
+          "WHERE business='shop' AND estimate='grouped' ORDER BY position",
+        )
+        .get();
     expect(groups.map((row) => row.data), [
       {'id': 'empty', 'name': 'Later', 'description': '', 'position': 1},
-      {'id': 'group', 'name': 'Repair', 'description': 'Transmission', 'position': 2},
+      {
+        'id': 'group',
+        'name': 'Repair',
+        'description': 'Transmission',
+        'position': 2,
+      },
     ]);
-    final member = await receiver.customSelect(
-      "SELECT line,group_id FROM repair_group_members_v1 "
-      "WHERE business='shop' AND estimate='grouped'",
-    ).getSingle();
+    final member = await receiver
+        .customSelect(
+          "SELECT line,group_id FROM repair_group_members_v1 "
+          "WHERE business='shop' AND estimate='grouped'",
+        )
+        .getSingle();
     expect(member.data, {'line': 'line-1', 'group_id': 'group'});
     final sourceInventory = await LanRecordInventory(sender).read(shop);
     await receiver.customStatement(
@@ -443,10 +599,13 @@ void main() {
       "WHERE business='shop' AND estimate='grouped' AND id='group'",
     );
     final differences = LanRecordInventory.compare(
-      sourceInventory, await LanRecordInventory(receiver).read(shop),
+      sourceInventory,
+      await LanRecordInventory(receiver).read(shop),
     );
-    expect(differences.different.map((entry) => entry.identity),
-        contains(identity('estimate', 'grouped')));
+    expect(
+      differences.different.map((entry) => entry.identity),
+      contains(identity('estimate', 'grouped')),
+    );
     expect(await receiver.select(receiver.syncOutbox).get(), isEmpty);
   });
 

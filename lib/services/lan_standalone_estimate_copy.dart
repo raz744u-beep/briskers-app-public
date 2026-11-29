@@ -1,4 +1,5 @@
 import 'invoice_labor_work_summary.dart';
+
 import 'dart:convert';
 
 import 'package:cryptography/dart.dart';
@@ -53,15 +54,18 @@ class LanStandaloneEstimateCopy {
   static bool _eligible(LocalDocument row, String business, String kind) =>
       row.businessId == business &&
       row.kind == kind &&
-      (kind == 'estimate' || (row.status == 'open' && row.jobId != null)) &&
+      (kind == 'estimate' ||
+          (const {'open', 'paid'}.contains(row.status) && row.jobId != null)) &&
       row.syncState == 'synced' &&
       row.id.isNotEmpty &&
       !row.id.startsWith('local-') &&
       row.customerId != null &&
       !row.converted &&
+      (kind != 'estimate' ||
+          (row.status != 'paid' && row.displayStatusCode != 'paid')) &&
       row.closedAt == null &&
-      const {'draft', 'open'}.contains(row.status) &&
-      const {null, 'draft', 'open'}.contains(row.displayStatusCode) &&
+      const {'draft', 'open', 'paid'}.contains(row.status) &&
+      const {null, 'draft', 'open', 'paid'}.contains(row.displayStatusCode) &&
       (_number(row.documentNumber, kind) ?? 0) > 0;
 
   static Map<String, dynamic>? _detail(String? raw, LocalDocument row) {
@@ -80,6 +84,7 @@ class LanStandaloneEstimateCopy {
             null,
             'draft',
             'open',
+            'paid',
           }.contains(data['display_status_code']) ||
           (row.rowVersion != null && data['row_version'] != row.rowVersion) ||
           _number(data['document_number'], row.kind) !=
@@ -95,7 +100,7 @@ class LanStandaloneEstimateCopy {
           data['declined_at'] != null ||
           data['authorization'] != null ||
           data['authorization_number'] != null ||
-          (data['paid_amount'] ?? 0) != 0 ||
+          (row.kind != 'invoice' && (data['paid_amount'] ?? 0) != 0) ||
           (data['pending_payment'] ?? 0) != 0 ||
           data['lines'] is! List ||
           (data['lines'] as List).any(
@@ -104,10 +109,8 @@ class LanStandaloneEstimateCopy {
         return null;
       }
       if (row.kind == 'invoice' &&
-          (num.tryParse('${data['paid_amount']}') != 0 ||
-              num.tryParse('${data['pending_payment']}') != 0 ||
+          (num.tryParse('${data['pending_payment']}') != 0 ||
               data['payments'] is! List ||
-              (data['payments'] as List).isNotEmpty ||
               data['converted_from_estimate_id'] != null ||
               data['estimate_id'] != null ||
               data['claim_number'] != null ||
@@ -261,7 +264,15 @@ class LanStandaloneEstimateCopy {
         ids.every((id) => id is String && id.trim().isNotEmpty);
   }
 
-  Future<Set<String>?> _invoicesWithReceipts(String business) async {
+  Future<
+    ({
+      Set<String> blocked,
+      List<Map<String, dynamic>> receipts,
+      List<Map<String, dynamic>> income,
+      Map<String, String> confirmed,
+    })?
+  >
+  _invoiceHistory(String business) async {
     final cache = financial.LocalFinancialCache(database: db);
     final List<Map<String, dynamic>> receipts;
     try {
@@ -292,13 +303,88 @@ class LanStandaloneEstimateCopy {
           .get();
       blocked.addAll(ids.map((row) => row.read<String>('invoice_id')));
     }
-    return {
-      ...blocked,
-      for (final row in receipts)
-        if (row['invoice_id'] case final String id) id,
-      for (final row in income)
-        if (row['document_id'] case final String id) id,
-    };
+    return (
+      blocked: blocked,
+      receipts: receipts,
+      income: income,
+      confirmed: await cache.loadServerConfirmedTransactions(business),
+    );
+  }
+
+  static bool _matchesInvoiceHistory(
+    LocalDocument row,
+    Map<String, dynamic> detail,
+    ({
+      Set<String> blocked,
+      List<Map<String, dynamic>> receipts,
+      List<Map<String, dynamic>> income,
+      Map<String, String> confirmed,
+    })
+    history,
+  ) {
+    if (history.blocked.contains(row.id)) return false;
+    final receipts = history.receipts
+        .where((receipt) => receipt['invoice_id'] == row.id)
+        .toList();
+    final income = history.income
+        .where((entry) => entry['document_id'] == row.id)
+        .toList();
+    final payments = detail['payments'] as List;
+    final paid = num.tryParse('${detail['paid_amount']}');
+    final markedPaid = row.status == 'paid' || row.displayStatusCode == 'paid';
+    if (!markedPaid) {
+      return paid == 0 &&
+          payments.isEmpty &&
+          receipts.isEmpty &&
+          income.isEmpty;
+    }
+    if (paid == null ||
+        !paid.isFinite ||
+        paid <= 0 ||
+        paid != row.total ||
+        payments.isEmpty ||
+        receipts.length != payments.length ||
+        income.length != payments.length) {
+      return false;
+    }
+    final ids = <String>{};
+    var paidCents = 0;
+    for (final raw in payments) {
+      if (raw is! Map) return false;
+      final id = raw['id'] ?? raw['payment_id'];
+      final amount = num.tryParse('${raw['amount']}');
+      if (id is! String ||
+          id.isEmpty ||
+          !ids.add(id) ||
+          amount == null ||
+          !amount.isFinite ||
+          amount <= 0) {
+        return false;
+      }
+      final matches = receipts.where(
+        (r) =>
+            r['server_payment_id'] == id &&
+            r['receipt_state'] == 'posted' &&
+            num.tryParse('${r['amount']}') == amount,
+      );
+      if (matches.length != 1) return false;
+      final receipt = matches.single;
+      if (receipt['transaction_id'] is! String ||
+          !income.any(
+            (entry) =>
+                entry['id'] == receipt['transaction_id'] &&
+                entry['invoice_payment_id'] == id &&
+                num.tryParse('${entry['amount']}') == amount &&
+                history.confirmed[entry['id']] ==
+                    financial.LocalFinancialCache.serverTransactionSignature(
+                      entry,
+                    ),
+          )) {
+        return false;
+      }
+      paidCents += (amount * 100).round();
+    }
+    return paidCents == (paid * 100).round();
   }
 
   Future<Map<String, dynamic>?> share(
@@ -308,11 +394,8 @@ class LanStandaloneEstimateCopy {
     final cursor = await _cursor(business);
     if (cursor == null || cursor < 0) return null;
     final blocked = await _blocked(business);
-    if (kind == 'invoice') {
-      final receipts = await _invoicesWithReceipts(business);
-      if (receipts == null) return null;
-      blocked.addAll(receipts);
-    }
+    final history = kind == 'invoice' ? await _invoiceHistory(business) : null;
+    if (kind == 'invoice' && history == null) return null;
     final details = await _details(business, kind);
     final docs =
         await (db.select(db.localDocuments)..where(
@@ -341,6 +424,9 @@ class LanStandaloneEstimateCopy {
       final detail = _detail(details[row.id], row);
       if (detail == null) continue;
       final snapshot = snapshots[row.id];
+      if (history != null && !_matchesInvoiceHistory(row, detail, history)) {
+        continue;
+      }
       if (kind == 'invoice' &&
           (snapshot != null ||
               !await _canCopyInvoiceLabor(business, jobs[row.jobId], detail))) {
@@ -412,11 +498,8 @@ class LanStandaloneEstimateCopy {
     }
 
     final blocked = await _blocked(business);
-    if (kind == 'invoice') {
-      final receipts = await _invoicesWithReceipts(business);
-      if (receipts == null) return 0;
-      blocked.addAll(receipts);
-    }
+    final history = kind == 'invoice' ? await _invoiceHistory(business) : null;
+    if (kind == 'invoice' && history == null) return 0;
     final groups = LanEstimateRepairGroups(db);
     final existingGroups = await groups.read(business);
     final prefix = LocalDocumentDetailCache.key(business, '');
@@ -434,9 +517,8 @@ class LanStandaloneEstimateCopy {
     final existing = {
       for (final row in await db.select(db.localDocuments).get()) row.id,
     };
-    final numbers = await LocalNumberAllocator(
-      db,
-    ).occupiedNumbers(business, kind);
+    final numbers = await LocalNumberAllocator(db)
+        .occupiedNumbers(business, kind);
     final ids = <String>{};
     final sourceNumbers = <int>{};
     var copied = 0;
@@ -499,6 +581,9 @@ class LanStandaloneEstimateCopy {
       if (linked &&
           _jobFingerprint(jobs[row.jobId], row, detail) !=
               raw['jobFingerprint']) {
+        continue;
+      }
+      if (history != null && !_matchesInvoiceHistory(row, detail, history)) {
         continue;
       }
       if (kind == 'invoice' &&
