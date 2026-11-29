@@ -55,17 +55,25 @@ class LanStandaloneEstimateCopy {
       row.businessId == business &&
       row.kind == kind &&
       (kind == 'estimate' ||
-          (const {'open', 'paid'}.contains(row.status) && row.jobId != null)) &&
+          (const {'open', 'paid', 'closed'}.contains(row.status) &&
+              row.jobId != null)) &&
       row.syncState == 'synced' &&
       row.id.isNotEmpty &&
       !row.id.startsWith('local-') &&
       row.customerId != null &&
       !row.converted &&
-      (kind != 'estimate' ||
-          (row.status != 'paid' && row.displayStatusCode != 'paid')) &&
-      row.closedAt == null &&
-      const {'draft', 'open', 'paid'}.contains(row.status) &&
-      const {null, 'draft', 'open', 'paid'}.contains(row.displayStatusCode) &&
+      (kind == 'estimate'
+          ? row.closedAt == null &&
+                const {'draft', 'open'}.contains(row.status) &&
+                const {null, 'draft', 'open'}.contains(row.displayStatusCode)
+          : (row.status == 'closed') == (row.closedAt != null) &&
+                (row.status == 'closed' || row.displayStatusCode != 'closed') &&
+                const {
+                  null,
+                  'open',
+                  'paid',
+                  'closed',
+                }.contains(row.displayStatusCode)) &&
       (_number(row.documentNumber, kind) ?? 0) > 0;
 
   static Map<String, dynamic>? _detail(String? raw, LocalDocument row) {
@@ -85,6 +93,7 @@ class LanStandaloneEstimateCopy {
             'draft',
             'open',
             'paid',
+            'closed',
           }.contains(data['display_status_code']) ||
           (row.rowVersion != null && data['row_version'] != row.rowVersion) ||
           _number(data['document_number'], row.kind) !=
@@ -106,6 +115,16 @@ class LanStandaloneEstimateCopy {
           (data['lines'] as List).any(
             (line) => line is! Map<String, dynamic>,
           )) {
+        return null;
+      }
+      if (row.status == 'closed' &&
+          DateTime.tryParse('${data['closed_at']}')?.millisecondsSinceEpoch !=
+              row.closedAt?.millisecondsSinceEpoch) {
+        return null;
+      }
+      if (row.status != 'closed' &&
+          (data['closed_at'] != null ||
+              data['display_status_code'] == 'closed')) {
         return null;
       }
       if (row.kind == 'invoice' &&
@@ -331,7 +350,9 @@ class LanStandaloneEstimateCopy {
         .toList();
     final payments = detail['payments'] as List;
     final paid = num.tryParse('${detail['paid_amount']}');
-    final markedPaid = row.status == 'paid' || row.displayStatusCode == 'paid';
+    final markedPaid =
+        const {'paid', 'closed'}.contains(row.status) ||
+        row.displayStatusCode == 'paid';
     if (!markedPaid) {
       return paid == 0 &&
           payments.isEmpty &&
@@ -517,8 +538,9 @@ class LanStandaloneEstimateCopy {
     final existing = {
       for (final row in await db.select(db.localDocuments).get()) row.id,
     };
-    final numbers = await LocalNumberAllocator(db)
-        .occupiedNumbers(business, kind);
+    final numbers = await LocalNumberAllocator(
+      db,
+    ).occupiedNumbers(business, kind);
     final ids = <String>{};
     final sourceNumbers = <int>{};
     var copied = 0;
