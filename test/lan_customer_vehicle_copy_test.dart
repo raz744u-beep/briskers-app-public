@@ -1,10 +1,12 @@
 import 'package:briskers_app/services/local_financial_cache.dart' as financial;
 
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:briskers_app/local/briskers_local_database.dart';
 import 'package:briskers_app/services/repair_group_schema.dart';
 import 'package:briskers_app/services/lan_customer_vehicle_copy.dart';
+import 'package:briskers_app/services/lan_job_photo_copy.dart';
 import 'package:briskers_app/services/lan_record_inventory.dart';
 import 'package:briskers_app/services/local_number_allocator.dart';
 import 'package:briskers_app/services/local_job_work_date.dart';
@@ -144,12 +146,17 @@ void main() {
       "VALUES ('estimate','shop','client','job','estimate','E-91','draft')",
     );
 
-    Future<LanCustomerHistoryResult> copy() async {
+    final sourceMedia = await Directory.systemTemp.createTemp('lan-history-source-');
+    final receiverMedia = await Directory.systemTemp.createTemp('lan-history-destination-');
+    addTearDown(() => sourceMedia.delete(recursive: true));
+    addTearDown(() => receiverMedia.delete(recursive: true));
+
+    Future<LanCustomerHistoryResult> copy({Future<List<int>> Function(String key)? fetchPhoto}) async {
       final bundle = jsonDecode(jsonEncode(await LanCustomerVehicleCopy(sender).share(shop))) as Map<String, dynamic>;
       final source = await LanRecordInventory(sender).read(shop);
-      return (await LanCustomerVehicleCopy(receiver).copyHistories(
+      return (await LanCustomerVehicleCopy(receiver, photoDirectory: () async => receiverMedia).copyHistories(
         business: shop, bundle: bundle, sourceInventory: source,
-        customers: {identity('customer', 'client')},
+        customers: {identity('customer', 'client')}, fetchPhoto: fetchPhoto,
       )).single;
     }
 
@@ -236,8 +243,48 @@ void main() {
       "INSERT INTO local_findings(id,business_id,vehicle_id,body,status) "
       "VALUES ('finding','shop','second-car','Saved inspection note','open')",
     );
-    expect((await copy()).review, contains('findings or photos'));
+    expect((await copy()).review, contains('finding has an incomplete'));
     expect((await receiver.select(receiver.localVehicles).getSingle()).id, 'car');
+
+    await sender.customStatement(
+      "INSERT INTO local_jobs(id,business_id,access_scope,job_number,title,status,customer_id,vehicle_id,is_unassigned) "
+      "VALUES ('second-job','shop','full','J-92','Inspection','open','client','second-car',1)",
+    );
+    await sender.customStatement("UPDATE local_findings SET found_job_id='second-job' WHERE id='finding'");
+    await sender.customStatement(
+      "INSERT INTO local_pre_inspections(id,business_id,job_id,vehicle_id) VALUES ('inspection','shop','second-job','second-car')",
+    );
+    final inspectionImage = await File('${sourceMedia.path}/inspection').writeAsBytes([1, 2, 3]);
+    final findingImage = await File('${sourceMedia.path}/finding').writeAsBytes([4, 5, 6]);
+    await sender.customStatement(
+      "INSERT INTO local_pre_inspection_photos(id,business_id,inspection_id,attachment_id,storage_bucket,storage_key,byte_size,local_file_path) "
+      "VALUES ('inspection-photo','shop','inspection','inspection-attachment','photos','inspection-key',3,?)",
+      [inspectionImage.path],
+    );
+    await sender.customStatement(
+      "INSERT INTO local_finding_photos(id,business_id,finding_id,attachment_id,storage_bucket,storage_key,byte_size,local_file_path) "
+      "VALUES ('finding-photo','shop','finding','finding-attachment','photos','finding-key',3,?)",
+      [findingImage.path],
+    );
+    final offered = await LanJobPhotoCopy(sender, directory: () async => sourceMedia).offer(shop);
+    expect(offered.length, 2);
+    var attempts = 0;
+    final failedPhoto = await copy(fetchPhoto: (key) async {
+      if (++attempts == 2) return [0];
+      return offered[key]!.readAsBytes();
+    });
+    expect(failedPhoto.review, contains('photo is incomplete'));
+    expect((await receiver.select(receiver.localVehicles).getSingle()).id, 'car');
+    expect(await receiver.select(receiver.localFindings).get(), isEmpty);
+    expect(await receiver.select(receiver.localPreInspectionPhotos).get(), isEmpty);
+    expect(await Directory('${receiverMedia.path}/briskers_media').list().toList(), isEmpty);
+
+    expect(await copy(fetchPhoto: (key) => offered[key]!.readAsBytes()),
+      (name: 'Grouped Customer', copied: 8, review: null));
+    final savedFinding = await receiver.select(receiver.localFindingPhotos).getSingle();
+    expect(await File(savedFinding.localFilePath!).readAsBytes(), [4, 5, 6]);
+    expect(await copy(fetchPhoto: (_) => throw StateError('Unexpected extra download')),
+      (name: 'Grouped Customer', copied: 0, review: null));
     expect(await receiver.select(receiver.syncOutbox).get(), isEmpty);
   });
 

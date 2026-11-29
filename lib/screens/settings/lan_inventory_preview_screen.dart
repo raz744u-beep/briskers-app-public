@@ -220,14 +220,6 @@ class _LanInventoryPageState extends State<_LanInventoryPage> {
     }
   });
 
-  static const _copyKinds = {
-    'customer',
-    'vehicle',
-    'job',
-    'estimate',
-    'invoice',
-  };
-
   Future<void> _copyMissingRecords() => _run(() async {
     final code = _comparedCode;
     final difference = _difference;
@@ -251,13 +243,26 @@ class _LanInventoryPageState extends State<_LanInventoryPage> {
     final heldCustomers = <String>{};
     for (final entry in histories.entries) {
       final group = entry.value;
-      if (!group.members.any(missing.contains)) continue;
+      if (!group.members.any(missing.contains) &&
+          group.findings.isEmpty &&
+          group.inspections.isEmpty) {
+        continue;
+      }
       final counts = <String, int>{};
       for (final id in group.members) {
         final kind = sourceById[id]?.kind;
         if (kind == null || kind == 'customer') continue;
         counts.update(kind, (count) => count + 1, ifAbsent: () => 1);
       }
+      if (group.findings.isNotEmpty) counts['finding'] = group.findings.length;
+      if (group.inspections.isNotEmpty) {
+        counts['inspection'] = group.inspections.length;
+      }
+      final photos = [...group.findings, ...group.inspections].fold<int>(
+        0,
+        (count, row) => count + ((row['photos'] as List?)?.length ?? 0),
+      );
+      if (photos > 0) counts['photo'] = photos;
       final review = [
         ...group.review,
         if (group.members.any((id) => !sourceById.containsKey(id)))
@@ -300,6 +305,8 @@ class _LanInventoryPageState extends State<_LanInventoryPage> {
       bundle: bundle,
       sourceInventory: source,
       customers: approved,
+      fetchPhoto: (key) =>
+          LanInventorySession.fetchPhoto(code, widget.businessId, key),
     );
     if (!mounted) return;
     final copied = results.where((result) => result.copied > 0).length;
@@ -777,13 +784,10 @@ class _LanInventoryPageState extends State<_LanInventoryPage> {
             if (difference != null) ...[
               const SizedBox(height: 12),
               _section(context, 'Comparison results', [
-                if (difference.onlyOnSource.any(
-                  (entry) => _copyKinds.contains(entry.kind),
-                ))
-                  FilledButton(
-                    onPressed: _busy ? null : _copyMissingRecords,
-                    child: const Text('Choose customer histories'),
-                  ),
+                FilledButton(
+                  onPressed: _busy ? null : _copyMissingRecords,
+                  child: const Text('Choose customer histories'),
+                ),
                 _result(
                   'Only on source phone',
                   difference.onlyOnSource,

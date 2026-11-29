@@ -49,7 +49,7 @@ class LanStandaloneJobCopy {
 
   Future<Set<String>> _blocked(
     String business, {
-    bool withDocuments = false,
+    bool withCustomerHistory = false,
   }) async {
     final ids = {
       ...await LocalJobRetirement.blockedJobIds(db, business),
@@ -79,7 +79,12 @@ class LanStandaloneJobCopy {
     };
     for (final entry in references.entries) {
       if (!names.contains(entry.key) ||
-          (withDocuments && entry.key == 'local_documents')) {
+          (withCustomerHistory &&
+              const {
+                'local_documents',
+                'local_findings',
+                'local_pre_inspections',
+              }.contains(entry.key))) {
         continue;
       }
       for (final column in entry.value) {
@@ -127,24 +132,30 @@ class LanStandaloneJobCopy {
 
   Future<Map<String, dynamic>?> share(
     String business, {
-    bool withDocuments = false,
+    bool withCustomerHistory = false,
   }) async {
     final cursor = await _cursor(business);
     if (cursor == null || cursor < 0) return null;
-    final blocked = await _blocked(business, withDocuments: withDocuments);
+    final blocked = await _blocked(
+      business,
+      withCustomerHistory: withCustomerHistory,
+    );
     final jobs = await (db.select(
       db.localJobs,
     )..where((row) => row.businessId.equals(business))).get();
-    final linkedJobs = withDocuments
+    final linkedJobs = withCustomerHistory
         ? {
             for (final row
-                in await (db.select(db.localDocuments)..where(
-                      (row) =>
-                          row.businessId.equals(business) &
-                          row.jobId.isNotNull(),
-                    ))
+                in await db
+                    .customSelect(
+                      'SELECT job_id FROM local_documents WHERE business_id=? '
+                      'UNION SELECT job_id FROM local_pre_inspections WHERE business_id=? '
+                      'UNION SELECT found_job_id FROM local_findings WHERE business_id=? '
+                      'UNION SELECT repair_job_id FROM local_findings WHERE business_id=?',
+                      variables: List.filled(4, Variable(business)),
+                    )
                     .get())
-              row.jobId,
+              row.readNullable<String>('job_id'),
           }
         : const <String?>{};
     final numberCounts = <int?, int>{};
@@ -168,7 +179,7 @@ class LanStandaloneJobCopy {
     final recordsWithVisits = <Map<String, dynamic>>[];
     final recordsWithWorkDates = <Map<String, dynamic>>[];
     for (final job in jobs) {
-      if ((withDocuments && !linkedJobs.contains(job.id)) ||
+      if ((withCustomerHistory && !linkedJobs.contains(job.id)) ||
           !_eligible(job, business) ||
           blocked.contains(job.id) ||
           numberCounts[_number(job)] != 1) {

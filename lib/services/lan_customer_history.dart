@@ -13,7 +13,10 @@ class LanCustomerHistory {
 
   final BriskersLocalDatabase db;
 
-  Future<Map<String, Object>> share(String business) async {
+  Future<Map<String, Object>> share(
+    String business, {
+    bool includeMedia = true,
+  }) async {
     final customers = await (db.select(
       db.localCustomers,
     )..where((row) => row.businessId.equals(business))).get();
@@ -21,6 +24,8 @@ class LanCustomerHistory {
     final review = <String, Set<String>>{};
     final owners = <String, Set<String>>{};
     final jobOwners = <String, Set<String>>{};
+    final findingHistory = <String, List<Map<String, dynamic>>>{};
+    final inspectionHistory = <String, List<Map<String, dynamic>>>{};
     String identity(String kind, String id) =>
         LanRecordInventory.recordIdentity(business, kind, id);
 
@@ -107,46 +112,151 @@ class LanCustomerHistory {
       }
     }
 
-    final appointments = await (db.select(
-      db.localAppointments,
-    )..where((row) => row.businessId.equals(business))).get();
-    for (final row in appointments) {
-      holdFor({
-        row.customerId,
-        ...?owners[row.vehicleId],
-        ...?jobOwners[row.jobId],
-      }, 'Linked appointment history needs review.');
-    }
-    final findings = await (db.select(
-      db.localFindings,
-    )..where((row) => row.businessId.equals(business))).get();
-    for (final row in findings) {
-      holdFor({
-        ...?owners[row.vehicleId],
-        ...?jobOwners[row.foundJobId],
-        ...?jobOwners[row.repairJobId],
-      }, 'Linked findings or photos need review.');
-    }
-    final inspections = await (db.select(
-      db.localPreInspections,
-    )..where((row) => row.businessId.equals(business))).get();
-    for (final row in inspections) {
-      holdFor({
-        ...?owners[row.vehicleId],
-        ...?jobOwners[row.jobId],
-      }, 'Linked inspections or photos need review.');
-    }
-
-    // Some older phones still save notes and findings in the customer cache.
-    const cache = CustomerDetailCache();
-    for (final row in customers) {
-      for (final (section, label) in const [
-        ('notes', 'customer notes or attachments'),
-        ('findings', 'customer findings or photos'),
+    if (includeMedia) {
+      final tableNames = {
+        for (final row
+            in await db
+                .customSelect(
+                  "SELECT name FROM sqlite_master WHERE type='table'",
+                )
+                .get())
+          row.read<String>('name'),
+      };
+      for (final table in const [
+        'regular_payroll_tasks',
+        'regular_payroll_shop_task_jobs',
       ]) {
-        final value = await cache.load(business, row.id, section);
-        if (value is List && value.isNotEmpty) {
-          holdFor([row.id], 'Saved $label need review.');
+        if (!tableNames.contains(table)) continue;
+        for (final row
+            in await db
+                .customSelect(
+                  'SELECT DISTINCT job_id FROM $table WHERE business_id=?',
+                  variables: [Variable(business)],
+                )
+                .get()) {
+          holdFor(
+            jobOwners[row.data['job_id']] ?? const [],
+            'Linked task and payroll history needs review.',
+          );
+        }
+      }
+      final pending = {
+        for (final row
+            in await db
+                .customSelect(
+                  "SELECT entity_id FROM sync_outbox WHERE business_id=? AND state<>'done'",
+                  variables: [Variable(business)],
+                )
+                .get())
+          row.read<String>('entity_id'),
+      };
+      final appointments = await (db.select(
+        db.localAppointments,
+      )..where((row) => row.businessId.equals(business))).get();
+      for (final row in appointments) {
+        holdFor({
+          row.customerId,
+          ...?owners[row.vehicleId],
+          ...?jobOwners[row.jobId],
+        }, 'Linked appointment history needs review.');
+      }
+      final findingPhotos = <String, List<Map<String, dynamic>>>{};
+      for (final photo in await (db.select(
+        db.localFindingPhotos,
+      )..where((row) => row.businessId.equals(business))).get()) {
+        (findingPhotos[photo.findingId] ??= []).add({
+          ...photo.toJson(),
+          'localFilePath': null,
+        });
+      }
+      final inspectionPhotos = <String, List<Map<String, dynamic>>>{};
+      for (final photo in await (db.select(
+        db.localPreInspectionPhotos,
+      )..where((row) => row.businessId.equals(business))).get()) {
+        (inspectionPhotos[photo.inspectionId] ??= []).add({
+          ...photo.toJson(),
+          'localFilePath': null,
+        });
+      }
+      final findings = await (db.select(
+        db.localFindings,
+      )..where((row) => row.businessId.equals(business))).get();
+      for (final row in findings) {
+        final ids = {
+          ...?owners[row.vehicleId],
+          ...?jobOwners[row.foundJobId],
+          ...?jobOwners[row.repairJobId],
+        };
+        if (ids.length != 1 ||
+            row.foundJobId == null ||
+            row.vehicleId == null) {
+          holdFor(
+            ids,
+            'A finding has an incomplete or conflicting customer link.',
+          );
+          continue;
+        }
+        final photos = findingPhotos[row.id] ?? const <Map<String, dynamic>>[];
+        if (pending.contains(row.id) ||
+            photos.any(
+              (photo) =>
+                  pending.contains(photo['id']) ||
+                  pending.contains(photo['attachmentId']),
+            )) {
+          holdFor(ids, 'A linked finding or photo has a pending change.');
+        }
+        (findingHistory[ids.single] ??= []).add({
+          'record': row.toJson(),
+          'photos': photos,
+        });
+      }
+      final inspections = await (db.select(
+        db.localPreInspections,
+      )..where((row) => row.businessId.equals(business))).get();
+      for (final row in inspections) {
+        final ids = {...?owners[row.vehicleId], ...?jobOwners[row.jobId]};
+        if (ids.length != 1) {
+          holdFor(
+            ids,
+            'An inspection has an incomplete or conflicting customer link.',
+          );
+          continue;
+        }
+        final photos =
+            inspectionPhotos[row.id] ?? const <Map<String, dynamic>>[];
+        if (pending.contains(row.id) ||
+            photos.any(
+              (photo) =>
+                  pending.contains(photo['id']) ||
+                  pending.contains(photo['attachmentId']),
+            )) {
+          holdFor(ids, 'A linked inspection or photo has a pending change.');
+        }
+        (inspectionHistory[ids.single] ??= []).add({
+          'record': row.toJson(),
+          'photos': photos,
+        });
+      }
+
+      // Older devices may have findings saved only in their customer cache.
+      const cache = CustomerDetailCache();
+      for (final row in customers) {
+        final notes = await cache.load(business, row.id, 'notes');
+        if (notes is List && notes.isNotEmpty) {
+          holdFor([row.id], 'Saved customer notes or attachments need review.');
+        }
+        final cachedFindings = await cache.load(business, row.id, 'findings');
+        if (cachedFindings is! List || cachedFindings.isEmpty) continue;
+        final saved = {
+          for (final item
+              in findingHistory[row.id] ?? const <Map<String, dynamic>>[])
+            (item['record'] as Map)['id']: item,
+        };
+        if (cachedFindings.any(
+          (item) =>
+              item is! Map || !_matchesFindingCache(item, saved[item['id']]),
+        )) {
+          holdFor([row.id], 'Saved customer findings or photos need review.');
         }
       }
     }
@@ -157,7 +267,38 @@ class LanCustomerHistory {
           'name': row.displayName,
           'members': members[row.id]!.toList(),
           'review': (review[row.id] ?? const <String>{}).toList(),
+          'findings': findingHistory[row.id] ?? const [],
+          'inspections': inspectionHistory[row.id] ?? const [],
         },
     };
+  }
+
+  static bool _matchesFindingCache(Map cached, Map<String, dynamic>? snapshot) {
+    if (snapshot == null) return false;
+    final saved = snapshot['record'] as Map;
+    if (cached['body'] != saved['body'] ||
+        cached['status'] != saved['status'] ||
+        cached['row_version'] != saved['rowVersion'] ||
+        cached['include_on_invoice'] != saved['includeOnInvoice'] ||
+        cached['found_job_id'] != saved['foundJobId'] ||
+        cached['repair_job_id'] != saved['repairJobId']) {
+      return false;
+    }
+    final photos = snapshot['photos'] as List;
+    final attachments = cached['attachments'];
+    if (attachments == null) return photos.isEmpty;
+    if (attachments is! List || attachments.length != photos.length) {
+      return false;
+    }
+    return attachments.every(
+      (attachment) =>
+          attachment is Map &&
+          photos.any(
+            (photo) =>
+                photo['attachmentId'] == attachment['attachment_id'] &&
+                photo['storageBucket'] == attachment['bucket'] &&
+                photo['storageKey'] == attachment['key'],
+          ),
+    );
   }
 }

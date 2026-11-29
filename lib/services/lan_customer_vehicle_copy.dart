@@ -1,8 +1,11 @@
+import 'dart:io';
+
 import 'package:drift/drift.dart';
 
 import '../local/briskers_local_database.dart';
 import 'lan_record_inventory.dart';
 import 'lan_customer_history.dart';
+import 'lan_customer_inspection_copy.dart';
 import 'lan_expense_copy.dart';
 import 'lan_financial_inventory.dart';
 import 'lan_general_task_copy.dart';
@@ -11,6 +14,14 @@ import 'lan_standalone_estimate_copy.dart';
 
 typedef LanCustomerHistoryResult = ({String name, int copied, String? review});
 
+typedef LanCustomerHistoryOffer = ({
+  String name,
+  Set<String> members,
+  List<String> review,
+  List<Map<String, dynamic>> findings,
+  List<Map<String, dynamic>> inspections,
+});
+
 class _HistoryNeedsReview implements Exception {
   const _HistoryNeedsReview(this.message);
 
@@ -18,9 +29,10 @@ class _HistoryNeedsReview implements Exception {
 }
 
 class LanCustomerVehicleCopy {
-  const LanCustomerVehicleCopy(this.db);
+  const LanCustomerVehicleCopy(this.db, {this.photoDirectory});
 
   final BriskersLocalDatabase db;
+  final Future<Directory> Function()? photoDirectory;
 
   Future<int?> _cursor(String business) async {
     final state =
@@ -75,7 +87,7 @@ class LanCustomerVehicleCopy {
           'jobs': await LanStandaloneJobCopy(db).share(business),
           'historyJobs': await LanStandaloneJobCopy(
             db,
-          ).share(business, withDocuments: true),
+          ).share(business, withCustomerHistory: true),
           'customerHistories': await LanCustomerHistory(db).share(business),
           'estimates': await LanStandaloneEstimateCopy(db).share(business),
           'invoices': await LanStandaloneEstimateCopy(
@@ -293,6 +305,7 @@ class LanCustomerVehicleCopy {
     required Map<String, dynamic> bundle,
     required Iterable<LanInventoryEntry> sourceInventory,
     required Set<String> customers,
+    Future<List<int>> Function(String key)? fetchPhoto,
   }) async {
     final groups = historiesIn(bundle);
     final source = {for (final row in sourceInventory) row.identity: row};
@@ -306,6 +319,8 @@ class LanCustomerVehicleCopy {
       if (group == null) {
         throw const FormatException('Unknown customer history selection.');
       }
+      final staged = <Directory>[];
+      var committed = false;
       try {
         final copied = await db.transaction(() async {
           if (group.review.isNotEmpty) {
@@ -381,7 +396,9 @@ class LanCustomerVehicleCopy {
           }
 
           final localGroup = historiesIn({
-            'customerHistories': await LanCustomerHistory(db).share(business),
+            'customerHistories': await LanCustomerHistory(
+              db,
+            ).share(business, includeMedia: false),
           })[customer];
           if (localGroup == null ||
               !localGroup.members.containsAll(group.members)) {
@@ -396,20 +413,48 @@ class LanCustomerVehicleCopy {
               'The linked invoice payments need review.',
             );
           }
-          return missing.length + copiedReceipts;
+          final copiedInspections =
+              await LanCustomerInspectionCopy(
+                db,
+                photoDirectory: photoDirectory,
+              ).copy(
+                business,
+                group.members,
+                group.findings,
+                group.inspections,
+                fetchPhoto,
+                staged,
+              );
+          return missing.length + copiedReceipts + copiedInspections;
         });
+        committed = true;
         results.add((name: group.name, copied: copied, review: null));
       } on _HistoryNeedsReview catch (error) {
         results.add((name: group.name, copied: 0, review: error.message));
       } on StateError catch (error) {
         results.add((name: group.name, copied: 0, review: error.message));
+      } on FormatException catch (error) {
+        results.add((name: group.name, copied: 0, review: error.message));
+      } on IOException {
+        results.add((
+          name: group.name,
+          copied: 0,
+          review: 'A linked photo could not be copied.',
+        ));
+      } finally {
+        if (!committed) {
+          for (final folder in staged) {
+            await folder.delete(recursive: true);
+          }
+        }
       }
     }
     return results;
   }
 
-  static Map<String, ({String name, Set<String> members, List<String> review})>
-  historiesIn(Map<String, dynamic> bundle) {
+  static Map<String, LanCustomerHistoryOffer> historiesIn(
+    Map<String, dynamic> bundle,
+  ) {
     final raw = bundle['customerHistories'];
     if (raw is! Map<String, dynamic>) {
       throw const FormatException(
@@ -422,8 +467,7 @@ class LanCustomerVehicleCopy {
     };
   }
 
-  static ({String name, Set<String> members, List<String> review})
-  _historyGroup(String customer, Object? raw) {
+  static LanCustomerHistoryOffer _historyGroup(String customer, Object? raw) {
     if (raw is! Map ||
         raw['name'] is! String ||
         raw['members'] is! List ||
@@ -437,6 +481,8 @@ class LanCustomerVehicleCopy {
       name: raw['name'] as String,
       members: (raw['members'] as List).cast<String>().toSet(),
       review: (raw['review'] as List).cast<String>(),
+      findings: _rows(raw['findings'] ?? const [], (row) => row),
+      inspections: _rows(raw['inspections'] ?? const [], (row) => row),
     );
   }
 

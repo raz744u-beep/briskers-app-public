@@ -242,11 +242,34 @@ class LanJobPhotoCopy {
     return null;
   }
 
+  Future<int> copyCustomerPhotos(
+    String business,
+    Set<(String, String)> requiredPhotos,
+    Future<List<int>> Function(String key) fetch,
+    List<Directory> staged,
+  ) async {
+    final rows = await _photos(business);
+    final keys = {
+      for (final entry in rows.entries)
+        if (requiredPhotos.contains((
+              entry.value.data['kind'] == 'finding' ? 'finding' : 'inspection',
+              entry.value.read<String>('id'),
+            )) &&
+            entry.value.data['kind'] != 'receipt')
+          entry.key,
+    };
+    if (keys.length != requiredPhotos.length) {
+      throw StateError('A linked photo is unavailable for customer copy.');
+    }
+    return copyMissing(business, keys, fetch, staged: staged);
+  }
+
   Future<int> copyMissing(
     String business,
     Set<String> offered,
-    Future<List<int>> Function(String key) fetch,
-  ) async {
+    Future<List<int>> Function(String key) fetch, {
+    List<Directory>? staged,
+  }) async {
     final photos = await _photos(business);
     final root = await directory();
     var copied = 0;
@@ -256,6 +279,10 @@ class LanJobPhotoCopy {
       if (existing != null &&
           existing.isNotEmpty &&
           await File(existing).exists()) {
+        if (staged != null &&
+            await File(existing).length() != candidate.read<int>('byte_size')) {
+          throw StateError('A saved customer photo needs review.');
+        }
         continue;
       }
       final bytes = await fetch(key);
@@ -312,7 +339,12 @@ class LanJobPhotoCopy {
           }
           return true;
         });
-        if (saved) copied++;
+        if (saved) {
+          staged?.add(folder);
+          copied++;
+        } else if (staged != null) {
+          throw StateError('A linked photo could not be saved.');
+        }
       } finally {
         if (!saved) await folder.delete(recursive: true);
       }
