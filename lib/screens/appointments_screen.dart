@@ -71,6 +71,14 @@ class _AppointmentsScreenState extends State<AppointmentsScreen> {
           businessId: widget.businessId,
           userId: userId,
         ),
+        onBooked: () async {
+          final search = _search.text.trim();
+          final rows = await _localAppointments.appointments(
+            widget.businessId, filter: _filter,
+            search: search.isEmpty ? null : search,
+          );
+          if (mounted) setState(() => _appointments = rows);
+        },
       ),
     ));
   }

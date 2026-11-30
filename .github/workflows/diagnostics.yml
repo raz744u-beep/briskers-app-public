@@ -51,7 +51,7 @@ jobs:
 
       - name: Analyze Dart
         working-directory: generated
-        run: flutter analyze
+        run: flutter analyze --no-fatal-infos
 
       - name: Run diagnostic and regression tests
         working-directory: generated

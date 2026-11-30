@@ -3,6 +3,7 @@ BEGIN;
 CREATE TABLE public.briskers_website_appointment_requests (
   business_id uuid NOT NULL REFERENCES briskers.businesses(id) ON DELETE CASCADE,
   gmail_message_id text NOT NULL,
+  booking_operation_id uuid NOT NULL DEFAULT gen_random_uuid(),
   submission_reference text,
   received_at timestamptz NOT NULL,
   request jsonb NOT NULL CHECK (jsonb_typeof(request) = 'object'),

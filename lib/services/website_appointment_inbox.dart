@@ -55,7 +55,7 @@ class WebsiteAppointmentInbox {
     // Only this opt-in inbox read bypasses the regular shop sync mode.
     final rows = await _client
         .from('briskers_website_appointment_requests')
-        .select('gmail_message_id, received_at, request')
+        .select('gmail_message_id, booking_operation_id, received_at, request')
         .eq('business_id', businessId)
         .order('received_at', ascending: false)
         .order('gmail_message_id', ascending: false)
@@ -84,10 +84,12 @@ class WebsiteAppointmentInbox {
 class WebsiteAppointmentRequest {
   WebsiteAppointmentRequest.fromRow(Map<String, dynamic> row)
     : id = row['gmail_message_id'] as String,
+      bookingOperationId = row['booking_operation_id'] as String?,
       receivedAt = DateTime.parse(row['received_at'] as String),
       _fields = row['request'] as Map<String, dynamic>;
 
   final String id;
+  final String? bookingOperationId;
   final DateTime receivedAt;
   final Map<String, dynamic> _fields;
 
@@ -95,6 +97,32 @@ class WebsiteAppointmentRequest {
   String get phone => _text('phone');
   String get email => _text('email');
   String get serviceNeeded => _text('serviceNeeded');
+  String get vehicleYear => _text('vehicleYear');
+  String get vehicleMake => _text('vehicleMake');
+  String get vehicleModel => _text('vehicleModel');
+
+  String? matchingCustomerId(List<Map<String, dynamic>> customers) {
+    String phoneDigits(String value) {
+      final digits = value.replaceAll(RegExp(r'[^0-9]'), '');
+      return digits.length == 11 && digits.startsWith('1')
+          ? digits.substring(1)
+          : digits;
+    }
+
+    final number = phoneDigits(phone);
+    final address = email.toLowerCase();
+    final matches = customers.where((customer) {
+      final samePhone =
+          number.length >= 10 &&
+          phoneDigits(customer['phone']?.toString() ?? '') == number;
+      final sameEmail =
+          address.isNotEmpty &&
+          customer['email']?.toString().trim().toLowerCase() == address;
+      return samePhone || sameEmail;
+    });
+    return matches.length == 1 ? matches.single['id']?.toString() : null;
+  }
+
   String get preference => [
     _text('requestedDate'),
     _text('requestedTime'),
