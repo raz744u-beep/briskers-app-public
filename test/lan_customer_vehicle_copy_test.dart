@@ -151,10 +151,10 @@ void main() {
     addTearDown(() => sourceMedia.delete(recursive: true));
     addTearDown(() => receiverMedia.delete(recursive: true));
 
-    Future<LanCustomerHistoryResult> copy({Future<List<int>> Function(String key)? fetchPhoto}) async {
+    Future<LanCustomerHistoryResult> copy({Future<List<int>> Function(String key)? fetchPhoto, BriskersLocalDatabase? destination}) async {
       final bundle = jsonDecode(jsonEncode(await LanCustomerVehicleCopy(sender).share(shop))) as Map<String, dynamic>;
       final source = await LanRecordInventory(sender).read(shop);
-      return (await LanCustomerVehicleCopy(receiver, photoDirectory: () async => receiverMedia).copyHistories(
+      return (await LanCustomerVehicleCopy(destination ?? receiver, photoDirectory: () async => receiverMedia).copyHistories(
         business: shop, bundle: bundle, sourceInventory: source,
         customers: {identity('customer', 'client')}, fetchPhoto: fetchPhoto,
       )).single;
@@ -181,13 +181,49 @@ void main() {
     expect((await receiver.select(receiver.localDocuments).getSingle()).id, 'conflict');
     await receiver.customStatement("DELETE FROM local_documents WHERE id='conflict'");
 
-    // Simulate a receiver left with a customer from an earlier app version.
-    await receiver.into(receiver.localCustomers).insert(
-      await sender.select(sender.localCustomers).getSingle(),
+    final newReceiver = BriskersLocalDatabase(NativeDatabase.memory());
+    addTearDown(newReceiver.close);
+    await seedCursor(newReceiver, 40);
+    await newReceiver.customStatement(
+      "INSERT INTO local_sync_states (business_id, scope, last_server_cursor, bootstrapped) "
+      "VALUES ('shop','jobs',40,1),('shop','documents',40,1)",
+    );
+    expect(await copy(destination: newReceiver),
+      (name: 'Grouped Customer', copied: 4, review: null));
+    expect((await newReceiver.select(newReceiver.localCustomers).getSingle()).id, 'client');
+    expect(await copy(destination: newReceiver),
+      (name: 'Grouped Customer', copied: 0, review: null));
+
+    // Different customer ID and matching name requires review.
+    await receiver.customStatement(
+      "INSERT INTO local_customers(id,business_id,display_name) VALUES ('other-id','shop','Grouped Customer')",
+    );
+    expect((await copy()).review, contains('Possible duplicate'));
+    expect((await receiver.select(receiver.localCustomers).getSingle()).id, 'other-id');
+    await receiver.customStatement("DELETE FROM local_customers WHERE id='other-id'");
+
+    // Match by durable ID and keep the receiving profile's newer information.
+    await receiver.customStatement(
+      "INSERT INTO local_customers(id,business_id,display_name,phone) "
+      "VALUES ('client','shop','Updated Customer','504-555-0110')",
     );
     expect(await copy(), (name: 'Grouped Customer', copied: 3, review: null));
+    expect((await receiver.select(receiver.localCustomers).getSingle()).displayName, 'Updated Customer');
     expect((await receiver.select(receiver.localDocuments).getSingle()).jobId, 'job');
     expect((await receiver.select(receiver.localCustomerVehicles).getSingle()).vehicleId, 'car');
+    expect(await copy(), (name: 'Grouped Customer', copied: 0, review: null));
+
+    for (final db in [sender, receiver]) {
+      await db.customStatement(
+        'CREATE TABLE regular_payroll_tasks (business_id TEXT, job_id TEXT, id TEXT, description TEXT)',
+      );
+      await db.customStatement(
+        "INSERT INTO regular_payroll_tasks VALUES ('shop','job','labor',?)",
+        [db == sender ? 'Repair' : 'Old description'],
+      );
+    }
+    expect((await copy()).review, contains('job J-91 has unmatched task or payroll history'));
+    await receiver.customStatement("UPDATE regular_payroll_tasks SET description='Repair'");
     expect(await copy(), (name: 'Grouped Customer', copied: 0, review: null));
     await sender.customStatement(
       "INSERT INTO local_documents(id,business_id,customer_id,job_id,kind,document_number,status,total) "
