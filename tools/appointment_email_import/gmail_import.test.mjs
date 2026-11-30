@@ -65,6 +65,48 @@ test('keeps multiline service notes and restricts the sender and subject', () =>
   assert.equal(readAppointmentEmail(email('wrong-subject', body, { subject: 'General question' }), source), null);
 });
 
+test('reads the static site format and ignores estimates and general questions', () => {
+  const body = [
+    'A new appointment request was submitted on the Briskers website.',
+    '',
+    'Name: Sample Driver',
+    'Phone: 504-555-0100',
+    'Email: sample@example.com',
+    'Year: 2020',
+    'Make: BMW',
+    'Model: X3',
+    'Request: Appointment',
+    'Preferred date: 2026-12-01',
+    'Preferred time: 9:00 AM',
+    '',
+    'Description of the issue:',
+    'Check the brakes.',
+    '',
+    'Submitted: 2026-11-29T22:07:33-06:00 (America/Chicago)',
+    'Reference: sample-web-123',
+    '',
+  ].join('\r\n');
+  const sender = 'noreply@briskers.com';
+  const subject = type => `Briskers Website – ${type}: Sample Driver`;
+  const request = readAppointmentEmail(email('website', body, { sender, subject: subject('Appointment Request') }));
+  assert.equal(request.submissionId, 'sample-web-123');
+  assert.equal(request.vehicleMake, 'BMW');
+  assert.equal(request.vehicleModel, 'X3');
+  assert.equal(request.requestedDate, '2026-12-01');
+  assert.equal(request.requestedTime, '9:00 AM');
+  assert.equal(request.serviceNeeded, 'Check the brakes.');
+  assert.deepEqual(request.reviewIssues, []);
+
+  const noPreference = body.replace('2026-12-01', 'not given').replace('9:00 AM', 'not given');
+  const optional = readAppointmentEmail(email('optional', noPreference, { sender, subject: subject('Appointment Request') }));
+  assert.equal(optional.requestedDate, undefined);
+  assert.equal(optional.requestedTime, undefined);
+  assert.deepEqual(optional.reviewIssues, []);
+  for (const type of ['Estimate Request', 'General Question']) {
+    assert.equal(readAppointmentEmail(email('ignored', body, { sender, subject: subject(type) })), null);
+  }
+});
+
 test('imports every page and uses the same message identity on retry', async () => {
   const delivered = new Map();
   const scan = () => importAppointmentEmails({

@@ -1,4 +1,8 @@
 const gmailMessagesUrl = 'https://gmail.googleapis.com/gmail/v1/users/me/messages';
+const websiteSource = {
+  sender: 'noreply@briskers.com',
+  subjectPrefix: 'Briskers Website – Appointment Request:',
+};
 
 const fieldNames = new Map([
   ['name', 'name'],
@@ -10,7 +14,10 @@ const fieldNames = new Map([
   ['model', 'vehicleModel'],
   ['requested date', 'requestedDate'],
   ['requested time', 'requestedTime'],
+  ['preferred date', 'requestedDate'],
+  ['preferred time', 'requestedTime'],
   ['service needed', 'serviceNeeded'],
+  ['description of the issue', 'serviceNeeded'],
   ['request id', 'submissionId'],
 ]);
 
@@ -34,6 +41,11 @@ function decodeBody(data) {
 
 function readFields(body) {
   const fields = {};
+  const footer = body.match(/\r?\nSubmitted:[^\r\n]+\r?\nReference:[ \t]*([\w-]+)[ \t]*\s*$/i);
+  if (footer) {
+    fields.submissionId = footer[1];
+    body = body.slice(0, footer.index);
+  }
   const repeatedFields = new Set();
   let readingService = false;
   for (const line of body.split(/\r?\n/)) {
@@ -54,8 +66,11 @@ function readFields(body) {
     fields[name] = line.slice(separator + 1).trim();
     readingService = name === 'serviceNeeded';
   }
-  if (fields.serviceNeeded) fields.serviceNeeded = fields.serviceNeeded.trimEnd();
+  if (fields.serviceNeeded) fields.serviceNeeded = fields.serviceNeeded.trim();
   for (const name of repeatedFields) delete fields[name];
+  for (const name of ['requestedDate', 'requestedTime']) {
+    if (fields[name]?.toLowerCase() === 'not given') delete fields[name];
+  }
   return { fields, repeatedFields: [...repeatedFields] };
 }
 
@@ -64,7 +79,7 @@ function address(header) {
   return (text.match(/<([^<>]+)>$/)?.[1] ?? text).trim().toLowerCase();
 }
 
-export function readAppointmentEmail(message, { sender, subjectPrefix }) {
+export function readAppointmentEmail(message, { sender, subjectPrefix } = websiteSource) {
   const headers = new Map(
     (message.payload?.headers ?? []).map(({ name, value }) => [name.toLowerCase(), value]),
   );
@@ -104,8 +119,8 @@ async function gmailGet(url, accessToken, fetchMessage) {
 // Keep the same time window on retry and upsert by Gmail message ID.
 export async function importAppointmentEmails({
   accessToken,
-  sender,
-  subjectPrefix,
+  sender = websiteSource.sender,
+  subjectPrefix = websiteSource.subjectPrefix,
   afterSeconds,
   saveRequest,
   fetchMessage = fetch,
