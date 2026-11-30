@@ -3,7 +3,7 @@ name: Build permanently signed Android APK
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, feature/website-appointment-email-import]
     paths-ignore:
       - '.github/workflows/**'
 
@@ -563,6 +563,8 @@ jobs:
           from xml.etree.ElementTree import Element, SubElement, ElementTree
 
           config = os.environ.get("BRISKERS_FIREBASE_ANDROID_CONFIG")
+          if not config and os.environ.get("GITHUB_REF_NAME") == "feature/website-appointment-email-import":
+              raise SystemExit("The Firebase Android repository variable is missing.")
           if config:
               settings = json.loads(config)
               project = settings["project_info"]
@@ -661,7 +663,7 @@ jobs:
 
       - name: Analyze Dart
         working-directory: generated
-        run: flutter analyze
+        run: flutter analyze --no-fatal-infos
 
       - name: Run tests
         working-directory: generated

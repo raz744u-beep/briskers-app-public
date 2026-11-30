@@ -25,3 +25,5 @@ Invoke the function once with the dedicated trigger secret and confirm a success
 For Android, register `com.briskers.briskers_app` in the same Firebase project as the messaging service account. Store its Android client `google-services.json` as the `BRISKERS_FIREBASE_ANDROID_CONFIG` repository variable for the signed build workflow. Keep the messaging service account and Gmail approval files out of source control.
 
 Google's External OAuth **Testing** mode issues seven-day refresh tokens for Gmail access. Use it for the S26 smoke test. Before a durable rollout, resolve the project's OAuth publishing and verification requirements and renew the Gmail authorization.
+
+The appointment feature branch runs the signed Android build when source changes. It requires the Android Firebase variable before building.
