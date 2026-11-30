@@ -1,0 +1,118 @@
+import 'dart:convert';
+
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+
+import '../core/supabase_config.dart';
+
+class WebsiteAppointmentInbox {
+  WebsiteAppointmentInbox({
+    required this.businessId,
+    required this.userId,
+    SupabaseClient? client,
+  }) : _client = client ?? supabase;
+
+  final String businessId;
+  final String userId;
+  final SupabaseClient _client;
+
+  String get _preferenceKey =>
+      'website_appointment_inbox_${businessId}_$userId';
+  String get _cacheKey => '${_preferenceKey}_requests';
+
+  Future<bool> isEnabled() async {
+    final preferences = await SharedPreferences.getInstance();
+    return preferences.getBool(_preferenceKey) ?? false;
+  }
+
+  Future<void> setEnabled(bool enabled) async {
+    final preferences = await SharedPreferences.getInstance();
+    if (!await preferences.setBool(_preferenceKey, enabled)) {
+      throw StateError('Could not save the website request setting.');
+    }
+    if (!enabled) await preferences.remove(_cacheKey);
+  }
+
+  Future<List<WebsiteAppointmentRequest>> cachedRequests() async {
+    if (!await isEnabled()) return [];
+    final preferences = await SharedPreferences.getInstance();
+    final cached = preferences.getString(_cacheKey);
+    if (cached == null) return [];
+    try {
+      return _requests(jsonDecode(cached) as List<dynamic>);
+    } on FormatException {
+      return [];
+    } on TypeError {
+      return [];
+    }
+  }
+
+  Future<List<WebsiteAppointmentRequest>> refresh() async {
+    if (!await isEnabled() || _client.auth.currentUser?.id != userId) {
+      return [];
+    }
+
+    // Only this opt-in inbox read bypasses the regular shop sync mode.
+    final rows = await _client
+        .from('briskers_website_appointment_requests')
+        .select('gmail_message_id, received_at, request')
+        .eq('business_id', businessId)
+        .order('received_at', ascending: false)
+        .order('gmail_message_id', ascending: false)
+        .limit(100)
+        .timeout(const Duration(seconds: 15));
+
+    if (_client.auth.currentUser?.id != userId || !await isEnabled()) {
+      return [];
+    }
+    final requests = _requests(rows);
+    final preferences = await SharedPreferences.getInstance();
+    await preferences.setString(_cacheKey, jsonEncode(rows));
+    return requests;
+  }
+
+  List<WebsiteAppointmentRequest> _requests(List<dynamic> rows) {
+    return rows
+        .map(
+          (row) =>
+              WebsiteAppointmentRequest.fromRow(row as Map<String, dynamic>),
+        )
+        .toList(growable: false);
+  }
+}
+
+class WebsiteAppointmentRequest {
+  WebsiteAppointmentRequest.fromRow(Map<String, dynamic> row)
+    : id = row['gmail_message_id'] as String,
+      receivedAt = DateTime.parse(row['received_at'] as String),
+      _fields = row['request'] as Map<String, dynamic>;
+
+  final String id;
+  final DateTime receivedAt;
+  final Map<String, dynamic> _fields;
+
+  String get name => _text('name');
+  String get phone => _text('phone');
+  String get email => _text('email');
+  String get serviceNeeded => _text('serviceNeeded');
+  String get preference => [
+    _text('requestedDate'),
+    _text('requestedTime'),
+  ].where((item) => item.isNotEmpty).join(' · ');
+
+  String get vehicle {
+    final makeAndModel = [
+      _text('vehicleMake'),
+      _text('vehicleModel'),
+    ].where((item) => item.isNotEmpty).join(' ');
+    return [
+      _text('vehicleYear'),
+      makeAndModel.isEmpty ? _text('vehicle') : makeAndModel,
+    ].where((item) => item.isNotEmpty).join(' ');
+  }
+
+  bool get needsReview =>
+      (_fields['reviewIssues'] as List<dynamic>?)?.isNotEmpty ?? false;
+
+  String _text(String key) => (_fields[key] as String?)?.trim() ?? '';
+}
