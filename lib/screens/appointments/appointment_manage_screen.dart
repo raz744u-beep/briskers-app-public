@@ -4,9 +4,12 @@ import 'package:intl/intl.dart';
 import '../../core/briskers_colors.dart';
 import '../../core/appointment_action_policy.dart';
 import '../../core/connection_mode.dart';
+import '../../core/briskers_i18n.dart';
 import '../../services/appointment_sync_service.dart';
 import '../../services/local_customer_repository.dart';
 import '../../services/briskers_api.dart';
+import '../../services/website_appointment_inbox.dart';
+import '../customers/new_customer_screen.dart';
 
 class AppointmentManageScreen extends StatefulWidget {
   const AppointmentManageScreen({
@@ -14,11 +17,13 @@ class AppointmentManageScreen extends StatefulWidget {
     required this.businessId,
     this.appointment,
     this.isOwner = false,
+    this.websiteRequest,
   });
 
   final String businessId;
   final Map<String, dynamic>? appointment;
   final bool isOwner;
+  final WebsiteAppointmentRequest? websiteRequest;
 
   @override
   State<AppointmentManageScreen> createState() =>
@@ -33,6 +38,9 @@ class _AppointmentManageScreenState extends State<AppointmentManageScreen> {
           ?.toString().startsWith('local-appointment-') == true;
   // Existing appointments are always edited locally first in Auto mode too.
   bool get _offlineEditing => _editing;
+  bool get _useLocalCustomers => _offlineEditing ||
+      widget.websiteRequest != null ||
+      BriskersConnectionModeController.instance.forceOffline;
 
   final _title = TextEditingController(text: 'Service appointment');
   final _description = TextEditingController();
@@ -48,6 +56,8 @@ class _AppointmentManageScreenState extends State<AppointmentManageScreen> {
   int _durationMinutes = 60;
   bool _loading = true;
   bool _saving = false;
+  bool _dateChosen = false;
+  bool _timeChosen = false;
   String? _error;
 
   bool get _editing => widget.appointment != null;
@@ -75,6 +85,8 @@ class _AppointmentManageScreenState extends State<AppointmentManageScreen> {
       _employeeId = appointment['employee_id']?.toString();
       _title.text = appointment['title']?.toString() ?? 'Service appointment';
       _description.text = appointment['description']?.toString() ?? '';
+    } else if (widget.websiteRequest case final request?) {
+      _description.text = request.serviceNeeded;
     }
     _load();
   }
@@ -87,15 +99,17 @@ class _AppointmentManageScreenState extends State<AppointmentManageScreen> {
   }
 
   Future<void> _load() async {
-    if (_offlineEditing || BriskersConnectionModeController.instance.forceOffline) {
+    if (_useLocalCustomers) {
       final item = widget.appointment ?? const <String,dynamic>{};
       final cachedCustomers = _pendingCreate || !_editing ||
               widget.appointment?['job_id'] == null
           ? await _localCustomers.customers(widget.businessId)
           : <Map<String,dynamic>>[];
+      _customerId ??= widget.websiteRequest?.matchingCustomerId(cachedCustomers);
       if ((_pendingCreate || !_editing || widget.appointment?['job_id'] == null) && _customerId != null) {
         await _loadLocalVehicles(_customerId!);
       }
+      if (!mounted) return;
       setState(() {
         _customers = _pendingCreate || !_editing || widget.appointment?['job_id'] == null ? cachedCustomers : [{'id':_customerId, 'display_name':item['customer'] ?? 'Customer'}];
         if (!_pendingCreate && widget.appointment?['job_id'] != null) {
@@ -228,6 +242,7 @@ class _AppointmentManageScreenState extends State<AppointmentManageScreen> {
     );
     if (date == null || !mounted) return;
     setState(() {
+      _dateChosen = true;
       _startsAt = DateTime(
         date.year,
         date.month,
@@ -245,6 +260,7 @@ class _AppointmentManageScreenState extends State<AppointmentManageScreen> {
     );
     if (time == null || !mounted) return;
     setState(() {
+      _timeChosen = true;
       _startsAt = DateTime(
         _startsAt.year,
         _startsAt.month,
@@ -255,7 +271,39 @@ class _AppointmentManageScreenState extends State<AppointmentManageScreen> {
     });
   }
 
+  Future<void> _createWebsiteCustomer(WebsiteAppointmentRequest request) async {
+    final id = await Navigator.of(context).push<String>(
+      MaterialPageRoute(
+        builder: (_) => NewCustomerScreen(
+          businessId: widget.businessId,
+          initialName: request.name,
+          initialPhone: request.phone,
+          initialEmail: request.email,
+          initialVehicle: {
+            'year': request.vehicleYear,
+            'make': request.vehicleMake,
+            'model': request.vehicleModel,
+          },
+          returnCustomerId: true,
+        ),
+      ),
+    );
+    if (!mounted || id == null) return;
+    setState(() {
+      _customerId = id;
+      _vehicleId = null;
+      _loading = true;
+    });
+    await _load();
+  }
+
   Future<void> _save() async {
+    if (_saving) return;
+    if (widget.websiteRequest != null &&
+        (!_dateChosen || !_timeChosen || !_startsAt.isAfter(DateTime.now()))) {
+      setState(() => _error = tr('chooseWebsiteAppointmentTime'));
+      return;
+    }
     if (_editing && !AppointmentActionPolicy.canEdit(
       canManage: true,
       isOwner: widget.isOwner,
@@ -291,6 +339,7 @@ class _AppointmentManageScreenState extends State<AppointmentManageScreen> {
           description: _description.text.trim().isEmpty
               ? null : _description.text.trim(),
           startsAt: _startsAt,endsAt: endsAt,employeeId: _employeeId,
+          websiteBookingOperationId: widget.websiteRequest?.bookingOperationId,
         );
       } else if (_offlineEditing) {
         if (_pendingCreate && (customerId != widget.appointment!['customer_id']?.toString() ||
@@ -348,6 +397,7 @@ class _AppointmentManageScreenState extends State<AppointmentManageScreen> {
         padding: const EdgeInsets.all(16),
         children: [
           DropdownButtonFormField<String>(
+            key: widget.websiteRequest == null ? null : ValueKey(_customerId),
             initialValue: _customerId,
             isExpanded: true,
             decoration: const InputDecoration(
@@ -376,7 +426,7 @@ class _AppointmentManageScreenState extends State<AppointmentManageScreen> {
                 _vehicles = const [];
               });
               if (value != null) {
-                if (_offlineEditing || BriskersConnectionModeController.instance.forceOffline ||
+                if (_useLocalCustomers ||
                     await _localCustomers.hasBootstrap(widget.businessId)) {
                   await _loadLocalVehicles(value);
                 }
@@ -438,6 +488,19 @@ class _AppointmentManageScreenState extends State<AppointmentManageScreen> {
               alignLabelWithHint: true,
             ),
           ),
+          if (widget.websiteRequest case final request?) ...[
+            if (request.preference.isNotEmpty)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(tr('websiteRequestPreferredTime')),
+                subtitle: Text(request.preference),
+              ),
+            TextButton.icon(
+              onPressed: _saving ? null : () => _createWebsiteCustomer(request),
+              icon: const Icon(Icons.person_add_outlined),
+              label: Text(tr('websiteRequestNewCustomer')),
+            ),
+          ],
           const SizedBox(height: 16),
           Row(
             children: [
@@ -445,7 +508,9 @@ class _AppointmentManageScreenState extends State<AppointmentManageScreen> {
                 child: OutlinedButton.icon(
                   onPressed: _pickDate,
                   icon: const Icon(Icons.event_outlined),
-                  label: Text(DateFormat('EEE, MMM d').format(_startsAt)),
+                  label: Text(widget.websiteRequest != null && !_dateChosen
+                      ? tr('websiteRequestChooseDate')
+                      : DateFormat('EEE, MMM d').format(_startsAt)),
                 ),
               ),
               const SizedBox(width: 10),
@@ -453,7 +518,9 @@ class _AppointmentManageScreenState extends State<AppointmentManageScreen> {
                 child: OutlinedButton.icon(
                   onPressed: _pickTime,
                   icon: const Icon(Icons.schedule_outlined),
-                  label: Text(DateFormat('h:mm a').format(_startsAt)),
+                  label: Text(widget.websiteRequest != null && !_timeChosen
+                      ? tr('websiteRequestChooseTime')
+                      : DateFormat('h:mm a').format(_startsAt)),
                 ),
               ),
             ],

@@ -223,13 +223,15 @@ class AppointmentSyncService {
     required DateTime startsAt,
     required DateTime endsAt,
     String? employeeId,
+    String? websiteBookingOperationId,
   }) async {
     if (customerId.isEmpty || title.trim().isEmpty ||
         !endsAt.isAfter(startsAt)) {
       throw ArgumentError('Valid customer, title, and appointment times required.');
     }
     await _checkCachedVehicleAssociation(businessId,customerId,vehicleId);
-    final operationId = _operationId('appointment-create');
+    final operationId =
+        websiteBookingOperationId ?? _operationId('appointment-create');
     final localId = 'local-appointment-$operationId';
     final payload = <String, dynamic>{
       'operation_id': operationId,
@@ -243,6 +245,15 @@ class AppointmentSyncService {
       'employee_id': employeeId,
     };
     await _database.transaction(() async {
+      if (websiteBookingOperationId != null) {
+        if (await hasWebsiteBooking(businessId, websiteBookingOperationId)) {
+          throw StateError('This website request was already booked on this device.');
+        }
+        await _database.customStatement(
+          'INSERT INTO local_website_bookings (business_id, operation_id) VALUES (?, ?)',
+          [businessId, websiteBookingOperationId],
+        );
+      }
       await _database.customStatement(
         """INSERT INTO local_appointments (
           id,business_id,customer_id,vehicle_id,employee_id,
@@ -262,6 +273,32 @@ class AppointmentSyncService {
     });
     _syncEvents.add(businessId);
     return localId;
+  }
+
+  Future<void> _ensureWebsiteBookings() => _database.customStatement('''
+    CREATE TABLE IF NOT EXISTS local_website_bookings (
+      business_id TEXT NOT NULL,
+      operation_id TEXT NOT NULL,
+      PRIMARY KEY (business_id, operation_id)
+    )
+  ''');
+
+  Future<bool> hasWebsiteBooking(String businessId, String operationId) async {
+    await _ensureWebsiteBookings();
+    final row = await _database.customSelect(
+      'SELECT 1 FROM local_website_bookings WHERE business_id = ? AND operation_id = ?',
+      variables: [Variable<String>(businessId), Variable<String>(operationId)],
+    ).getSingleOrNull();
+    return row != null;
+  }
+
+  Future<Set<String>> websiteBookings(String businessId) async {
+    await _ensureWebsiteBookings();
+    final rows = await _database.customSelect(
+      'SELECT operation_id FROM local_website_bookings WHERE business_id = ?',
+      variables: [Variable<String>(businessId)],
+    ).get();
+    return rows.map((row) => row.read<String>('operation_id')).toSet();
   }
 
   /// Cancel an appointment created offline before any upload attempt.

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../core/briskers_colors.dart';
 import '../core/briskers_i18n.dart';
 import '../core/supabase_config.dart';
+import '../services/website_appointment_alerts.dart';
 import 'expenses_screen.dart';
 import 'settings/settings_screen.dart';
 
@@ -92,7 +93,17 @@ class MoreScreen extends StatelessWidget {
         ListTile(
           leading: const Icon(Icons.logout),
           title: Text(tr('signOut')),
-          onTap: () => supabase.auth.signOut(),
+          onTap: () async {
+            final userId = supabase.auth.currentUser?.id;
+            if (userId != null) {
+              try {
+                await WebsiteAppointmentAlerts(businessId, userId).disable();
+              } catch (_) {
+                // Sign-out must remain available when the phone loses internet.
+              }
+            }
+            await supabase.auth.signOut();
+          },
         ),
       ],
     );

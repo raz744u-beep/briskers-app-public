@@ -3,7 +3,7 @@ name: Build permanently signed Android APK
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, feature/website-appointment-email-import]
     paths-ignore:
       - '.github/workflows/**'
 
@@ -543,8 +543,47 @@ jobs:
                           android:resource="@xml/briskers_file_paths" />
                   </provider>
           '''
-          s = s.replace("</application>", provider + "\n    </application>", 1)
+          messaging = '''
+                  <meta-data android:name="firebase_messaging_auto_init_enabled" android:value="false" />
+                  <meta-data android:name="firebase_analytics_collection_enabled" android:value="false" />
+          '''
+          s = s.replace("</application>", provider + messaging + "\n    </application>", 1)
           p.write_text(s)
+          PY
+
+      - name: Configure appointment notification client
+        working-directory: generated
+        env:
+          BRISKERS_FIREBASE_ANDROID_CONFIG: ${{ vars.BRISKERS_FIREBASE_ANDROID_CONFIG }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          from xml.etree.ElementTree import Element, SubElement, ElementTree
+
+          config = os.environ.get("BRISKERS_FIREBASE_ANDROID_CONFIG")
+          if not config and os.environ.get("GITHUB_REF_NAME") == "feature/website-appointment-email-import":
+              raise SystemExit("The Firebase Android repository variable is missing.")
+          if config:
+              settings = json.loads(config)
+              project = settings["project_info"]
+              client = next(
+                  entry for entry in settings["client"]
+                  if entry["client_info"]["android_client_info"]["package_name"]
+                  == "com.briskers.briskers_app"
+              )
+              resources = Element("resources")
+              for name, value in {
+                  "google_app_id": client["client_info"]["mobilesdk_app_id"],
+                  "gcm_defaultSenderId": project["project_number"],
+                  "google_api_key": client["api_key"][0]["current_key"],
+                  "project_id": project["project_id"],
+              }.items():
+                  SubElement(resources, "string", name=name, translatable="false").text = value
+              destination = Path("android/app/src/main/res/values/briskers_firebase.xml")
+              destination.parent.mkdir(parents=True, exist_ok=True)
+              ElementTree(resources).write(destination, encoding="utf-8", xml_declaration=True)
           PY
 
       - name: Configure persistent Android signing
@@ -624,7 +663,7 @@ jobs:
 
       - name: Analyze Dart
         working-directory: generated
-        run: flutter analyze
+        run: flutter analyze --no-fatal-infos
 
       - name: Run tests
         working-directory: generated

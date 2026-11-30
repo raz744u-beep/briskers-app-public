@@ -10,11 +10,14 @@ import '../core/briskers_colors.dart';
 import '../core/briskers_i18n.dart';
 import '../core/connection_mode.dart';
 import '../core/appointment_action_policy.dart';
+import '../core/supabase_config.dart';
 import '../services/appointment_sync_service.dart';
 import '../services/briskers_api.dart';
 import '../services/job_sync_service.dart';
 import '../services/local_appointment_repository.dart';
+import '../services/website_appointment_inbox.dart';
 import 'appointments/appointment_manage_screen.dart';
+import 'appointments/website_appointment_inbox_screen.dart';
 import 'jobs/job_detail_screen.dart';
 
 class AppointmentsScreen extends StatefulWidget {
@@ -58,6 +61,27 @@ class _AppointmentsScreenState extends State<AppointmentsScreen> {
 
   bool get _canCheckIn =>
       _canManage || widget.roleCode == 'kiosk';
+
+  void _openWebsiteRequests() {
+    final userId = supabase.auth.currentUser?.id;
+    if (userId == null) return;
+    Navigator.of(context).push(MaterialPageRoute<void>(
+      builder: (_) => WebsiteAppointmentInboxScreen(
+        inbox: WebsiteAppointmentInbox(
+          businessId: widget.businessId,
+          userId: userId,
+        ),
+        onBooked: () async {
+          final search = _search.text.trim();
+          final rows = await _localAppointments.appointments(
+            widget.businessId, filter: _filter,
+            search: search.isEmpty ? null : search,
+          );
+          if (mounted) setState(() => _appointments = rows);
+        },
+      ),
+    ));
+  }
 
   @override
   void dispose() {
@@ -971,6 +995,13 @@ class _AppointmentsScreenState extends State<AppointmentsScreen> {
             child: ListView(
               padding: const EdgeInsets.fromLTRB(12, 8, 12, 84),
               children: [
+                if (_canManage && supabase.auth.currentUser != null)
+                  ListTile(
+                    leading: const Icon(Icons.inbox_outlined),
+                    title: Text(tr('websiteRequests')),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: _openWebsiteRequests,
+                  ),
                 if (_canManage && _onlineReady && _pending > 0) ...[
                   const SizedBox(height: 10),
                   Card(
