@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:qr/qr.dart';
 
+import '../../core/briskers_colors.dart';
 import '../../local/local_database_provider.dart';
 import '../../services/lan_customer_vehicle_copy.dart';
 import '../../services/lan_inventory_session.dart';
@@ -16,17 +17,63 @@ import '../../services/lan_record_inventory.dart';
 import '../payroll/owner_payroll_connection.dart';
 import 'lan_pairing_scanner_screen.dart';
 
-class LanInventoryPreviewScreen extends StatefulWidget {
+class LanInventoryPreviewScreen extends StatelessWidget {
   const LanInventoryPreviewScreen({super.key, required this.businessId});
 
   final String businessId;
 
   @override
-  State<LanInventoryPreviewScreen> createState() =>
-      _LanInventoryPreviewScreenState();
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    const accent = BriskersColors.settings;
+    return Theme(
+      data: theme.copyWith(
+        colorScheme: theme.colorScheme.copyWith(
+          primary: accent,
+          onPrimary: Colors.white,
+          error: BriskersColors.destructive,
+        ),
+        appBarTheme: theme.appBarTheme.copyWith(
+          backgroundColor: accent,
+          foregroundColor: Colors.white,
+          surfaceTintColor: Colors.transparent,
+        ),
+        filledButtonTheme: FilledButtonThemeData(
+          style: FilledButton.styleFrom(
+            backgroundColor: BriskersColors.customerSave,
+            foregroundColor: Colors.white,
+            minimumSize: const Size(64, 48),
+          ),
+        ),
+        outlinedButtonTheme: OutlinedButtonThemeData(
+          style: OutlinedButton.styleFrom(minimumSize: const Size(64, 48)),
+        ),
+        cardTheme: theme.cardTheme.copyWith(
+          color: BriskersColors.surface,
+          surfaceTintColor: Colors.transparent,
+          elevation: 0,
+          margin: EdgeInsets.zero,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+            side: const BorderSide(color: BriskersColors.divider),
+          ),
+        ),
+      ),
+      child: _LanInventoryPage(businessId: businessId),
+    );
+  }
 }
 
-class _LanInventoryPreviewScreenState extends State<LanInventoryPreviewScreen> {
+class _LanInventoryPage extends StatefulWidget {
+  const _LanInventoryPage({required this.businessId});
+
+  final String businessId;
+
+  @override
+  State<_LanInventoryPage> createState() => _LanInventoryPageState();
+}
+
+class _LanInventoryPageState extends State<_LanInventoryPage> {
   final _code = TextEditingController();
   LanInventorySession? _offer;
   Timer? _expiry;
@@ -56,7 +103,13 @@ class _LanInventoryPreviewScreenState extends State<LanInventoryPreviewScreen> {
     try {
       await action();
     } catch (error) {
-      if (mounted) setState(() => _error = '$error');
+      if (mounted) {
+        final message = '$error';
+        setState(() => _error = message);
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(message)));
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -132,7 +185,10 @@ class _LanInventoryPreviewScreenState extends State<LanInventoryPreviewScreen> {
     FocusScope.of(context).unfocus();
     final code = await Navigator.push<String>(
       context,
-      MaterialPageRoute(builder: (_) => const LanPairingScannerScreen()),
+      MaterialPageRoute(
+        builder: (_) =>
+            InheritedTheme.captureAll(context, const LanPairingScannerScreen()),
+      ),
     );
     if (!mounted || code == null) return;
     _code.text = code;
@@ -164,56 +220,111 @@ class _LanInventoryPreviewScreenState extends State<LanInventoryPreviewScreen> {
     }
   });
 
-  static const _copyKinds = {
-    'customer',
-    'vehicle',
-    'job',
-    'estimate',
-    'invoice',
-  };
-
   Future<void> _copyMissingRecords() => _run(() async {
     final code = _comparedCode;
     final difference = _difference;
     final source = _sourceInventory;
     if (code == null || difference == null || source == null) return;
-    final candidates = difference.onlyOnSource
-        .where((item) => _copyKinds.contains(item.kind))
-        .toList();
-    if (candidates.isEmpty) return;
-    final approved = await _chooseCopy(
-      title: 'Choose records to copy',
-      instructions:
-          'Select any missing customer, vehicle, or job that the record needs.',
-      candidates: [
-        for (final entry in candidates)
-          MapEntry(entry.identity, _recordLabel(entry)),
-      ],
-    );
-    if (approved == null || !mounted) return;
     final bundle = await LanInventorySession.fetchRecordCopy(
       code,
       widget.businessId,
     );
     if (!mounted) return;
-    final result = await LanCustomerVehicleCopy(localDatabase).copyMissing(
+    final missing = {
+      for (final entry in difference.onlyOnSource) entry.identity,
+    };
+    final sourceById = {for (final entry in source) entry.identity: entry};
+    final histories = LanCustomerVehicleCopy.historiesIn(bundle);
+    final reviewIds = {
+      for (final row in [...difference.different, ...difference.unverified])
+        row.identity,
+    };
+    final candidates = <MapEntry<String, String>>[];
+    final heldCustomers = <String>{};
+    for (final entry in histories.entries) {
+      final group = entry.value;
+      if (!group.members.any(missing.contains) &&
+          group.findings.isEmpty &&
+          group.inspections.isEmpty) {
+        continue;
+      }
+      final counts = <String, int>{};
+      for (final id in group.members) {
+        final kind = sourceById[id]?.kind;
+        if (kind == null || kind == 'customer') continue;
+        counts.update(kind, (count) => count + 1, ifAbsent: () => 1);
+      }
+      if (group.findings.isNotEmpty) counts['finding'] = group.findings.length;
+      if (group.inspections.isNotEmpty) {
+        counts['inspection'] = group.inspections.length;
+      }
+      final photos = [...group.findings, ...group.inspections].fold<int>(
+        0,
+        (count, row) => count + ((row['photos'] as List?)?.length ?? 0),
+      );
+      if (photos > 0) counts['photo'] = photos;
+      final review = [
+        ...group.review,
+        if (group.members.any((id) => !sourceById.containsKey(id)))
+          'A linked record is unavailable on the source phone.',
+        if (group.members.any(reviewIds.contains))
+          'A linked record differs or needs verification.',
+      ];
+      final evidence = [
+        if (counts.isNotEmpty)
+          counts.entries
+              .map(
+                (item) =>
+                    '${item.value} ${item.key}${item.value == 1 ? '' : 's'}',
+              )
+              .join(' · '),
+        ...review,
+      ];
+      if (review.isNotEmpty) heldCustomers.add(entry.key);
+      candidates.add(MapEntry(entry.key, [group.name, ...evidence].join('\n')));
+    }
+    if (candidates.isEmpty) {
+      setState(
+        () => _copyResult =
+            'There are no missing records linked to a customer in this comparison.',
+      );
+      return;
+    }
+    candidates.sort(
+      (a, b) => a.value.toLowerCase().compareTo(b.value.toLowerCase()),
+    );
+    final approved = await _chooseCopy(
+      title: 'Choose customer histories',
+      instructions: 'Select a customer to copy their linked records together.',
+      candidates: candidates,
+      unavailable: heldCustomers,
+    );
+    if (approved == null || !mounted) return;
+    final results = await LanCustomerVehicleCopy(localDatabase).copyHistories(
       business: widget.businessId,
       bundle: bundle,
-      approvedIdentities: approved,
+      sourceInventory: source,
+      customers: approved,
+      fetchPhoto: (key) =>
+          LanInventorySession.fetchPhoto(code, widget.businessId, key),
     );
     if (!mounted) return;
-    final remaining =
-        approved.length -
-        result.customers -
-        result.vehicles -
-        result.jobs -
-        result.estimates -
-        result.invoices;
-    setState(() {
-      _copyResult =
-          'Copied ${result.customers} customers, ${result.vehicles} vehicles, ${result.jobs} jobs, ${result.estimates} estimates, and ${result.invoices} invoices. '
-          '$remaining copy candidates still need review.';
-    });
+    final copied = results.where((result) => result.copied > 0).length;
+    final current = results
+        .where((result) => result.review == null && result.copied == 0)
+        .length;
+    final reviewed = results.where((result) => result.review != null).toList();
+    final headline =
+        'Copied $copied customer histories. ${reviewed.length} need review.';
+    final summary = [
+      headline,
+      if (current > 0) '$current already on this phone.',
+      for (final item in reviewed) '${item.name} — ${item.review}',
+    ].join('\n');
+    setState(() => _copyResult = summary);
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(headline)));
     final here = await LanRecordInventory(
       localDatabase,
     ).read(widget.businessId);
@@ -226,71 +337,19 @@ class _LanInventoryPreviewScreenState extends State<LanInventoryPreviewScreen> {
     required String title,
     required String instructions,
     required List<MapEntry<String, String>> candidates,
+    Set<String> unavailable = const {},
   }) {
-    final selected = <String>{};
-    return showDialog<Set<String>>(
-      context: context,
-      builder: (dialog) => StatefulBuilder(
-        builder: (context, update) => AlertDialog(
-          title: Text(title),
-          content: SizedBox(
-            width: 420,
-            height: 360,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(instructions),
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: TextButton(
-                    onPressed: () => update(() {
-                      if (selected.length == candidates.length) {
-                        selected.clear();
-                      } else {
-                        selected.addAll(candidates.map((entry) => entry.key));
-                      }
-                    }),
-                    child: Text(
-                      selected.length == candidates.length
-                          ? 'Clear selection'
-                          : 'Select all',
-                    ),
-                  ),
-                ),
-                Expanded(
-                  child: ListView.builder(
-                    itemCount: candidates.length,
-                    itemBuilder: (context, index) {
-                      final entry = candidates[index];
-                      return CheckboxListTile(
-                        value: selected.contains(entry.key),
-                        title: Text(entry.value),
-                        onChanged: (checked) => update(() {
-                          if (checked == true) {
-                            selected.add(entry.key);
-                          } else {
-                            selected.remove(entry.key);
-                          }
-                        }),
-                      );
-                    },
-                  ),
-                ),
-              ],
-            ),
+    return Navigator.push<Set<String>>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => InheritedTheme.captureAll(
+          context,
+          _LanCopyPicker(
+            title: title,
+            instructions: instructions,
+            candidates: candidates,
+            unavailable: unavailable,
           ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialog),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: selected.isEmpty
-                  ? null
-                  : () => Navigator.pop(dialog, Set<String>.of(selected)),
-              child: Text('Copy selected (${selected.length})'),
-            ),
-          ],
         ),
       ),
     );
@@ -314,39 +373,43 @@ class _LanInventoryPreviewScreenState extends State<LanInventoryPreviewScreen> {
     final chooseExpenses = await Navigator.push<bool>(
       context,
       MaterialPageRoute(
-        builder: (_) => Scaffold(
-          appBar: AppBar(title: const Text('Compare saved transactions')),
-          body: ListView(
-            children: [
-              if (missingExpenses.isNotEmpty)
-                OutlinedButton(
-                  onPressed: () => Navigator.pop(context, true),
-                  child: const Text('Choose missing expenses or receipts'),
-                ),
+        builder: (_) => InheritedTheme.captureAll(
+          context,
+          Scaffold(
+            appBar: AppBar(title: const Text('Compare saved transactions')),
+            body: ListView(
+              padding: const EdgeInsets.all(16),
+              children: [
+                if (missingExpenses.isNotEmpty)
+                  OutlinedButton(
+                    onPressed: () => Navigator.pop(context, true),
+                    child: const Text('Choose missing expenses or receipts'),
+                  ),
 
-              _result(
-                'Only on source phone',
-                difference.onlyOnSource,
-                showRecords: true,
-              ),
-              _result(
-                'Only on this phone',
-                difference.onlyOnDestination,
-                showRecords: true,
-              ),
-              _result(
-                'Different on both phones',
-                difference.different,
-                showRecords: true,
-                destination: difference.destinationVersions,
-              ),
-              _result(
-                'Needs verification',
-                difference.unverified,
-                showRecords: true,
-                destination: difference.destinationVersions,
-              ),
-            ],
+                _result(
+                  'Only on source phone',
+                  difference.onlyOnSource,
+                  showRecords: true,
+                ),
+                _result(
+                  'Only on this phone',
+                  difference.onlyOnDestination,
+                  showRecords: true,
+                ),
+                _result(
+                  'Different on both phones',
+                  difference.different,
+                  showRecords: true,
+                  destination: difference.destinationVersions,
+                ),
+                _result(
+                  'Needs verification',
+                  difference.unverified,
+                  showRecords: true,
+                  destination: difference.destinationVersions,
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -520,56 +583,84 @@ class _LanInventoryPreviewScreenState extends State<LanInventoryPreviewScreen> {
         onTap: () => Navigator.push<void>(
           context,
           MaterialPageRoute(
-            builder: (_) => Scaffold(
-              appBar: AppBar(title: Text(title)),
-              body: ListView.builder(
-                itemCount: entries.length,
-                itemBuilder: (context, index) {
-                  final entry = entries[index];
-                  final local = destination[entry.identity];
-                  final sourceFields = entry.review;
-                  final changed = {...sourceFields.keys, ...?local?.review.keys}
-                      .where((key) => sourceFields[key] != local?.review[key])
-                      .toList();
-                  return ExpansionTile(
-                    title: Text(_recordLabel(entry)),
-                    subtitle: local == null
-                        ? null
-                        : const Text('Source phone and this phone'),
-                    children: [
-                      if (sourceFields.isEmpty)
-                        const ListTile(
-                          title: Text(
-                            'Record details unavailable. Update the source phone.',
-                          ),
-                        )
-                      else if (local == null)
-                        for (final field in sourceFields.entries)
-                          ListTile(
-                            title: Text(field.key),
-                            subtitle: Text(field.value),
-                          )
-                      else if (changed.isEmpty)
-                        const ListTile(
-                          title: Text(
-                            'A saved field differs outside the displayed fields.',
-                          ),
-                        )
-                      else
-                        for (final field in changed)
-                          ListTile(
-                            title: Text(field),
-                            subtitle: Text(
-                              'Source phone  ${sourceFields[field] ?? 'Unavailable'}\n'
-                              'This phone  ${local.review[field] ?? 'Unavailable'}',
+            builder: (_) => InheritedTheme.captureAll(
+              context,
+              Scaffold(
+                appBar: AppBar(title: Text(title)),
+                body: ListView.builder(
+                  itemCount: entries.length,
+                  itemBuilder: (context, index) {
+                    final entry = entries[index];
+                    final local = destination[entry.identity];
+                    final sourceFields = entry.review;
+                    final changed =
+                        {...sourceFields.keys, ...?local?.review.keys}
+                            .where(
+                              (key) => sourceFields[key] != local?.review[key],
+                            )
+                            .toList();
+                    return ExpansionTile(
+                      title: Text(_recordLabel(entry)),
+                      subtitle: local == null
+                          ? null
+                          : const Text('Source phone and this phone'),
+                      children: [
+                        if (sourceFields.isEmpty)
+                          const ListTile(
+                            title: Text(
+                              'Record details unavailable. Update the source phone.',
                             ),
-                          ),
-                    ],
-                  );
-                },
+                          )
+                        else if (local == null)
+                          for (final field in sourceFields.entries)
+                            ListTile(
+                              title: Text(field.key),
+                              subtitle: Text(field.value),
+                            )
+                        else if (changed.isEmpty)
+                          const ListTile(
+                            title: Text(
+                              'A saved field differs outside the displayed fields.',
+                            ),
+                          )
+                        else
+                          for (final field in changed)
+                            ListTile(
+                              title: Text(field),
+                              subtitle: Text(
+                                'Source phone  ${sourceFields[field] ?? 'Unavailable'}\n'
+                                'This phone  ${local.review[field] ?? 'Unavailable'}',
+                              ),
+                            ),
+                      ],
+                    );
+                  },
+                ),
               ),
             ),
           ),
+        ),
+      ),
+    );
+  }
+
+  Widget _section(BuildContext context, String title, List<Widget> children) {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          spacing: 10,
+          children: [
+            Text(
+              title,
+              style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                color: BriskersColors.settings,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            ...children,
+          ],
         ),
       ),
     );
@@ -581,142 +672,278 @@ class _LanInventoryPreviewScreenState extends State<LanInventoryPreviewScreen> {
     final difference = _difference;
     return Scaffold(
       appBar: AppBar(title: const Text('LAN compare and copy')),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          const Text(
-            'Use the same private Wi-Fi on both phones. Share from the source phone, then scan or enter its pairing code on the other phone. Comparing records leaves both phones untouched. Copying takes a separate confirmation on this phone.',
-          ),
-          const SizedBox(height: 12),
-          if (offer == null) ...[
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              title: const Text('Allow copying records, photos, and receipts'),
-              subtitle: const Text(
-                'Use this only on the source phone. The code gives access to customer contact and saved transaction details during this Wi-Fi session.',
+      body: SafeArea(
+        top: false,
+        child: ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            if (_busy) const LinearProgressIndicator(),
+            if (_error case final error?)
+              ListTile(
+                leading: const Icon(
+                  Icons.error_outline,
+                  color: BriskersColors.destructive,
+                ),
+                title: Text(error),
               ),
-              value: _allowCopy,
-              onChanged: _busy
-                  ? null
-                  : (enabled) => setState(() => _allowCopy = enabled),
-            ),
-            OutlinedButton(
-              onPressed: _busy ? null : _start,
-              child: Text(
-                _allowCopy
-                    ? 'Share inventory and record copy'
-                    : 'Share my inventory',
-              ),
-            ),
-          ] else ...[
-            const Text('Comparison code · expires after five minutes'),
-            const SizedBox(height: 8),
-            Center(
-              child: Semantics(
-                image: true,
-                label: 'Briskers pairing QR code',
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 224),
-                  child: AspectRatio(
-                    aspectRatio: 1,
-                    child: CustomPaint(painter: _PairingQrPainter(offer.code)),
+            if (_copyResult case final result?)
+              Semantics(
+                liveRegion: true,
+                child: Card(
+                  child: ListTile(
+                    leading: const Icon(
+                      Icons.info_outline,
+                      color: BriskersColors.settings,
+                    ),
+                    title: Text(result),
                   ),
                 ),
               ),
-            ),
-            const SizedBox(height: 8),
-            SelectableText(offer.code),
-            OutlinedButton(
-              onPressed: () async {
-                await Clipboard.setData(ClipboardData(text: offer.code));
-                if (context.mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('Comparison code copied.')),
-                  );
-                }
-              },
-              child: const Text('Copy code'),
-            ),
-            TextButton(onPressed: _stop, child: const Text('Stop sharing')),
-          ],
-          const SizedBox(height: 12),
-          OutlinedButton.icon(
-            onPressed: _busy ? null : _scanCode,
-            icon: const Icon(Icons.qr_code_scanner),
-            label: const Text('Scan pairing code'),
-          ),
-          const SizedBox(height: 8),
-          TextField(
-            controller: _code,
-            enabled: !_busy,
-            onChanged: (_) => _clearComparison(),
-            autocorrect: false,
-            enableSuggestions: false,
-            decoration: const InputDecoration(
-              labelText: 'Code from the source phone',
-              border: OutlineInputBorder(),
-            ),
-          ),
-          FilledButton(
-            onPressed: _busy ? null : _compare,
-            child: const Text('Compare records'),
-          ),
-          OutlinedButton(
-            onPressed: _busy
-                ? null
-                : () => showOwnerPayrollConnection(context, widget.businessId),
-            child: const Text('Sync service tasks and payroll'),
-          ),
-          if (_busy) const LinearProgressIndicator(),
-          if (_error case final error?) Text(error),
-          if (_copyResult case final result?) Text(result),
-          if (difference != null) ...[
-            OutlinedButton(
-              onPressed: _busy ? null : _compareFinances,
-              child: const Text('Compare saved transactions'),
-            ),
-            OutlinedButton(
-              onPressed: _busy ? null : _copyGeneralTasks,
-              child: const Text('Copy general tasks'),
-            ),
-            OutlinedButton(
-              onPressed: _busy ? null : _copyJobPhotos,
-              child: const Text('Copy missing job photos and receipts'),
-            ),
-            if (difference.onlyOnSource.any(
-              (item) => _copyKinds.contains(item.kind),
-            ))
-              OutlinedButton(
-                onPressed: _busy ? null : _copyMissingRecords,
-                child: const Text('Choose records to copy'),
+            _section(context, 'Share from the source phone', [
+              if (offer == null) ...[
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text(
+                    'Allow copying records, photos, and receipts',
+                  ),
+                  subtitle: const Text(
+                    'The pairing code gives access to saved records for five minutes.',
+                  ),
+                  value: _allowCopy,
+                  onChanged: _busy
+                      ? null
+                      : (enabled) => setState(() => _allowCopy = enabled),
+                ),
+                OutlinedButton.icon(
+                  onPressed: _busy ? null : _start,
+                  icon: const Icon(Icons.wifi),
+                  label: Text(
+                    _allowCopy
+                        ? 'Share inventory and record copy'
+                        : 'Share my inventory',
+                  ),
+                ),
+              ] else ...[
+                const Text('Comparison code · expires after five minutes'),
+                Center(
+                  child: Semantics(
+                    image: true,
+                    label: 'Briskers pairing QR code',
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 224),
+                      child: AspectRatio(
+                        aspectRatio: 1,
+                        child: CustomPaint(
+                          painter: _PairingQrPainter(offer.code),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                SelectableText(offer.code),
+                OutlinedButton(
+                  onPressed: () async {
+                    await Clipboard.setData(ClipboardData(text: offer.code));
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content: Text('Comparison code copied.'),
+                        ),
+                      );
+                    }
+                  },
+                  child: const Text('Copy code'),
+                ),
+                TextButton(onPressed: _stop, child: const Text('Stop sharing')),
+              ],
+            ]),
+            const SizedBox(height: 12),
+            _section(context, 'Compare on the receiving phone', [
+              const Text('Connect both phones to the same private Wi-Fi.'),
+              OutlinedButton.icon(
+                onPressed: _busy ? null : _scanCode,
+                icon: const Icon(Icons.qr_code_scanner),
+                label: const Text('Scan pairing code'),
               ),
-            _result(
-              'Only on source phone',
-              difference.onlyOnSource,
-              showRecords: true,
-            ),
-            _result(
-              'Only on this phone',
-              difference.onlyOnDestination,
-              showRecords: true,
-            ),
-            _result(
-              'Different on both phones',
-              difference.different,
-              showRecords: true,
-              destination: difference.destinationVersions,
-            ),
-            _result(
-              'Needs verification',
-              difference.unverified,
-              showRecords: true,
-              destination: difference.destinationVersions,
-            ),
-            const Text(
-              'Results compare saved IDs and selected fields. Pending changes, local-only IDs, and documents without a saved detail go under Needs verification.',
-            ),
+              TextField(
+                controller: _code,
+                enabled: !_busy,
+                onChanged: (_) => _clearComparison(),
+                autocorrect: false,
+                enableSuggestions: false,
+                decoration: const InputDecoration(
+                  labelText: 'Code from the source phone',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              FilledButton(
+                onPressed: _busy ? null : _compare,
+                child: const Text('Compare records'),
+              ),
+            ]),
+            if (difference != null) ...[
+              const SizedBox(height: 12),
+              _section(context, 'Comparison results', [
+                FilledButton(
+                  onPressed: _busy ? null : _copyMissingRecords,
+                  child: const Text('Choose customer histories'),
+                ),
+                _result(
+                  'Only on source phone',
+                  difference.onlyOnSource,
+                  showRecords: true,
+                ),
+                _result(
+                  'Only on this phone',
+                  difference.onlyOnDestination,
+                  showRecords: true,
+                ),
+                _result(
+                  'Different on both phones',
+                  difference.different,
+                  showRecords: true,
+                  destination: difference.destinationVersions,
+                ),
+                _result(
+                  'Needs verification',
+                  difference.unverified,
+                  showRecords: true,
+                  destination: difference.destinationVersions,
+                ),
+                const Text(
+                  'Pending changes, local-only IDs, and documents without saved details need verification.',
+                ),
+              ]),
+            ],
+            const SizedBox(height: 12),
+            _section(context, 'Other Wi-Fi transfers', [
+              if (difference != null) ...[
+                OutlinedButton(
+                  onPressed: _busy ? null : _compareFinances,
+                  child: const Text('Compare saved transactions'),
+                ),
+                OutlinedButton(
+                  onPressed: _busy ? null : _copyGeneralTasks,
+                  child: const Text('Copy general tasks'),
+                ),
+                OutlinedButton(
+                  onPressed: _busy ? null : _copyJobPhotos,
+                  child: const Text('Copy missing job photos and receipts'),
+                ),
+              ],
+              OutlinedButton(
+                onPressed: _busy
+                    ? null
+                    : () => showOwnerPayrollConnection(
+                        context,
+                        widget.businessId,
+                      ),
+                child: const Text('Sync service tasks and payroll'),
+              ),
+            ]),
           ],
-        ],
+        ),
+      ),
+    );
+  }
+}
+
+class _LanCopyPicker extends StatefulWidget {
+  const _LanCopyPicker({
+    required this.title,
+    required this.instructions,
+    required this.candidates,
+    required this.unavailable,
+  });
+
+  final String title;
+  final String instructions;
+  final List<MapEntry<String, String>> candidates;
+  final Set<String> unavailable;
+
+  @override
+  State<_LanCopyPicker> createState() => _LanCopyPickerState();
+}
+
+class _LanCopyPickerState extends State<_LanCopyPicker> {
+  final _selected = <String>{};
+  final _scroll = ScrollController();
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final available = [
+      for (final entry in widget.candidates)
+        if (!widget.unavailable.contains(entry.key)) entry.key,
+    ];
+    final allSelected = _selected.length == available.length;
+    return Scaffold(
+      appBar: AppBar(title: Text(widget.title)),
+      body: Scrollbar(
+        controller: _scroll,
+        thumbVisibility: true,
+        child: ListView.builder(
+          controller: _scroll,
+          padding: const EdgeInsets.all(16),
+          itemCount: widget.candidates.length + 1,
+          itemBuilder: (context, index) {
+            if (index == 0) {
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(widget.instructions),
+                  if (available.isNotEmpty)
+                    TextButton(
+                      onPressed: () => setState(() {
+                        if (allSelected) {
+                          _selected.clear();
+                        } else {
+                          _selected.addAll(available);
+                        }
+                      }),
+                      child: Text(
+                        allSelected ? 'Clear selection' : 'Select all',
+                      ),
+                    ),
+                ],
+              );
+            }
+            final entry = widget.candidates[index - 1];
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Card(
+                child: CheckboxListTile(
+                  controlAffinity: ListTileControlAffinity.leading,
+                  value: _selected.contains(entry.key),
+                  title: Text(entry.value),
+                  onChanged: widget.unavailable.contains(entry.key)
+                      ? null
+                      : (checked) => setState(() {
+                          if (checked == true) {
+                            _selected.add(entry.key);
+                          } else {
+                            _selected.remove(entry.key);
+                          }
+                        }),
+                ),
+              ),
+            );
+          },
+        ),
+      ),
+      bottomNavigationBar: SafeArea(
+        minimum: const EdgeInsets.all(16),
+        child: FilledButton(
+          onPressed: _selected.isEmpty
+              ? null
+              : () => Navigator.pop(context, Set<String>.of(_selected)),
+          child: Text('Copy selected (${_selected.length})'),
+        ),
       ),
     );
   }

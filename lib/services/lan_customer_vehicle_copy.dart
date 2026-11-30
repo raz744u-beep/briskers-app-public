@@ -1,17 +1,38 @@
+import 'dart:io';
+
 import 'package:drift/drift.dart';
 
 import '../local/briskers_local_database.dart';
 import 'lan_record_inventory.dart';
+import 'lan_customer_history.dart';
+import 'lan_customer_inspection_copy.dart';
 import 'lan_expense_copy.dart';
 import 'lan_financial_inventory.dart';
 import 'lan_general_task_copy.dart';
 import 'lan_standalone_job_copy.dart';
 import 'lan_standalone_estimate_copy.dart';
 
+typedef LanCustomerHistoryResult = ({String name, int copied, String? review});
+
+typedef LanCustomerHistoryOffer = ({
+  String name,
+  Set<String> members,
+  List<String> review,
+  List<Map<String, dynamic>> findings,
+  List<Map<String, dynamic>> inspections,
+});
+
+class _HistoryNeedsReview implements Exception {
+  const _HistoryNeedsReview(this.message);
+
+  final String message;
+}
+
 class LanCustomerVehicleCopy {
-  const LanCustomerVehicleCopy(this.db);
+  const LanCustomerVehicleCopy(this.db, {this.photoDirectory});
 
   final BriskersLocalDatabase db;
+  final Future<Directory> Function()? photoDirectory;
 
   Future<int?> _cursor(String business) async {
     final state =
@@ -64,11 +85,17 @@ class LanCustomerVehicleCopy {
         return {
           'version': 1,
           'jobs': await LanStandaloneJobCopy(db).share(business),
+          'historyJobs': await LanStandaloneJobCopy(
+            db,
+          ).share(business, withCustomerHistory: true),
+          'customerHistories': await LanCustomerHistory(db).share(business),
           'estimates': await LanStandaloneEstimateCopy(db).share(business),
           'invoices': await LanStandaloneEstimateCopy(
             db,
           ).share(business, kind: 'invoice'),
-          'postedReceipts': await LanFinancialInventory(db).sharePostedReceipts(business),
+          'postedReceipts': await LanFinancialInventory(
+            db,
+          ).sharePostedReceipts(business),
           'expenses': await LanExpenseCopy(db).share(business),
           'generalTasks': await LanGeneralTaskCopy(db).share(business),
           'linkedGeneralTasks': await LanGeneralTaskCopy(
@@ -270,6 +297,235 @@ class LanCustomerVehicleCopy {
       vehicles: vehicleCandidates.length,
     );
   });
+
+  /// Confirm the full saved group or roll back every write for that customer.
+  /// Existing records stay in place and can satisfy dependencies on retry.
+  Future<List<LanCustomerHistoryResult>> copyHistories({
+    required String business,
+    required Map<String, dynamic> bundle,
+    required Iterable<LanInventoryEntry> sourceInventory,
+    required Set<String> customers,
+    Future<List<int>> Function(String key)? fetchPhoto,
+  }) async {
+    final groups = historiesIn(bundle);
+    final source = {for (final row in sourceInventory) row.identity: row};
+    final receipts = _rows(
+      bundle['postedReceipts'] ?? const [],
+      (Map<String, dynamic> row) => row,
+    );
+    final results = <LanCustomerHistoryResult>[];
+    for (final customer in customers) {
+      final group = groups[customer];
+      if (group == null) {
+        throw const FormatException('Unknown customer history selection.');
+      }
+      final staged = <Directory>[];
+      var committed = false;
+      try {
+        final copied = await db.transaction(() async {
+          if (group.review.isNotEmpty) {
+            throw _HistoryNeedsReview(group.review.join(' '));
+          }
+          final offered = [for (final member in group.members) ?source[member]];
+          if (offered.length != group.members.length) {
+            throw const _HistoryNeedsReview(
+              'A linked record is unavailable on the source phone.',
+            );
+          }
+          final local = await LanRecordInventory(db).read(business);
+          final comparison = LanRecordInventory.compare(offered, local);
+          final refused = [
+            ...comparison.different,
+            ...comparison.unverified,
+          ].where((row) => group.members.contains(row.identity)).toList();
+          if (refused.isNotEmpty) {
+            final record = refused.first;
+            throw _HistoryNeedsReview(
+              'Review the linked ${record.kind} ${record.review['Number'] ?? record.review['Name'] ?? ''} on both phones.'
+                  .replaceAll('  ', ' '),
+            );
+          }
+
+          final invoiceIds = _documentIds(
+            bundle['invoices'],
+            business,
+            group.members,
+          );
+          if (invoiceIds.length !=
+              offered.where((row) => row.kind == 'invoice').length) {
+            throw const _HistoryNeedsReview(
+              'Linked invoice or payment history is unavailable for copy.',
+            );
+          }
+          final financial = LanFinancialInventory(db);
+          final invoiceReceipts = [
+            for (final row in receipts)
+              if (invoiceIds.contains(row['invoice_id'])) row,
+          ];
+          final copiedReceipts = await financial
+              .copyPostedReceipts(business, invoiceReceipts, {
+                for (final receipt in invoiceReceipts)
+                  ?LanFinancialInventory.receiptIdentity(business, receipt),
+              });
+
+          final missing = {
+            for (final row in comparison.onlyOnSource) row.identity,
+          };
+          if (missing.isNotEmpty) {
+            await copyMissing(
+              business: business,
+              bundle: {...bundle, 'jobs': _historyJobs(bundle)},
+              approvedIdentities: missing,
+            );
+          }
+          final after = await LanRecordInventory(db).read(business);
+          final finalComparison = LanRecordInventory.compare(offered, after);
+          final incomplete = [
+            ...finalComparison.onlyOnSource,
+            ...finalComparison.different,
+            ...finalComparison.unverified.where(
+              (row) => group.members.contains(row.identity),
+            ),
+          ];
+          if (incomplete.isNotEmpty) {
+            final record = incomplete.first;
+            final label = record.review['Number'] ?? record.review['Name'];
+            throw _HistoryNeedsReview(
+              'The linked ${record.kind}${label == null ? '' : ' $label'} could not be copied safely.',
+            );
+          }
+
+          final localGroup = historiesIn({
+            'customerHistories': await LanCustomerHistory(
+              db,
+            ).share(business, includeMedia: false),
+          })[customer];
+          if (localGroup == null ||
+              !localGroup.members.containsAll(group.members)) {
+            throw const _HistoryNeedsReview(
+              'The customer links on the receiving phone could not be verified.',
+            );
+          }
+          if (!await LanStandaloneEstimateCopy(
+            db,
+          ).verifyInvoiceHistory(business, invoiceIds, invoiceReceipts)) {
+            throw const _HistoryNeedsReview(
+              'The linked invoice payments need review.',
+            );
+          }
+          final copiedInspections =
+              await LanCustomerInspectionCopy(
+                db,
+                photoDirectory: photoDirectory,
+              ).copy(
+                business,
+                group.members,
+                group.findings,
+                group.inspections,
+                fetchPhoto,
+                staged,
+              );
+          return missing.length + copiedReceipts + copiedInspections;
+        });
+        committed = true;
+        results.add((name: group.name, copied: copied, review: null));
+      } on _HistoryNeedsReview catch (error) {
+        results.add((name: group.name, copied: 0, review: error.message));
+      } on StateError catch (error) {
+        results.add((name: group.name, copied: 0, review: error.message));
+      } on FormatException catch (error) {
+        results.add((name: group.name, copied: 0, review: error.message));
+      } on IOException {
+        results.add((
+          name: group.name,
+          copied: 0,
+          review: 'A linked photo could not be copied.',
+        ));
+      } finally {
+        if (!committed) {
+          for (final folder in staged) {
+            await folder.delete(recursive: true);
+          }
+        }
+      }
+    }
+    return results;
+  }
+
+  static Map<String, LanCustomerHistoryOffer> historiesIn(
+    Map<String, dynamic> bundle,
+  ) {
+    final raw = bundle['customerHistories'];
+    if (raw is! Map<String, dynamic>) {
+      throw const FormatException(
+        'Both phones need the customer history copy update.',
+      );
+    }
+    return {
+      for (final entry in raw.entries)
+        entry.key: _historyGroup(entry.key, entry.value),
+    };
+  }
+
+  static LanCustomerHistoryOffer _historyGroup(String customer, Object? raw) {
+    if (raw is! Map ||
+        raw['name'] is! String ||
+        raw['members'] is! List ||
+        raw['review'] is! List ||
+        (raw['members'] as List).any((id) => id is! String) ||
+        (raw['review'] as List).any((message) => message is! String) ||
+        !(raw['members'] as List).contains(customer)) {
+      throw const FormatException('Invalid customer history.');
+    }
+    return (
+      name: raw['name'] as String,
+      members: (raw['members'] as List).cast<String>().toSet(),
+      review: (raw['review'] as List).cast<String>(),
+      findings: _rows(raw['findings'] ?? const [], (row) => row),
+      inspections: _rows(raw['inspections'] ?? const [], (row) => row),
+    );
+  }
+
+  static Object? _historyJobs(Map<String, dynamic> bundle) {
+    final standalone = bundle['jobs'];
+    final linked = bundle['historyJobs'];
+    if (standalone == null && linked == null) return null;
+    if (standalone is! Map ||
+        linked is! Map ||
+        standalone['cursor'] != linked['cursor']) {
+      throw const FormatException('Invalid customer job history.');
+    }
+    return {
+      'cursor': linked['cursor'],
+      for (final key in [
+        'records',
+        'recordsWithVisits',
+        'recordsWithWorkDates',
+      ])
+        key: [
+          ...(standalone[key] as List? ?? const []),
+          ...(linked[key] as List? ?? const []),
+        ],
+    };
+  }
+
+  static Set<String> _documentIds(
+    Object? bundle,
+    String business,
+    Set<String> members,
+  ) {
+    if (bundle is! Map) return {};
+    return {
+      for (final key in ['records', 'groupedRecords', 'linkedRecords'])
+        for (final row in (bundle[key] as List? ?? const []).whereType<Map>())
+          if (row['index'] case final Map index)
+            if (index['id'] case final String id)
+              if (members.contains(
+                LanRecordInventory.recordIdentity(business, 'invoice', id),
+              ))
+                id,
+    };
+  }
 
   static bool _savedId(String id) => id.isNotEmpty && !id.startsWith('local-');
   static String _normalized(String? value) =>

@@ -1,10 +1,12 @@
 import 'package:briskers_app/services/local_financial_cache.dart' as financial;
 
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:briskers_app/local/briskers_local_database.dart';
 import 'package:briskers_app/services/repair_group_schema.dart';
 import 'package:briskers_app/services/lan_customer_vehicle_copy.dart';
+import 'package:briskers_app/services/lan_job_photo_copy.dart';
 import 'package:briskers_app/services/lan_record_inventory.dart';
 import 'package:briskers_app/services/local_number_allocator.dart';
 import 'package:briskers_app/services/local_job_work_date.dart';
@@ -113,6 +115,178 @@ void main() {
       );
     },
   );
+
+  test('customer history copies related records as one unit and can resume', () async {
+    final sender = BriskersLocalDatabase(NativeDatabase.memory());
+    final receiver = BriskersLocalDatabase(NativeDatabase.memory());
+    addTearDown(sender.close);
+    addTearDown(receiver.close);
+    for (final db in [sender, receiver]) {
+      await seedCursor(db, 40);
+      await db.customStatement(
+        "INSERT INTO local_sync_states (business_id, scope, last_server_cursor, bootstrapped) "
+        "VALUES ('shop','jobs',40,1),('shop','documents',40,1)",
+      );
+    }
+    await sender.customStatement(
+      "INSERT INTO local_customers(id,business_id,display_name) VALUES ('client','shop','Grouped Customer')",
+    );
+    await sender.customStatement(
+      "INSERT INTO local_vehicles(id,business_id,vin) VALUES ('car','shop','1FAFP404X1F100001')",
+    );
+    await sender.customStatement(
+      "INSERT INTO local_customer_vehicles(business_id,customer_id,vehicle_id) VALUES ('shop','client','car')",
+    );
+    await sender.customStatement(
+      "INSERT INTO local_jobs(id,business_id,access_scope,job_number,title,status,customer_id,vehicle_id,is_unassigned) "
+      "VALUES ('job','shop','full','J-91','Repair','open','client','car',1)",
+    );
+    await sender.customStatement(
+      "INSERT INTO local_documents(id,business_id,customer_id,job_id,kind,document_number,status) "
+      "VALUES ('estimate','shop','client','job','estimate','E-91','draft')",
+    );
+
+    final sourceMedia = await Directory.systemTemp.createTemp('lan-history-source-');
+    final receiverMedia = await Directory.systemTemp.createTemp('lan-history-destination-');
+    addTearDown(() => sourceMedia.delete(recursive: true));
+    addTearDown(() => receiverMedia.delete(recursive: true));
+
+    Future<LanCustomerHistoryResult> copy({Future<List<int>> Function(String key)? fetchPhoto}) async {
+      final bundle = jsonDecode(jsonEncode(await LanCustomerVehicleCopy(sender).share(shop))) as Map<String, dynamic>;
+      final source = await LanRecordInventory(sender).read(shop);
+      return (await LanCustomerVehicleCopy(receiver, photoDirectory: () async => receiverMedia).copyHistories(
+        business: shop, bundle: bundle, sourceInventory: source,
+        customers: {identity('customer', 'client')}, fetchPhoto: fetchPhoto,
+      )).single;
+    }
+
+    expect((await copy()).review, isNotNull);
+    expect(await receiver.select(receiver.localCustomers).get(), isEmpty);
+    expect(await receiver.select(receiver.localVehicles).get(), isEmpty);
+    expect(await receiver.select(receiver.localJobs).get(), isEmpty);
+
+    await LocalDocumentSqlStore.write(sender, LocalDocumentDetailCache.key(shop, 'estimate'), jsonEncode({
+      'id': 'estimate', 'kind': 'estimate', 'customer_id': 'client', 'job_id': 'job',
+      'vehicle_id': 'car', 'document_number': 'E-91', 'status': 'draft',
+      'lines': [{'id': 'item', 'name': 'Repair'}],
+    }));
+    await receiver.customStatement(
+      "INSERT INTO local_documents(id,business_id,kind,document_number,status) "
+      "VALUES ('conflict','shop','estimate','E-91','draft')",
+    );
+    expect((await copy()).review, contains('linked estimate'));
+    expect(await receiver.select(receiver.localCustomers).get(), isEmpty);
+    expect(await receiver.select(receiver.localVehicles).get(), isEmpty);
+    expect(await receiver.select(receiver.localJobs).get(), isEmpty);
+    expect((await receiver.select(receiver.localDocuments).getSingle()).id, 'conflict');
+    await receiver.customStatement("DELETE FROM local_documents WHERE id='conflict'");
+
+    // Simulate a receiver left with a customer from an earlier app version.
+    await receiver.into(receiver.localCustomers).insert(
+      await sender.select(sender.localCustomers).getSingle(),
+    );
+    expect(await copy(), (name: 'Grouped Customer', copied: 3, review: null));
+    expect((await receiver.select(receiver.localDocuments).getSingle()).jobId, 'job');
+    expect((await receiver.select(receiver.localCustomerVehicles).getSingle()).vehicleId, 'car');
+    expect(await copy(), (name: 'Grouped Customer', copied: 0, review: null));
+    await sender.customStatement(
+      "INSERT INTO local_documents(id,business_id,customer_id,job_id,kind,document_number,status,total) "
+      "VALUES ('invoice','shop','client','job','invoice','91','paid',145)",
+    );
+    await LocalDocumentSqlStore.write(
+      sender,
+      LocalDocumentDetailCache.key(shop, 'invoice'),
+      jsonEncode({
+        'id': 'invoice', 'kind': 'invoice', 'customer_id': 'client', 'job_id': 'job', 'vehicle_id': 'car',
+        'document_number': '91', 'status': 'paid', 'paid_amount': 145, 'pending_payment': 0,
+        'total_amount': 145, 'payments': [{'id': 'payment', 'amount': 145}],
+        'lines': [{'id': 'part', 'line_kind': 'part'}],
+      }),
+    );
+    const receipt = {
+      'invoice_id': 'invoice', 'server_payment_id': 'payment', 'receipt_id': 'receipt',
+      'transaction_id': 'income', 'receipt_state': 'posted', 'amount': 145,
+      'transaction_date': '2026-11-28',
+    };
+    const income = {
+      'id': 'income', 'direction': 'income', 'document_id': 'invoice',
+      'invoice_payment_id': 'payment', 'amount': 145, 'transaction_date': '2026-11-28',
+    };
+    final from = financial.LocalFinancialCache(database: sender);
+    final to = financial.LocalFinancialCache(database: receiver);
+    await from.saveInvoiceReceipts(shop, [receipt]);
+    await from.saveTransactions(shop, [income]);
+    await from.saveServerConfirmedTransactions(shop, [income]);
+    await to.saveInvoiceReceipts(shop, []);
+    await to.saveTransactions(shop, [income]);
+    expect((await copy()).review, contains('linked invoice'));
+    expect(await to.loadInvoiceReceipts(shop), isEmpty);
+    await to.saveServerConfirmedTransactions(shop, [income]);
+    await receiver.customStatement(
+      "INSERT INTO local_documents(id,business_id,kind,document_number,status) "
+      "VALUES ('invoice-conflict','shop','invoice','91','open')",
+    );
+    expect((await copy()).review, contains('linked invoice'));
+    expect(await to.loadInvoiceReceipts(shop), isEmpty);
+    await receiver.customStatement("DELETE FROM local_documents WHERE id='invoice-conflict'");
+    expect(await copy(), (name: 'Grouped Customer', copied: 2, review: null));
+    expect(await copy(), (name: 'Grouped Customer', copied: 0, review: null));
+    expect(await to.loadInvoiceReceipts(shop), [receipt]);
+    expect(await to.loadTransactions(shop, direction: 'income'), hasLength(1));
+    await sender.customStatement(
+      "INSERT INTO local_vehicles(id,business_id,vin) VALUES ('second-car','shop','1FAFP404X1F100002')",
+    );
+    await sender.customStatement(
+      "INSERT INTO local_customer_vehicles(business_id,customer_id,vehicle_id) VALUES ('shop','client','second-car')",
+    );
+    await sender.customStatement(
+      "INSERT INTO local_findings(id,business_id,vehicle_id,body,status) "
+      "VALUES ('finding','shop','second-car','Saved inspection note','open')",
+    );
+    expect((await copy()).review, contains('finding has an incomplete'));
+    expect((await receiver.select(receiver.localVehicles).getSingle()).id, 'car');
+
+    await sender.customStatement(
+      "INSERT INTO local_jobs(id,business_id,access_scope,job_number,title,status,customer_id,vehicle_id,is_unassigned) "
+      "VALUES ('second-job','shop','full','J-92','Inspection','open','client','second-car',1)",
+    );
+    await sender.customStatement("UPDATE local_findings SET found_job_id='second-job' WHERE id='finding'");
+    await sender.customStatement(
+      "INSERT INTO local_pre_inspections(id,business_id,job_id,vehicle_id) VALUES ('inspection','shop','second-job','second-car')",
+    );
+    final inspectionImage = await File('${sourceMedia.path}/inspection').writeAsBytes([1, 2, 3]);
+    final findingImage = await File('${sourceMedia.path}/finding').writeAsBytes([4, 5, 6]);
+    await sender.customStatement(
+      "INSERT INTO local_pre_inspection_photos(id,business_id,inspection_id,attachment_id,storage_bucket,storage_key,byte_size,local_file_path) "
+      "VALUES ('inspection-photo','shop','inspection','inspection-attachment','photos','inspection-key',3,?)",
+      [inspectionImage.path],
+    );
+    await sender.customStatement(
+      "INSERT INTO local_finding_photos(id,business_id,finding_id,attachment_id,storage_bucket,storage_key,byte_size,local_file_path) "
+      "VALUES ('finding-photo','shop','finding','finding-attachment','photos','finding-key',3,?)",
+      [findingImage.path],
+    );
+    final offered = await LanJobPhotoCopy(sender, directory: () async => sourceMedia).offer(shop);
+    expect(offered.length, 2);
+    var attempts = 0;
+    final failedPhoto = await copy(fetchPhoto: (key) async {
+      if (++attempts == 2) return [0];
+      return offered[key]!.readAsBytes();
+    });
+    expect(failedPhoto.review, contains('photo is incomplete'));
+    expect((await receiver.select(receiver.localVehicles).getSingle()).id, 'car');
+    expect(await receiver.select(receiver.localFindings).get(), isEmpty);
+    expect(await receiver.select(receiver.localPreInspectionPhotos).get(), isEmpty);
+    expect(await Directory('${receiverMedia.path}/briskers_media').list().toList(), isEmpty);
+
+    expect(await copy(fetchPhoto: (key) => offered[key]!.readAsBytes()),
+      (name: 'Grouped Customer', copied: 8, review: null));
+    final savedFinding = await receiver.select(receiver.localFindingPhotos).getSingle();
+    expect(await File(savedFinding.localFilePath!).readAsBytes(), [4, 5, 6]);
+    expect(await copy(fetchPhoto: (_) => throw StateError('Unexpected extra download')),
+      (name: 'Grouped Customer', copied: 0, review: null));
+    expect(await receiver.select(receiver.syncOutbox).get(), isEmpty);
+  });
 
   test('copies only approved standalone jobs with matching dependencies', () async {
     final sender = BriskersLocalDatabase(NativeDatabase.memory());

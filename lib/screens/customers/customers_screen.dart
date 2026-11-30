@@ -39,6 +39,7 @@ class _CustomersScreenState extends State<CustomersScreen> {
   final LocalCustomerRepository _localCustomers =
       LocalCustomerRepository();
   final _search = TextEditingController();
+  final _searchFocus = FocusNode();
   Timer? _searchDebounce;
   int _searchRequest = 0;
   int _loadRequest = 0;
@@ -67,6 +68,7 @@ class _CustomersScreenState extends State<CustomersScreen> {
   @override
   void dispose() {
     _searchDebounce?.cancel();
+    _searchFocus.dispose();
     _search.dispose();
     super.dispose();
   }
@@ -261,6 +263,7 @@ class _CustomersScreenState extends State<CustomersScreen> {
 
   Future<void> _add() async {
     if (!_canManageCustomers) return;
+    _searchFocus.unfocus();
     final created = await Navigator.push<bool>(
       context,
       MaterialPageRoute(
@@ -271,6 +274,7 @@ class _CustomersScreenState extends State<CustomersScreen> {
   }
 
   Future<void> _openCustomer(Map<String, dynamic> customer) async {
+    _searchFocus.unfocus();
     final changed = await Navigator.push<bool>(
       context,
       MaterialPageRoute(
@@ -336,25 +340,38 @@ class _CustomersScreenState extends State<CustomersScreen> {
           child: Row(
             children: [
               Expanded(
-                child: SearchBar(
-                  controller: _search,
-                  hintText: tr('searchCustomers'),
-                  leading: const Icon(Icons.search),
-                  trailing: _search.text.isEmpty ? null : [
-                    IconButton(
-                      tooltip: 'Clear customer search',
-                      icon: const Icon(Icons.close),
-                      onPressed: () {
-                        _search.clear();
-                        _onSearchChanged('');
-                      },
-                    ),
-                  ],
-                  onChanged: _onSearchChanged,
-                  onSubmitted: (_) {
-                    _searchDebounce?.cancel();
-                    _runSearch();
-                  },
+                child: ListenableBuilder(
+                  listenable: _searchFocus,
+                  builder: (context, _) => SearchBar(
+                    controller: _search,
+                    focusNode: _searchFocus,
+                    onTapOutside: (_) => _searchFocus.unfocus(),
+                    hintText: tr('searchCustomers'),
+                    leading: const Icon(Icons.search),
+                    trailing: [
+                      if (_search.text.isNotEmpty)
+                        IconButton(
+                          tooltip: 'Clear customer search',
+                          icon: const Icon(Icons.close),
+                          onPressed: () {
+                            _search.clear();
+                            _onSearchChanged('');
+                          },
+                        ),
+                      if (_searchFocus.hasFocus)
+                        IconButton(
+                          tooltip: 'Dismiss keyboard',
+                          icon: const Icon(Icons.keyboard_hide_outlined),
+                          onPressed: _searchFocus.unfocus,
+                        ),
+                    ],
+                    onChanged: _onSearchChanged,
+                    onSubmitted: (_) {
+                      _searchFocus.unfocus();
+                      _searchDebounce?.cancel();
+                      _runSearch();
+                    },
+                  ),
                 ),
               ),
 
@@ -375,6 +392,7 @@ class _CustomersScreenState extends State<CustomersScreen> {
               : RefreshIndicator(
                   onRefresh: _load,
                   child: ListView.builder(
+                    keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
                     padding: const EdgeInsets.only(bottom: 96),
                     itemCount: _rows!.length,
                     itemBuilder: (context, index) {
