@@ -113,33 +113,6 @@ class LanCustomerHistory {
     }
 
     if (includeMedia) {
-      final tableNames = {
-        for (final row
-            in await db
-                .customSelect(
-                  "SELECT name FROM sqlite_master WHERE type='table'",
-                )
-                .get())
-          row.read<String>('name'),
-      };
-      for (final table in const [
-        'regular_payroll_tasks',
-        'regular_payroll_shop_task_jobs',
-      ]) {
-        if (!tableNames.contains(table)) continue;
-        for (final row
-            in await db
-                .customSelect(
-                  'SELECT DISTINCT job_id FROM $table WHERE business_id=?',
-                  variables: [Variable(business)],
-                )
-                .get()) {
-          holdFor(
-            jobOwners[row.data['job_id']] ?? const [],
-            'Linked task and payroll history needs review.',
-          );
-        }
-      }
       final pending = {
         for (final row
             in await db
