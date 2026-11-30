@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -7,6 +8,7 @@ import '../core/briskers_colors.dart';
 import '../core/connection_mode.dart';
 import '../core/briskers_i18n.dart';
 import '../core/employee_role_style.dart';
+import '../core/supabase_config.dart';
 import '../services/customer_vehicle_sync_service.dart';
 import '../services/document_index_sync_service.dart';
 import '../services/appointment_sync_service.dart';
@@ -18,9 +20,12 @@ import '../services/briskers_api.dart';
 import '../services/local_payment_methods_cache.dart';
 import '../services/local_standard_notes_service.dart';
 import '../services/local_job_repository.dart';
+import '../services/website_appointment_alerts.dart';
+import '../services/website_appointment_inbox.dart';
 import '../widgets/briskers_page_header.dart';
 import '../widgets/connection_header_toggle.dart';
 import 'appointments_screen.dart';
+import 'appointments/website_appointment_inbox_screen.dart';
 import 'customers/customers_screen.dart';
 import 'home_screen.dart';
 import 'jobs_screen.dart';
@@ -87,10 +92,68 @@ class _ShellScreenState extends State<ShellScreen> {
   StreamSubscription<int>? _homeEstimatesCountSubscription;
   StreamSubscription<int>? _homeInvoicesCountSubscription;
   StreamSubscription<String>? _homeDocumentsSyncSubscription;
+  final List<StreamSubscription<dynamic>> _websiteAlertSubscriptions = [];
+  bool _websiteInboxOpen = false;
+
+  Future<void> _startWebsiteAlerts() async {
+    if (!{'owner', 'manager', 'office'}.contains(widget.roleCode)) return;
+    if (!await WebsiteAppointmentAlerts.available() || !mounted) return;
+    final userId = supabase.auth.currentUser?.id;
+    if (userId == null) return;
+    final alerts = WebsiteAppointmentAlerts(widget.businessId, userId);
+    final inbox = WebsiteAppointmentInbox(businessId: widget.businessId, userId: userId);
+
+    Future<void> openInbox() async {
+      if (!await inbox.isEnabled() || !await alerts.isEnabled() ||
+          _websiteInboxOpen || !mounted || supabase.auth.currentUser?.id != userId) return;
+      _websiteInboxOpen = true;
+      try {
+        await Navigator.of(context).push(MaterialPageRoute<void>(
+          builder: (_) => WebsiteAppointmentInboxScreen(
+            inbox: inbox,
+            onBooked: () async {},
+          ),
+        ));
+      } finally {
+        _websiteInboxOpen = false;
+      }
+    }
+
+    Future<void> refresh([String? token]) async {
+      try {
+        await alerts.refreshRegistration(token);
+      } catch (_) {
+        // A later token refresh or app launch retries registration.
+      }
+    }
+
+    _websiteAlertSubscriptions.addAll([
+      FirebaseMessaging.instance.onTokenRefresh.listen(refresh),
+      FirebaseMessaging.onMessageOpenedApp.listen((message) {
+        if (alerts.matches(message)) unawaited(openInbox());
+      }),
+      FirebaseMessaging.onMessage.listen((message) async {
+        if (!alerts.matches(message) || !await alerts.isEnabled() || !mounted ||
+            supabase.auth.currentUser?.id != userId) return;
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(tr('websiteAppointmentAlertNew')),
+          action: SnackBarAction(label: tr('websiteRequests'), onPressed: openInbox),
+        ));
+      }),
+    ]);
+    try {
+      final initial = await FirebaseMessaging.instance.getInitialMessage();
+      if (initial != null && alerts.matches(initial)) await openInbox();
+    } catch (_) {
+      // Existing app navigation is available when Firebase is unavailable.
+    }
+    unawaited(refresh());
+  }
 
   @override
   void initState() {
     super.initState();
+    unawaited(_startWebsiteAlerts());
     _businessName = widget.businessName;
     _index = widget.initialIndex.clamp(0, 5);
     BriskersConnectionModeController.instance.addListener(_connectionChanged);
@@ -277,6 +340,9 @@ class _ShellScreenState extends State<ShellScreen> {
 
   @override
   void dispose() {
+    for (final subscription in _websiteAlertSubscriptions) {
+      unawaited(subscription.cancel());
+    }
     BriskersConnectionModeController.instance.removeListener(_connectionChanged);
     _homeJobsCountSubscription?.cancel();
     _homeJobsSyncSubscription?.cancel();

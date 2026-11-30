@@ -66,7 +66,7 @@ export async function sendWebsiteAppointmentAlerts({
           title: 'Briskers',
           body: 'New website appointment request',
         },
-        data: { route: 'website_appointments' },
+        data: { route: 'website_appointments', business_id: businessId },
         android: {
           priority: 'high',
           ttl: '86400s',

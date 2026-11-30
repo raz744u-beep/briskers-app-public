@@ -33,7 +33,7 @@ test('sends generic notifications, retires unregistered tokens and keeps failed 
       const body = JSON.parse(init.body);
       if (endpoint.hostname === 'fcm.googleapis.com') {
         assert.equal(init.headers.Authorization, 'Bearer test-access');
-        assert.deepEqual(body.message.data, { route: 'website_appointments' });
+        assert.deepEqual(body.message.data, { route: 'website_appointments', business_id: 'test-business' });
         assert.equal(body.message.notification.body, 'New website appointment request');
         if (body.message.token === 'unregistered') {
           return Response.json({ error: { details: [{

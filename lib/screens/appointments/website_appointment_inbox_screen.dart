@@ -3,6 +3,7 @@ import 'package:intl/intl.dart';
 
 import '../../core/briskers_i18n.dart';
 import '../../services/appointment_sync_service.dart';
+import '../../services/website_appointment_alerts.dart';
 import '../../services/website_appointment_inbox.dart';
 import 'appointment_manage_screen.dart';
 
@@ -27,8 +28,15 @@ class _WebsiteAppointmentInboxScreenState
   final _appointmentSync = AppointmentSyncService();
   Set<String> _booked = {};
   bool _enabled = false;
+  bool _alertsAvailable = false;
+  bool _alertsEnabled = false;
   bool _busy = true;
   String? _errorKey;
+
+  late final _alerts = WebsiteAppointmentAlerts(
+    widget.inbox.businessId,
+    widget.inbox.userId,
+  );
 
   @override
   void initState() {
@@ -42,8 +50,12 @@ class _WebsiteAppointmentInboxScreenState
       _errorKey = null;
     });
     try {
+      if (enable == false) await _alerts.disable();
       if (enable != null) await widget.inbox.setEnabled(enable);
       final enabled = await widget.inbox.isEnabled();
+      final alertsAvailable =
+          enabled && await WebsiteAppointmentAlerts.available();
+      final alertsEnabled = alertsAvailable && await _alerts.isEnabled();
       final cached = await widget.inbox.cachedRequests();
       final booked = enabled
           ? await _appointmentSync.websiteBookings(widget.inbox.businessId)
@@ -51,6 +63,8 @@ class _WebsiteAppointmentInboxScreenState
       if (!mounted) return;
       setState(() {
         _enabled = enabled;
+        _alertsAvailable = alertsAvailable;
+        _alertsEnabled = alertsEnabled;
         _requests = cached;
         _booked = booked;
       });
@@ -60,6 +74,25 @@ class _WebsiteAppointmentInboxScreenState
       }
     } catch (_) {
       if (mounted) setState(() => _errorKey = 'websiteRequestsUnavailable');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _setAlerts(bool enabled) async {
+    setState(() {
+      _busy = true;
+      _errorKey = null;
+    });
+    try {
+      if (enabled && !await _alerts.enable()) {
+        if (mounted) setState(() => _errorKey = 'websiteAlertsUnavailable');
+        return;
+      }
+      if (!enabled) await _alerts.disable();
+      if (mounted) setState(() => _alertsEnabled = enabled);
+    } catch (_) {
+      if (mounted) setState(() => _errorKey = 'websiteAlertsUnavailable');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -105,6 +138,12 @@ class _WebsiteAppointmentInboxScreenState
             value: _enabled,
             onChanged: _busy ? null : (enabled) => _load(enable: enabled),
           ),
+          if (_alertsAvailable)
+            SwitchListTile(
+              title: Text(tr('websiteAppointmentAlerts')),
+              value: _alertsEnabled,
+              onChanged: _busy ? null : _setAlerts,
+            ),
           if (_busy) const LinearProgressIndicator(),
           if (_errorKey case final key?) ListTile(title: Text(tr(key))),
           if (_enabled && !_busy && _requests.isEmpty && _errorKey == null)
