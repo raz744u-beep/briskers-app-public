@@ -293,6 +293,9 @@ class LanInventorySession {
     bool binary = false,
   }) async {
     final (:address, :port, :key) = _parseComparisonCode(code);
+    final transferTimeout = Duration(
+      seconds: path == '/customer-vehicle-copy' ? 30 : 8,
+    );
     final client = HttpClient()
       ..connectionTimeout = const Duration(seconds: 8)
       ..findProxy = ((_) => 'DIRECT');
@@ -303,9 +306,7 @@ class LanInventorySession {
           )
           .timeout(const Duration(seconds: 8));
       request.followRedirects = false;
-      final response = await request.close().timeout(
-        const Duration(seconds: 8),
-      );
+      final response = await request.close().timeout(transferTimeout);
       if (response.statusCode != HttpStatus.ok) {
         throw StateError(
           path == '/inventory'
@@ -314,7 +315,7 @@ class LanInventorySession {
         );
       }
       final bytes = BytesBuilder(copy: false);
-      await for (final chunk in response.timeout(const Duration(seconds: 8))) {
+      await for (final chunk in response.timeout(transferTimeout)) {
         if (bytes.length + chunk.length > limit + 28) {
           throw const FormatException('Inventory is too large.');
         }
@@ -333,6 +334,10 @@ class LanInventorySession {
         aad: _binding(shop, path),
       );
       return binary ? plain : jsonDecode(utf8.decode(plain));
+    } on TimeoutException {
+      throw StateError(
+        'Wi-Fi transfer timed out. Keep the source phone on the sharing screen and try again.',
+      );
     } finally {
       client.close(force: true);
     }
