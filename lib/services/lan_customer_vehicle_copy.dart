@@ -86,20 +86,25 @@ class LanCustomerVehicleCopy {
         return {
           'version': 1,
           'jobs': await LanStandaloneJobCopy(db).share(business),
-          'historyJobs': await LanStandaloneJobCopy(db)
-              .share(business, withCustomerHistory: true),
-          'customerTaskEvidence': await LanCustomerTaskEvidence(db)
-              .read(business),
+          'historyJobs': await LanStandaloneJobCopy(
+            db,
+          ).share(business, withCustomerHistory: true),
+          'customerTaskEvidence': await LanCustomerTaskEvidence(
+            db,
+          ).read(business),
           'customerHistories': await LanCustomerHistory(db).share(business),
           'estimates': await LanStandaloneEstimateCopy(db).share(business),
-          'invoices': await LanStandaloneEstimateCopy(db)
-              .share(business, kind: 'invoice'),
-          'postedReceipts': await LanFinancialInventory(db)
-              .sharePostedReceipts(business),
+          'invoices': await LanStandaloneEstimateCopy(
+            db,
+          ).share(business, kind: 'invoice'),
+          'postedReceipts': await LanFinancialInventory(
+            db,
+          ).sharePostedReceipts(business),
           'expenses': await LanExpenseCopy(db).share(business),
           'generalTasks': await LanGeneralTaskCopy(db).share(business),
-          'linkedGeneralTasks': await LanGeneralTaskCopy(db)
-              .share(business, linked: true),
+          'linkedGeneralTasks': await LanGeneralTaskCopy(
+            db,
+          ).share(business, linked: true),
           'cursor': cursor,
           'customers': [
             for (final row in customers)
@@ -116,7 +121,7 @@ class LanCustomerVehicleCopy {
         };
       });
 
-  Future<bool> allowsNewRecords(
+  Future<bool> allowsNewCustomersAndVehicles(
     String business,
     Map<String, dynamic> bundle,
   ) async {
@@ -136,6 +141,7 @@ class LanCustomerVehicleCopy {
     required Set<String> approvedIdentities,
     String? matchedCustomerIdentity,
     bool individualRecords = false,
+    Set<String> detailRepairs = const {},
   }) => db.transaction(() async {
     final sourceCursor = bundle['cursor'];
     if (bundle['version'] != 1 || sourceCursor is! int || sourceCursor < 0) {
@@ -143,12 +149,10 @@ class LanCustomerVehicleCopy {
         'The source phone has no verified customer and vehicle sync history.',
       );
     }
-    final allowNewRecords = await allowsNewRecords(business, bundle);
-    if (!allowNewRecords && !individualRecords) {
-      throw StateError(
-        'This receiver has newer or unverified customer and vehicle sync history. Review both phones.',
-      );
-    }
+    final allowNewCustomersAndVehicles = await allowsNewCustomersAndVehicles(
+      business,
+      bundle,
+    );
 
     final sourceCustomers = _index(
       bundle['customers'],
@@ -228,7 +232,7 @@ class LanCustomerVehicleCopy {
     }
 
     bool approved(String kind, String id) =>
-        allowNewRecords &&
+        allowNewCustomersAndVehicles &&
         !queued.contains(id) &&
         approvedIdentities.contains(
           LanRecordInventory.recordIdentity(business, kind, id),
@@ -290,17 +294,15 @@ class LanCustomerVehicleCopy {
           .into(db.localCustomerVehicles)
           .insert(linksByVehicle[id]!.single);
     }
-    final copiedJobs = allowNewRecords
-        ? await LanStandaloneJobCopy(db).copyMissing(
-            business: business,
-            bundle: bundle['jobs'],
-            sourceCustomers: sourceCustomers,
-            sourceVehicles: sourceVehicles,
-            sourceLinks: linksByVehicle,
-            queuedIds: queued,
-            approvedIdentities: approvedIdentities,
-          )
-        : 0;
+    final copiedJobs = await LanStandaloneJobCopy(db).copyMissing(
+      business: business,
+      bundle: bundle['jobs'],
+      sourceCustomers: sourceCustomers,
+      sourceVehicles: sourceVehicles,
+      sourceLinks: linksByVehicle,
+      queuedIds: queued,
+      approvedIdentities: approvedIdentities,
+    );
     final copiedEstimates = await LanStandaloneEstimateCopy(db).copyMissing(
       business: business,
       bundle: bundle['estimates'],
@@ -308,9 +310,8 @@ class LanCustomerVehicleCopy {
       sourceVehicles: sourceVehicles,
       sourceLinks: linksByVehicle,
       queuedIds: queued,
-      approvedIdentities: approvedIdentities,
-      fillMissingDetails: individualRecords,
-      detailsOnly: !allowNewRecords,
+      approvedIdentities: {...approvedIdentities, ...detailRepairs},
+      fillMissingDetails: individualRecords || detailRepairs.isNotEmpty,
     );
     final copiedInvoices = await LanStandaloneEstimateCopy(db).copyMissing(
       business: business,
@@ -319,9 +320,8 @@ class LanCustomerVehicleCopy {
       sourceVehicles: sourceVehicles,
       sourceLinks: linksByVehicle,
       queuedIds: queued,
-      approvedIdentities: approvedIdentities,
-      fillMissingDetails: individualRecords,
-      detailsOnly: !allowNewRecords,
+      approvedIdentities: {...approvedIdentities, ...detailRepairs},
+      fillMissingDetails: individualRecords || detailRepairs.isNotEmpty,
       kind: 'invoice',
     );
     return (
@@ -388,6 +388,10 @@ class LanCustomerVehicleCopy {
     final local = {for (final item in localInventory) item.identity: item};
     final taskEvidence = await LanCustomerTaskEvidence(db).read(business);
     final duplicates = await _possibleDuplicates(business, bundle);
+    final allowsNewDirectoryRecords = await allowsNewCustomersAndVehicles(
+      business,
+      bundle,
+    );
     return {
       for (final entry in historiesIn(bundle).entries)
         entry.key: _reviewGroup(
@@ -398,6 +402,7 @@ class LanCustomerVehicleCopy {
           bundle,
           taskEvidence,
           duplicates[entry.key],
+          allowsNewDirectoryRecords,
         ),
     };
   }
@@ -415,6 +420,7 @@ class LanCustomerVehicleCopy {
     Map<String, dynamic> bundle,
     Map<String, String> localTaskEvidence,
     List<String>? duplicates,
+    bool allowsNewDirectoryRecords,
   ) {
     final issues = [
       ...group.review,
@@ -430,15 +436,21 @@ class LanCustomerVehicleCopy {
         continue;
       }
       final label = _recordLabel(record);
+      final document = record.kind == 'invoice' || record.kind == 'estimate';
+      if (!allowsNewDirectoryRecords &&
+          saved == null &&
+          (record.kind == 'customer' || record.kind == 'vehicle')) {
+        issues.add(
+          '$label is missing here and the source directory is older or unverified.',
+        );
+      }
       if (record.pending || saved?.pending == true) {
         issues.add('$label has a pending change.');
-      } else if ((record.kind == 'invoice' || record.kind == 'estimate') &&
-          (!record.hasDocumentDetail || saved?.hasDocumentDetail == false)) {
-        issues.add(
-          '$label is missing saved details on ${!record.hasDocumentDetail ? 'the source phone' : 'this phone'}.',
-        );
+      } else if (document && !record.hasDocumentDetail) {
+        issues.add('$label is missing saved details on the source phone.');
       } else if (id != customer &&
           saved != null &&
+          (!document || saved.hasDocumentDetail) &&
           saved.fingerprint != record.fingerprint) {
         issues.add('$label differs between the phones.');
       }
@@ -486,6 +498,7 @@ class LanCustomerVehicleCopy {
             bundle,
             await LanCustomerTaskEvidence(db).read(business),
             (await _possibleDuplicates(business, bundle))[customer],
+            await allowsNewCustomersAndVehicles(business, bundle),
           );
           if (issues.isNotEmpty) {
             throw _HistoryNeedsReview(issues.join(' '));
@@ -515,23 +528,27 @@ class LanCustomerVehicleCopy {
             for (final row in receipts)
               if (invoiceIds.contains(row['invoice_id'])) row,
           ];
-          final copiedReceipts = await financial.copyPostedReceipts(
-            business,
-            invoiceReceipts,
-            {
-              for (final receipt in invoiceReceipts)
-                ?LanFinancialInventory.receiptIdentity(business, receipt),
-            },
-          );
+          final copiedReceipts = await financial
+              .copyPostedReceipts(business, invoiceReceipts, {
+                for (final receipt in invoiceReceipts)
+                  ?LanFinancialInventory.receiptIdentity(business, receipt),
+              });
 
           final missing = {
             for (final row in comparison.onlyOnSource) row.identity,
           };
-          if (missing.isNotEmpty) {
+          final detailRepairs = {
+            for (final row in offered)
+              if ((row.kind == 'invoice' || row.kind == 'estimate') &&
+                  byId[row.identity]?.hasDocumentDetail == false)
+                row.identity,
+          };
+          if (missing.isNotEmpty || detailRepairs.isNotEmpty) {
             await copyMissing(
               business: business,
               bundle: {...bundle, 'jobs': _historyJobs(bundle)},
               approvedIdentities: missing,
+              detailRepairs: detailRepairs,
               matchedCustomerIdentity: byId.containsKey(customer)
                   ? customer
                   : null,
@@ -555,8 +572,9 @@ class LanCustomerVehicleCopy {
           }
 
           final localGroup = historiesIn({
-            'customerHistories': await LanCustomerHistory(db)
-                .share(business, includeMedia: false),
+            'customerHistories': await LanCustomerHistory(
+              db,
+            ).share(business, includeMedia: false),
           })[customer];
           if (localGroup == null ||
               !localGroup.members.containsAll(group.members)) {
@@ -564,8 +582,9 @@ class LanCustomerVehicleCopy {
               'The customer links on the receiving phone could not be verified.',
             );
           }
-          if (!await LanStandaloneEstimateCopy(db)
-              .verifyInvoiceHistory(business, invoiceIds, invoiceReceipts)) {
+          if (!await LanStandaloneEstimateCopy(
+            db,
+          ).verifyInvoiceHistory(business, invoiceIds, invoiceReceipts)) {
             throw const _HistoryNeedsReview(
               'The linked invoice payments need review.',
             );
@@ -582,7 +601,10 @@ class LanCustomerVehicleCopy {
                 fetchPhoto,
                 staged,
               );
-          return missing.length + copiedReceipts + copiedInspections;
+          return missing.length +
+              detailRepairs.length +
+              copiedReceipts +
+              copiedInspections;
         });
         committed = true;
         results.add((name: group.name, copied: copied, review: null));

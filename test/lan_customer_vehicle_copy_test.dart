@@ -268,6 +268,20 @@ void main() {
     expect(await copy(), (name: 'Grouped Customer', copied: 2, review: null));
     expect(await copy(), (name: 'Grouped Customer', copied: 0, review: null));
     expect(await to.loadInvoiceReceipts(shop), [receipt]);
+    await receiver.customStatement(
+      "UPDATE local_sync_states SET last_server_cursor=41 WHERE scope='customers_vehicles'",
+    );
+    final invoiceKey = LocalDocumentDetailCache.key(shop, 'invoice');
+    await receiver.customStatement(
+      'DELETE FROM local_document_details WHERE cache_key=?', [invoiceKey],
+    );
+    expect(await copy(), (name: 'Grouped Customer', copied: 1, review: null));
+    expect(await to.loadInvoiceReceipts(shop), [receipt]);
+    expect(await copy(), (name: 'Grouped Customer', copied: 0, review: null));
+    await receiver.customStatement(
+      "UPDATE local_sync_states SET last_server_cursor=40 WHERE scope='customers_vehicles'",
+    );
+
     expect(await to.loadTransactions(shop, direction: 'income'), hasLength(1));
     await sender.customStatement(
       "INSERT INTO local_vehicles(id,business_id,vin) VALUES ('second-car','shop','1FAFP404X1F100002')",
@@ -345,6 +359,13 @@ void main() {
       );
     }
 
+    await receiver.customStatement(
+      "UPDATE local_sync_states SET last_server_cursor=41 WHERE scope='customers_vehicles'",
+    );
+    await receiver.customStatement(
+      "UPDATE local_customers SET display_name='Updated on receiver' WHERE id='customer'",
+    );
+
     Future<void> job(
       BriskersLocalDatabase db,
       String id,
@@ -399,6 +420,7 @@ void main() {
     apply() => copy.copyMissing(
       business: shop,
       bundle: bundle,
+      individualRecords: true,
       approvedIdentities: {
         identity('job', 'eligible'),
         identity('job', 'attached'),
@@ -842,7 +864,7 @@ void main() {
       'DELETE FROM local_document_details WHERE cache_key=?', [detailKey],
     );
     // Newer customer inventory does not prevent restoring an exact document
-    // already on this device. It still prevents importing any new headers.
+    // already on this device or copying one whose dependencies match.
     await receiver.customStatement(
       "UPDATE local_sync_states SET last_server_cursor=41 WHERE scope='customers_vehicles'",
     );
@@ -862,11 +884,8 @@ void main() {
     expect(await fillDetails(), 1);
     expect(await LocalDocumentSqlStore.read(receiver, detailKey), raw);
     expect(await fillDetails(), 0);
-    final header = await (receiver.select(receiver.localDocuments)
-      ..where((row) => row.id.equals('linked'))).getSingle();
     await receiver.customStatement("DELETE FROM local_documents WHERE id='linked'");
     final linkedKey = LocalDocumentDetailCache.key(shop, 'linked');
-    final linkedDetail = await LocalDocumentSqlStore.read(receiver, linkedKey);
     await receiver.customStatement(
       'DELETE FROM local_document_details WHERE cache_key=?', [linkedKey],
     );
@@ -874,9 +893,7 @@ void main() {
       business: shop, bundle: bundle,
       approvedIdentities: {identity('estimate', 'linked')},
       individualRecords: true,
-    )).estimates, 0);
-    await receiver.into(receiver.localDocuments).insert(header);
-    await LocalDocumentSqlStore.write(receiver, linkedKey, linkedDetail!);
+    )).estimates, 1);
     await receiver.customStatement(
       "UPDATE local_sync_states SET bootstrapped=0 WHERE scope='customers_vehicles'",
     );
@@ -933,26 +950,26 @@ void main() {
   });
 
   test(
-    'refuses older source evidence and leaves the receiver untouched',
+    'does not recreate missing customers from an older directory',
     () async {
+      final sender = BriskersLocalDatabase(NativeDatabase.memory());
       final receiver = BriskersLocalDatabase(NativeDatabase.memory());
+      addTearDown(sender.close);
       addTearDown(receiver.close);
+      await seedCursor(sender, 40);
       await seedCursor(receiver, 41);
-      final copy = LanCustomerVehicleCopy(receiver);
-      await expectLater(
-        copy.copyMissing(
-          business: shop,
-          bundle: {
-            'version': 1,
-            'cursor': 40,
-            'customers': [],
-            'vehicles': [],
-            'links': [],
-          },
-          approvedIdentities: const {},
-        ),
-        throwsStateError,
+      await sender.customStatement(
+        "INSERT INTO local_customers (id,business_id,display_name) "
+        "VALUES ('missing','shop','Missing Customer')",
       );
+      final bundle = await LanCustomerVehicleCopy(sender).share(shop);
+      final copied = await LanCustomerVehicleCopy(receiver).copyMissing(
+        business: shop,
+        bundle: bundle,
+        approvedIdentities: {identity('customer', 'missing')},
+        individualRecords: true,
+      );
+      expect(copied.customers, 0);
       expect(await receiver.select(receiver.localCustomers).get(), isEmpty);
     },
   );
