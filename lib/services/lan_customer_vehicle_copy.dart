@@ -492,7 +492,14 @@ class LanCustomerVehicleCopy {
         );
       }
       if (record.pending || saved?.pending == true) {
-        issues.add('$label has a pending change.');
+        if (record.pending) {
+          final reason = record.review['Sync checks'] ?? 'sync status needs review';
+          issues.add('$label on the source phone: $reason.');
+        }
+        if (saved?.pending == true) {
+          final reason = saved!.review['Sync checks'] ?? 'sync status needs review';
+          issues.add('$label on this phone: $reason.');
+        }
       } else if (document && !record.hasDocumentDetail) {
         issues.add('$label is missing saved details on the source phone.');
       } else if (id != customer &&
