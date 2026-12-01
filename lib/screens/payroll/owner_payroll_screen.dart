@@ -2221,7 +2221,7 @@ class _OwnerPayrollScreenState extends State<OwnerPayrollScreen> with WidgetsBin
               if(r['completed_date']?.toString().isNotEmpty==true)
                 r['completed_date'].toString(),
           ]..sort()).lastOrNull,
-          'source_missing': entry.value.every((r)=>r['source_active']==0 && r['state']=='Open',)?1:0,
+          'source_missing': LocalPayrollRepository.serviceTaskSourceMissing(entry.value) ? 1 : 0,
           'line_id': entry.key,
           'document_id': entry.value.first['invoice_id'],
           'source_description': entry.value.first['description'],

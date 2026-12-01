@@ -126,7 +126,7 @@ class _ShellScreenState extends State<ShellScreen> with WidgetsBindingObserver {
       LocalAppointmentRepository();
   final LocalCustomerRepository _localCustomers = LocalCustomerRepository();
   final LocalDocumentRepository _localDocuments = LocalDocumentRepository();
-  final _tasksInProgress = ValueNotifier<int>(0);
+  final _activeTasksCount = ValueNotifier<int>(0);
   StreamSubscription<int>? _tasksCountSubscription;
   int _homeJobsCount = 0;
   int _homeAppointmentsCount = 0;
@@ -415,7 +415,7 @@ class _ShellScreenState extends State<ShellScreen> with WidgetsBindingObserver {
         oldWidget.roleCode != widget.roleCode) {
       _tasksCountSubscription?.cancel();
       _tasksCountSubscription = null;
-      _tasksInProgress.value = 0;
+      _activeTasksCount.value = 0;
       _watchTasksCount();
     }
   }
@@ -426,9 +426,9 @@ class _ShellScreenState extends State<ShellScreen> with WidgetsBindingObserver {
       localDatabase,
       business: widget.businessId,
       owner: true,
-    ).watchInProgressTaskCount().listen(
+    ).watchActiveTaskCount().listen(
       (count) {
-        if (mounted) _tasksInProgress.value = count;
+        if (mounted) _activeTasksCount.value = count;
       },
       onError: (Object error) {
         // Keep the last saved count while local storage is temporarily busy.
@@ -441,7 +441,7 @@ class _ShellScreenState extends State<ShellScreen> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     ShopNavigationPreferences.changes.removeListener(_navigationChanged);
     _tasksCountSubscription?.cancel();
-    _tasksInProgress.dispose();
+    _activeTasksCount.dispose();
     _retirementRetry?.cancel();
     _retirementChanges?.cancel();
     _customerReviewsSubscription?.cancel();
@@ -589,7 +589,7 @@ class _ShellScreenState extends State<ShellScreen> with WidgetsBindingObserver {
     );
     if (!sections.contains(ShopNavigationSection.tasks)) return dock(0);
     return ValueListenableBuilder<int>(
-      valueListenable: _tasksInProgress,
+      valueListenable: _activeTasksCount,
       builder: (_, count, _) => dock(count),
     );
   }

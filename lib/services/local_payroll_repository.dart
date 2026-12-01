@@ -1963,7 +1963,10 @@ class LocalPayrollRepository {
     return 'planned';
   }
 
-  Stream<int> watchInProgressTaskCount() {
+  static bool serviceTaskSourceMissing(Iterable<Map<String, dynamic>> allocations) =>
+      allocations.every((row) => row['source_active'] == 0 && row['state'] == 'Open');
+
+  Stream<int> watchActiveTaskCount() {
     _authorize();
     return Stream<int>.multi((controller) {
       var refreshing = false;
@@ -1977,7 +1980,7 @@ class LocalPayrollRepository {
         while (needsRefresh && !cancelled) {
           needsRefresh = false;
           try {
-            final count = await _inProgressTaskCount();
+            final count = await _activeTaskCount();
             if (!cancelled && !needsRefresh) controller.add(count);
           } catch (error, stack) {
             if (!cancelled) controller.addError(error, stack);
@@ -1999,7 +2002,7 @@ class LocalPayrollRepository {
     }).distinct();
   }
 
-  Future<int> _inProgressTaskCount() async {
+  Future<int> _activeTaskCount() async {
     final tables = (await _read("SELECT name FROM sqlite_master WHERE type='table'"))
         .map((row) => row['name']).toSet();
     final serviceReady = tables.containsAll({
@@ -2011,8 +2014,11 @@ class LocalPayrollRepository {
       'regular_payroll_audit',
       'local_mechanic_work_credits_v1',
     });
+    final aliases = serviceReady
+        ? await LocalPayrollTaskIdentity(db).aliases(business, refreshDocumentAliases: false)
+        : const <String, String>{};
     final allocations = serviceReady
-        ? await _savedWork(useSavedAliasesOnly: true, statusOnly: true)
+        ? await _savedWork(statusOnly: true, savedAliases: aliases)
         : const <Map<String, dynamic>>[];
     final serviceTasks = <String, List<Map<String, dynamic>>>{};
     for (final row in allocations) {
@@ -2020,9 +2026,20 @@ class LocalPayrollRepository {
         (serviceTasks[row['task_id'] as String] ??= []).add(row);
       }
     }
+    final unassigned = tables.containsAll({
+      'regular_payroll_tasks',
+      'regular_payroll_task_sources',
+    }) ? await _read(
+      "SELECT t.id,s.source_kind,d.document_date FROM regular_payroll_tasks t "
+      "LEFT JOIN regular_payroll_task_sources s ON s.business_id=t.business_id AND s.task_id=t.id "
+      "LEFT JOIN local_documents d ON d.business_id=t.business_id AND d.id=s.invoice_id "
+      "WHERE t.business_id=? AND COALESCE(s.active,1)!=0 "
+      "AND COALESCE(d.status,'') NOT IN ('void','voided','cancelled','canceled','deleted')",
+      [business],
+    ) : const <Map<String, dynamic>>[];
     final generalTasks = tables.contains('regular_payroll_shop_tasks')
         ? await _read(
-            "SELECT id FROM regular_payroll_shop_tasks WHERE business_id=? AND status='in_progress'",
+            "SELECT id FROM regular_payroll_shop_tasks WHERE business_id=? AND status!='done'",
             [business],
           )
         : const <Map<String, dynamic>>[];
@@ -2031,8 +2048,13 @@ class LocalPayrollRepository {
         : await HistoricalGeneralTasks(db).completed(business, readOnly: true);
     _authorize();
     return serviceTasks.values
-            .where((rows) => serviceTaskStatus(rows) == 'in_progress')
+            .where((rows) => rows.first['archived_labor'] != 1 &&
+                !serviceTaskSourceMissing(rows) && serviceTaskStatus(rows) != 'done')
             .length +
+        unassigned.where((row) => !serviceTasks.containsKey(row['id']) &&
+            !aliases.containsKey(row['id']) &&
+            (row['source_kind'] != 'invoice' ||
+                LocalInvoiceTaskStore.currentPayrollDate(row['document_date']))).length +
         generalTasks.where((row) => !historical.contains(row['id'])).length;
   }
 
@@ -2041,6 +2063,7 @@ class LocalPayrollRepository {
     String? job,
     bool useSavedAliasesOnly = false,
     bool statusOnly = false,
+    Map<String, String>? savedAliases,
   }) async {
     final notes = statusOnly ? const <String, Map<String, dynamic>>{}
         : await HistoricalTaskRecordkeeping(db).read(business);
@@ -2054,6 +2077,7 @@ class LocalPayrollRepository {
       "CASE WHEN s.source_kind='invoice' AND (date(d.document_date) IS NULL OR date(d.document_date)!=d.document_date OR d.document_date < '${LocalInvoiceTaskStore.payrollCutover}') AND NOT EXISTS "
       "(SELECT 1 FROM regular_payroll_audit a WHERE a.business_id=p.business_id AND a.operation_id=p.id "
       "AND a.event='owner_reviewed_unpaid_carry') THEN 1 ELSE 0 END AS archived_labor";
+    const sourceActive = "CASE WHEN m.active=0 OR d.status IN ('void','voided','cancelled','canceled','deleted') THEN 0 ELSE s.active END AS source_active";
     const workColumns =
       "p.business_id,p.id,p.task_id,p.employee_id,e.name AS employee_name,sch.start_date AS work_start_date,sch.end_date AS work_end_date,COALESCE((SELECT po.priority FROM task_priority_overrides_v1 po WHERE po.business_id=t.business_id AND po.task_kind='labor' AND po.task_id=t.id),sch.priority) AS priority,sch.payroll_treatment,"
       "CASE WHEN h.allocation_id IS NULL THEN 0 ELSE 1 END AS owner_prior_paid,"
@@ -2062,7 +2086,7 @@ class LocalPayrollRepository {
       "j.job_number,j.customer_name,j.vehicle_label,j.created_at AS job_created_at,"
       "(SELECT MIN(document_date) FROM local_documents jd WHERE jd.business_id=t.business_id AND jd.job_id=t.job_id) AS job_document_date,"
       "d.document_number AS invoice_number,d.document_date AS invoice_date,d.created_at AS invoice_created_at,o.line_position,c.completed AS credit_completed,"
-      "s.source_kind,CASE WHEN m.active=0 THEN 1 ELSE 0 END AS assignment_conflict,CASE WHEN m.active=0 OR d.status IN ('void','voided','cancelled','canceled','deleted') THEN 0 ELSE s.active END AS source_active,s.invoice_id,s.line_id AS source_line_id,"
+      "s.source_kind,CASE WHEN m.active=0 THEN 1 ELSE 0 END AS assignment_conflict,$sourceActive,s.invoice_id,s.line_id AS source_line_id,"
       "COALESCE(est.minutes,0) AS estimated_minutes,"
       "c.actual_minutes,c.rate_cents,c.paid_operation_id,COALESCE(at.minutes,c.actual_minutes) AS recorded_actual_minutes,"
       "(SELECT x.snapshot FROM regular_payroll_active_coverage_v1 x WHERE x.business_id=c.business_id AND x.credit_id=c.allocation_id ORDER BY x.operation_id LIMIT 1) AS coverage_snapshot,"
@@ -2087,7 +2111,7 @@ class LocalPayrollRepository {
       "LEFT JOIN regular_payroll_estimates est ON est.business_id=p.business_id "
       "AND est.task_id=p.task_id AND est.employee_id=p.employee_id ";
     final rows = await _read(
-      'SELECT ${statusOnly ? 'p.id,p.task_id,p.state,$archivedLabor ' : workColumns}'
+      'SELECT ${statusOnly ? 'p.id,p.task_id,p.state,$archivedLabor,$sourceActive ' : workColumns}'
       "FROM regular_payroll_portions p "
       "JOIN regular_payroll_tasks t ON t.business_id=p.business_id AND t.id=p.task_id "
       "JOIN local_mechanic_work_credits_v1 c ON c.business_id=p.business_id AND c.allocation_id=p.id "
@@ -2102,7 +2126,7 @@ class LocalPayrollRepository {
       [business, ?job,if(employee!=null)...[employee,reassigned!]],
     );
     _authorize();
-    final taskAliases = await LocalPayrollTaskIdentity(db).aliases(
+    final taskAliases = savedAliases ?? await LocalPayrollTaskIdentity(db).aliases(
       business, refreshDocumentAliases: !useSavedAliasesOnly,
     );
     final verifiedPaid=await VerifiedPaidLabor(db).allocations(business);
