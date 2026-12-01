@@ -219,10 +219,11 @@ class LanInventorySession {
           if (label is! String ||
               label.length > 32 ||
               value is! String ||
-              value.length > 97) {
+              (value.length > 97 && label != 'Sync checks')) {
             throw const FormatException('Invalid record review field.');
           }
-          review[label] = value;
+          // Build 4820 could send this diagnostic without a length limit.
+          review[label] = LanRecordInventory.limitReviewValue(value);
         }
       }
       entries.add((
