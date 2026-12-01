@@ -17,6 +17,48 @@ const entries=<RecentRecord>[
 ];
 
 void main() {
+  testWidgets('expansion scrolls records into view and collapse restores Home', (
+    tester,
+  ) async {
+    final controller = ScrollController();
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: Center(
+          child: SizedBox(
+            height: 400,
+            child: ListView(
+              controller: controller,
+              children: [
+                const SizedBox(height: 420),
+                RecentRecordsCard(
+                  records: entries,
+                  onOpen: (_) {},
+                  onClear: () {},
+                ),
+                const SizedBox(height: 24),
+              ],
+            ),
+          ),
+        ),
+      ),
+    ));
+    controller.jumpTo(controller.position.maxScrollExtent);
+    await tester.pumpAndSettle();
+    final originalOffset = controller.offset;
+    final title = find.text('Recently Viewed');
+    final originalY = tester.getCenter(title).dy;
+
+    await tester.tap(title);
+    await tester.pumpAndSettle();
+    expect(controller.offset, greaterThan(originalOffset));
+    expect(tester.getCenter(title).dy, lessThan(originalY));
+    await tester.tap(title);
+    await tester.pumpAndSettle();
+    expect(controller.offset, closeTo(originalOffset, 1));
+    expect(find.text('Invoice #6360'), findsNothing);
+  });
+
   for(final config in [(393.0,1.0),(320.0,1.8)]) {
     testWidgets('branded recent records preserve identity, order and clear action at ${config.$1} scale ${config.$2}',(tester) async {
       tester.view.physicalSize=Size(config.$1,2400);

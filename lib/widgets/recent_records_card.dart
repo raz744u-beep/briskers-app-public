@@ -17,6 +17,39 @@ class RecentRecordsCard extends StatefulWidget {
 
 class _RecentRecordsCardState extends State<RecentRecordsCard> {
   bool _expanded = false;
+  double? _collapsedOffset;
+
+  void _toggle() {
+    final position = Scrollable.maybeOf(context)?.position;
+    final expanding = !_expanded;
+    if (expanding) _collapsedOffset = position?.pixels;
+    final restoreOffset = _collapsedOffset;
+    setState(() => _expanded = expanding);
+
+    if (position == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _expanded != expanding ||
+          Scrollable.maybeOf(context)?.position != position ||
+          !position.hasContentDimensions) {
+        return;
+      }
+
+      const duration = Duration(milliseconds: 280);
+      const curve = Curves.easeOutCubic;
+      if (expanding) {
+        Scrollable.ensureVisible(context, duration: duration, curve: curve);
+      } else if (restoreOffset != null) {
+        position.animateTo(
+          restoreOffset.clamp(
+            position.minScrollExtent,
+            position.maxScrollExtent,
+          ).toDouble(),
+          duration: duration,
+          curve: curve,
+        );
+      }
+    });
+  }
 
   static (String,IconData,Color) _style(RecentRecordKind kind) => switch(kind) {
     RecentRecordKind.invoice => ('Invoice',Icons.receipt_long_outlined,BriskersColors.invoices),
@@ -91,7 +124,7 @@ class _RecentRecordsCardState extends State<RecentRecordsCard> {
       margin: const EdgeInsets.fromLTRB(12,0,12,12),
       title: 'Recently Viewed',icon: Icons.history,
       expanded: _expanded,
-      onToggle: () => setState(() => _expanded = !_expanded),
+      onToggle: _toggle,
       action: shown.isEmpty ? null : TextButton(
         onPressed: widget.onClear,
         style: TextButton.styleFrom(foregroundColor: Colors.white,

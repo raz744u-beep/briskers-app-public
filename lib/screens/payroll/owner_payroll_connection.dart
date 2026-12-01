@@ -51,32 +51,120 @@ Future<void> showOwnerPayrollConnection(BuildContext context, String business) a
     final service = await OwnerPayrollConnections.open(context, business, grant);
     final interfaces = await NetworkInterface.list(type: InternetAddressType.IPv4);
     if (!context.mounted) return;
-    await showDialog<void>(context: context, builder: (dialog) => AlertDialog(
-      title: const Text('Shop payroll Wi-Fi'),
-      content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-        const Text('Use the same shop Wi-Fi on both Owner devices. Your existing Owner login and unlock are used; no Owner code is needed.'),
-        const SizedBox(height: 12),
-        const Text('This device’s Wi-Fi address:'),
-        for (final interface in interfaces)
-          for (final address in interface.addresses)
-            if (!address.isLoopback) SelectableText('${address.address}:${service.port}'),
-      ]),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(dialog), child: const Text('Close')),
-        FilledButton(onPressed: () async {
-          final address = await payrollLanInput(dialog, 'Connect to shop payroll', 'Other Owner device Wi-Fi address');
-          if (address == null || !dialog.mounted) return;
-          try {
-            final fresh = await DeviceOwnerAuthorization.instance.authority.authorizeLocal(business);
-            await service.connect(address, fresh);
-            if (dialog.mounted) Navigator.pop(dialog);
-          } catch (error) {
-            if (dialog.mounted) ScaffoldMessenger.of(dialog).showSnackBar(SnackBar(content: Text('$error')));
-          }
-        }, child: const Text('Connect to other Owner device')),
-      ],
-    ));
+    await showDialog<void>(
+      context: context,
+      builder: (dialog) => _OwnerPayrollConnectionDialog(
+        business: business,
+        service: service,
+        addresses: [
+          for (final interface in interfaces)
+            for (final address in interface.addresses)
+              if (!address.isLoopback) '${address.address}:${service.port}',
+        ],
+      ),
+    );
   } catch (error) {
     if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$error')));
   }
+}
+
+
+class _OwnerPayrollConnectionDialog extends StatefulWidget {
+  const _OwnerPayrollConnectionDialog({
+    required this.business,
+    required this.service,
+    required this.addresses,
+  });
+
+  final String business;
+  final PayrollOwnerLan service;
+  final List<String> addresses;
+
+  @override
+  State<_OwnerPayrollConnectionDialog> createState() =>
+      _OwnerPayrollConnectionDialogState();
+}
+
+class _OwnerPayrollConnectionDialogState
+    extends State<_OwnerPayrollConnectionDialog> {
+  bool _busy = false;
+  String? _result;
+
+  Future<void> _run(
+    Future<void> Function(LocalOwnerGrant grant) action,
+    String success,
+  ) async {
+    if (_busy) return;
+    setState(() {
+      _busy = true;
+      _result = null;
+    });
+    try {
+      final grant = await DeviceOwnerAuthorization.instance.authority
+          .authorizeLocal(widget.business);
+      if (!mounted) return;
+      await action(grant);
+      if (mounted) setState(() => _result = success);
+    } catch (error) {
+      if (mounted) setState(() => _result = '$error');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _connect() async {
+    final address = await payrollLanInput(
+      context,
+      'Connect to shop payroll',
+      'Other Owner device Wi-Fi address',
+    );
+    if (address == null || !mounted) return;
+    await _run(
+      (grant) => widget.service.connect(address, grant),
+      'Owner device connected.',
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('Shop payroll Wi-Fi'),
+    content: SingleChildScrollView(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'Open this screen on both Owner devices on shop Wi-Fi. '
+            'On the receiving device, connect using the other device’s address, then sync history.',
+          ),
+          const SizedBox(height: 12),
+          if (widget.addresses.isEmpty)
+            const Text('No Wi-Fi address is available on this device.')
+          else ...[
+            const Text('This device’s Wi-Fi address'),
+            for (final address in widget.addresses) SelectableText(address),
+          ],
+          if (_busy) const LinearProgressIndicator(),
+          if (_result case final result?) Text(result),
+        ],
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: _busy ? null : () => Navigator.pop(context),
+        child: const Text('Close'),
+      ),
+      TextButton(
+        onPressed: _busy ? null : _connect,
+        child: const Text('Connect Owner device'),
+      ),
+      FilledButton(
+        onPressed: _busy ? null : () => _run(
+          widget.service.syncHistory,
+          'Service tasks and payroll history synced on this device.',
+        ),
+        child: const Text('Sync history'),
+      ),
+    ],
+  );
 }

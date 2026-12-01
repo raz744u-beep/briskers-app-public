@@ -4,9 +4,12 @@ import 'package:cryptography/dart.dart';
 import 'package:drift/drift.dart';
 
 import '../local/briskers_local_database.dart';
+import 'lan_estimate_repair_groups.dart';
 import 'local_document_detail_cache.dart';
 import 'local_document_sql_store.dart';
 import 'local_job_retirement.dart';
+import 'local_job_work_date.dart';
+import 'local_task_schedule.dart';
 
 typedef LanInventoryEntry = ({
   String kind,
@@ -64,6 +67,15 @@ class LanRecordInventory {
     await LocalDocumentSqlStore.ensure(db);
     final blockedJobs = await LocalJobRetirement.blockedJobIds(db, business);
     final blockedDocuments = await LocalJobRetirement.blockedDocumentIds(db, business);
+    final repairGroups = await LanEstimateRepairGroups(db).read(business);
+    final visits = await (db.select(db.localJobVisits)
+      ..where((row) => row.businessId.equals(business))
+      ..orderBy([(row) => OrderingTerm.asc(row.id)])).get();
+    final dates = await LocalJobWorkDate(db).savedDates(business);
+    final visitsByJob = <String, List<LocalJobVisit>>{};
+    for (final visit in visits) {
+      (visitsByJob[visit.jobId] ??= []).add(visit);
+    }
     final entries = <LanInventoryEntry>[];
 
     for (final kind in _tables.keys) {
@@ -96,20 +108,49 @@ class LanRecordInventory {
         final recordKind = document ? row.read<String>('kind') : kind;
         final payload = Map<String, Object?>.from(row.data);
         final cached = payload.remove('cached_detail');
-        final pending = payload.remove('sync_state') != 'synced' || id.startsWith('local-');
+        final workDate = recordKind == 'job' ? dates[id] : null;
+        final invalidDate = workDate != null && LocalTaskSchedule.parse(workDate) == null;
+        final history = recordKind == 'job' ? visitsByJob[id] : null;
+        final syncState = payload.remove('sync_state');
+        final pendingReasons = [
+          if (syncState != 'synced') 'saved sync status is ${syncState ?? 'unknown'}',
+          if (id.startsWith('local-')) 'record has a local-only ID',
+          if (invalidDate) 'saved job date is invalid',
+          if (history?.any((visit) => visit.syncState != 'synced') ?? false)
+            'a linked visit has an unconfirmed sync status',
+          if (history?.any((visit) => visit.id.startsWith('local-')) ?? false)
+            'a linked visit has a local-only ID',
+        ];
         final detail = _documentFields(cached, business, id, recordKind);
+        final groups = recordKind == 'estimate' ? repairGroups[id] : null;
         entries.add((
           kind: recordKind,
           identity: recordIdentity(business, recordKind, id),
-          fingerprint: _hash([payload, detail]),
-          pending: pending,
+          fingerprint: _hash([
+            payload, detail, ?groups,
+            if (history != null) [for (final visit in history) visit.toJson()],
+            ?workDate,
+          ]),
+          pending: pendingReasons.isNotEmpty,
           hasDocumentDetail: detail != null,
-          review: _reviewFields(recordKind, payload, detail),
+          review: {
+            ..._reviewFields(recordKind, payload, detail),
+            if (pendingReasons.isNotEmpty)
+              'Sync checks': limitReviewValue(pendingReasons.join(', ')),
+            'Job Date': ?(invalidDate ? 'Invalid date' : workDate),
+            if (history != null) 'Visits': '${history.length}',
+            if (groups != null) 'Repair groups': '${groups['groups']!.length}',
+          },
         ));
       }
     }
     return List.unmodifiable(entries);
   });
+
+  static String limitReviewValue(Object? value) {
+    final text = value?.toString() ?? '';
+    return text.length <= 96 ? text : '${text.substring(0, 96)}…';
+  }
 
   static Map<String, String> _reviewFields(
     String kind, Map<String, Object?> row, List<Object?>? detail,
@@ -120,12 +161,8 @@ class LanRecordInventory {
       'job' => {'Number': 'job_number', 'Title': 'title', 'Status': 'status', 'Mileage in': 'odometer_in'},
       _ => {'Number': 'document_number', 'Status': 'status', 'Total': 'total', 'Date': 'document_date'},
     };
-    String limited(Object? value) {
-      final text = value?.toString() ?? '';
-      return text.length <= 96 ? text : '${text.substring(0, 96)}…';
-    }
     return {
-      for (final field in fields.entries) field.key: limited(row[field.value]),
+      for (final field in fields.entries) field.key: limitReviewValue(row[field.value]),
       if (detail != null) 'Line items': '${detail.length - 1}',
     };
   }

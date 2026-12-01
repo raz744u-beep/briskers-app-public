@@ -4,6 +4,10 @@ import '../local/briskers_local_database.dart';
 import 'local_payroll_repository.dart';
 import 'local_document_sql_store.dart';
 import 'local_job_work_date.dart';
+import 'local_job_work_state.dart';
+import 'local_job_deletion_v3.dart';
+import 'local_job_quarantine.dart';
+import 'local_job_retirement.dart';
 import 'local_document_detail_cache.dart';
 import 'payroll_owner_lease.dart';
 
@@ -26,6 +30,24 @@ class PayrollOwnerLedger {
     'regular_payroll_owner_prior_paid_v1',
     'regular_payroll_assignment_meta', 'regular_payroll_task_policy', 'regular_payroll_actual_time', 'regular_payroll_job_lead',
   ];
+  // Older devices can still read the v2 ledger and skip these additional rows.
+  static const _historyTables = [
+    'local_job_task_activity_v1',
+    'regular_payroll_task_order',
+    'task_priority_overrides_v1',
+    'regular_payroll_carry_weeks_v1',
+  ];
+  static const _revisionFields = {
+    'regular_payroll_portions': 'version',
+    'local_mechanic_work_credits_v1': 'revision',
+    'regular_payroll_assignment_outgoing': 'revision',
+    'regular_payroll_assignment_meta': 'revision',
+    'regular_payroll_actual_time': 'revision',
+    'regular_payroll_job_lead': 'revision',
+    'local_job_task_activity_v1': 'revision',
+    'regular_task_schedule_v1': 'revision',
+    'regular_task_metadata': 'revision',
+  };
   static const immutable = {
     'regular_payroll_owner_prior_paid_v1',
     'regular_payroll_payments', 'regular_payroll_paid_work',
@@ -35,6 +57,7 @@ class PayrollOwnerLedger {
     await (_repository ?? LocalPayrollRepository(db, business: business, owner: true)).prepare();
     await LocalDocumentSqlStore.ensure(db);
     await LocalJobWorkDate(db).prepare();
+    await LocalJobWorkState(db).prepare();
     await db.customStatement('CREATE TABLE IF NOT EXISTS regular_payroll_assignment_outgoing '
       '(business_id TEXT NOT NULL,peer TEXT NOT NULL,credit TEXT NOT NULL,revision INTEGER NOT NULL,body TEXT NOT NULL,'
       'PRIMARY KEY(business_id,peer,credit))');
@@ -47,7 +70,8 @@ class PayrollOwnerLedger {
       : value is double ? Variable<double>(value) : value is bool ? Variable<bool>(value)
       : Variable<String>(value as String?);
   Future<List<Map<String, dynamic>>> _rows(String table) async =>
-      (await db.customSelect('SELECT * FROM $table WHERE business_id=?',
+      (await db.customSelect('SELECT * FROM $table WHERE business_id=?'
+        "${table == 'task_priority_overrides_v1' ? " AND task_kind='labor'" : ''}",
         variables: [Variable(business)]).get()).map((r) => r.data).toList();
 
   Future<String> export() async {
@@ -59,6 +83,7 @@ class PayrollOwnerLedger {
       return jsonEncode({
         'business': business, 'version': 2,
         'references': await _references(), 'tables': snapshot,
+        'taskHistory': {for (final table in _historyTables) table: await _rows(table)},
       });
     });
   }
@@ -101,8 +126,19 @@ class PayrollOwnerLedger {
         tables.any((table) => incoming[table] is! List)) {
       throw const PayrollPending('Both Owner devices must use the current Briskers payroll version before sharing this ledger. Existing records were preserved.');
     }
+    final history = bundle['taskHistory'] as Map? ?? const {};
+    if (history.keys.any((key) => !_historyTables.contains(key)) ||
+        history.values.any((value) => value is! List)) {
+      throw StateError('Invalid service-task history.');
+    }
     await prepare();
     await db.transaction(() async {
+      final blockedJobs = {
+        ...await LocalJobDeletionV3.blockedJobIds(db, business),
+        ...await LocalJobRetirement.blockedJobIds(db, business),
+        ...await LocalJobQuarantine.blockedJobIds(db, business),
+      };
+      final blockedDocuments = await LocalJobDeletionV3.blockedDocumentIds(db, business);
       final references = bundle['references'];
       if (references is Map) {
         for (final table in ['local_jobs', 'local_documents', 'local_job_assignments']) {
@@ -112,6 +148,11 @@ class PayrollOwnerLedger {
             final row = Map<String, dynamic>.from(raw as Map);
             if (row['business_id'] != business || row.keys.any((key) => !columns.contains(key))) {
               throw StateError('Invalid payroll source reference.');
+            }
+            final job = table == 'local_jobs' ? row['id'] : row['job_id'];
+            if (blockedJobs.contains(job) ||
+                table == 'local_documents' && blockedDocuments.contains(row['id'])) {
+              continue;
             }
             // Readable reference copies never replace pending local shop edits.
             await db.customStatement('INSERT OR IGNORE INTO $table(${row.keys.join(',')}) '
@@ -126,7 +167,9 @@ class PayrollOwnerLedger {
               (detail['business_id'] != null && detail['business_id'] != business)) {
             throw StateError('Invalid payroll document reference.');
           }
-          if (!await LocalDocumentSqlStore.deleted(db, key)) {
+          if (!blockedDocuments.contains(detail['id']) &&
+              !blockedJobs.contains(detail['job_id']) &&
+              !await LocalDocumentSqlStore.deleted(db, key)) {
             await db.customStatement('INSERT OR IGNORE INTO local_document_details VALUES(?,?)',
               [key, row['payload_json']]);
           }
@@ -167,18 +210,37 @@ class PayrollOwnerLedger {
           }
         }
       }
-      for (final table in tables) {
+      final activityJobs = <String>{};
+      for (final table in [...tables, ...history.keys.cast<String>()]) {
         if (!canonical && (immutable.contains(table) ||
             ['regular_payroll_advances', 'regular_payroll_audit',
-             'regular_payroll_weekly_defaults', 'regular_payroll_sync_outbox', 'regular_payroll_assignment_outgoing'].contains(table))) { continue; }
+             'regular_payroll_weekly_defaults', 'regular_payroll_sync_outbox', 'regular_payroll_assignment_outgoing',
+             'regular_payroll_carry_weeks_v1'].contains(table))) { continue; }
         final info = await db.customSelect('PRAGMA table_info($table)').get();
         final columns = info.map((r) => r.read<String>('name')).toList();
         final primary = info.where((r) => r.read<int>('pk') > 0)
           .map((r) => r.read<String>('name')).toList();
-        for (final raw in incoming[table] as List) {
+        for (final raw in (incoming[table] ?? history[table]) as List) {
           final row = Map<String, dynamic>.from(raw as Map);
           if (row['business_id'] != business || row.keys.any((key) => !columns.contains(key))) {
             throw StateError('Invalid payroll snapshot row.');
+          }
+          if (table == 'task_priority_overrides_v1' && row['task_kind'] != 'labor') {
+            throw StateError('Invalid service-task priority.');
+          }
+          if (table == 'local_job_task_activity_v1') {
+            if (blockedJobs.contains(row['job_id'])) continue;
+            final credit = await db.customSelect(
+              'SELECT c.revision,c.job_id,p.state FROM local_mechanic_work_credits_v1 c '
+              'JOIN regular_payroll_portions p ON p.business_id=c.business_id AND p.id=c.allocation_id '
+              'WHERE c.business_id=? AND c.allocation_id=?',
+              variables: [Variable(business), Variable(row['allocation_id'] as String)],
+            ).getSingleOrNull();
+            if (credit == null || credit.data['job_id'] != row['job_id'] ||
+                credit.data['revision'] != row['revision'] || credit.data['state'] != row['state']) {
+              continue;
+            }
+            if (row['started'] == 1) activityJobs.add(row['job_id'] as String);
           }
           if (table == 'regular_payroll_audit') {
             row.remove('id');
@@ -238,8 +300,8 @@ class PayrollOwnerLedger {
               }
             }
 
-            if (table == 'local_mechanic_work_credits_v1' || table == 'regular_payroll_portions' || table == 'regular_payroll_assignment_outgoing' || table == 'regular_payroll_assignment_meta' || table == 'regular_payroll_actual_time' || table == 'regular_payroll_job_lead') {
-              final field = table == 'regular_payroll_portions' ? 'version' : 'revision';
+            final field = _revisionFields[table];
+            if (field != null) {
               final previous = prior[field] as int;
               final next = row[field] as int;
               if (next < previous) continue;
@@ -267,8 +329,25 @@ class PayrollOwnerLedger {
           }
         }
       }
+      for (final job in activityJobs) {
+        await db.customUpdate(
+          '''UPDATE local_jobs
+          SET status='in_progress',status_name='In Progress',status_color='#1674DB',status_icon='sync'
+          WHERE business_id=? AND id=? AND lower(status) IN ('open','not_started') AND completed_at IS NULL
+          AND NOT EXISTS (SELECT 1 FROM local_job_status_intent_v1 i
+            WHERE i.business_id=local_jobs.business_id AND i.job_id=local_jobs.id AND i.origin='owner')
+          AND NOT EXISTS (SELECT 1 FROM sync_outbox o
+            WHERE o.business_id=local_jobs.business_id AND o.entity_id=local_jobs.id AND o.state='pending')''',
+          variables: [Variable(business), Variable(job)],
+          updates: {db.localJobs},
+        );
+      }
+      if (activityJobs.isNotEmpty) {
+        db.notifyUpdates({const TableUpdate('local_jobs')});
+      }
       // Only task-assignment projections change here, never invoices or money.
       for(final lead in await _rows('regular_payroll_job_lead')){
+        if (blockedJobs.contains(lead['job_id'])) continue;
         final pending=await db.customSelect("SELECT id,payload_json FROM sync_outbox WHERE business_id=? AND entity_type='job_admin' AND entity_id=? AND state='pending'",
           variables:[Variable(business),Variable(lead['job_id'] as String)]).get();
         for(final op in pending){

@@ -1,10 +1,12 @@
 import 'dart:io';
 import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:drift/drift.dart' show Variable;
 import 'package:drift/native.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:briskers_app/local/briskers_local_database.dart';
 import 'package:briskers_app/services/local_document_detail_cache.dart';
+import 'package:briskers_app/services/local_job_work_state.dart';
 import 'package:briskers_app/services/local_payroll_repository.dart';
 import 'package:briskers_app/services/local_owner_authorization.dart';
 import 'package:briskers_app/services/payroll_lan_identity.dart';
@@ -98,15 +100,43 @@ void main() {
           employeeId: employee, employeeName: employee, rateCents: 4000);
         final work = (await original.work(employee: employee)).single;
         await original.updateWork(work['id'] as String, 'In Progress', 0, '2026-11-04');
-        await original.updateWork(work['id'] as String, 'Done', 100, '2026-11-04');
+        if (employee == 'mechanic-a') {
+          await original.updateWork(work['id'] as String, 'Done', 100, '2026-11-04');
+        }
       }
       final selected = await original.work(employee: 'mechanic-a');
       final scope = LocalPayrollRepository(a, business: 'shop', owner: false, deviceId: identities[0].deviceId, ownerProof: await la.proof(ga));
       await expectLater(scope.history('mechanic-a'), throwsStateError);
       await expectLater(nb.acquire(gb, 'unconnected'), throwsA(isA<PayrollPending>()));
+      await expectLater(nb.syncHistory(gb), throwsA(isA<PayrollPending>()));
       await na.listen(InternetAddress.loopbackIPv4, port: 0);
       await nb.listen(InternetAddress.loopbackIPv4, port: 0);
       await nb.connect('127.0.0.1:${na.port}', gb);
+      final workOnB = LocalPayrollRepository(b, business: 'shop', owner: true);
+      final inProgress = (await workOnB.work(employee: 'mechanic-b')).single;
+      expect(inProgress['state'], 'In Progress');
+      await workOnB.updateWork(inProgress['id'] as String, 'Done', 100, '2026-11-05');
+      await a.customStatement("UPDATE sync_outbox SET state='done' WHERE business_id='shop' AND entity_id='job'");
+      await a.customStatement("UPDATE local_jobs SET status='open' WHERE id='job'");
+      await nb.syncHistory(gb);
+      final started = await a.customSelect("SELECT status FROM local_jobs WHERE id='job'").getSingle();
+      expect(started.read<String>('status'), 'in_progress');
+      await b.customStatement("UPDATE local_jobs SET status='open' WHERE id='job'");
+      await LocalJobWorkState(b).saveIntent('shop', 'job', 'open', fromTask: false);
+      await nb.syncHistory(gb);
+      final reopened = await b.customSelect("SELECT status FROM local_jobs WHERE id='job'").getSingle();
+      expect(reopened.read<String>('status'), 'open');
+      final syncedWork = (await original.work(employee: 'mechanic-b')).single;
+      expect(syncedWork['state'], 'Done');
+      expect(syncedWork['completed_date'], '2026-11-05');
+      final activity = await a.customSelect(
+        'SELECT state FROM local_job_task_activity_v1 WHERE business_id=? AND allocation_id=?',
+        variables: [const Variable('shop'), Variable(inProgress['id'] as String)],
+      ).getSingle();
+      expect(activity.read<String>('state'), 'Done');
+      expect(await original.history('mechanic-b'), isEmpty);
+      await la.proof(ga);
+      await expectLater(lb.proof(gb), throwsA(isA<PayrollPending>()));
       Future<bool> pay(PayrollOwnerLan network, LocalOwnerGrant grant, String op,
           BriskersLocalDatabase db) async {
         final proof = await network.acquire(grant, op);
@@ -148,11 +178,23 @@ void main() {
         await la.proof(ga);
 
       }
-      if ((await la.state())?['status'] == 'active') {
-        await nb.refresh(gb);
-      } else {
-        await na.refresh(ga);
+      final aHoldsLedger = (await la.state())?['status'] == 'active';
+      final receiver = aHoldsLedger ? nb : na;
+      final receiverGrant = aHoldsLedger ? gb : ga;
+      Future<Set<String>> pendingExpenses() async {
+        final tables = await receiver.database.customSelect(
+          "SELECT name FROM sqlite_master WHERE type='table' AND name='payroll_expense_projection_pending_v1'",
+        ).get();
+        if (tables.isEmpty) return {};
+        final rows = await receiver.database.customSelect(
+          "SELECT operation_id FROM payroll_expense_projection_pending_v1 WHERE business_id='shop'",
+        ).get();
+        return {for (final row in rows) row.read<String>('operation_id')};
       }
+      final pendingBeforeSync = await pendingExpenses();
+      await receiver.syncHistory(receiverGrant);
+      await receiver.syncHistory(receiverGrant);
+      expect(await pendingExpenses(), pendingBeforeSync);
       final root = LocalPayrollRepository(a, business: 'shop', owner: true);
       final other = LocalPayrollRepository(b, business: 'shop', owner: true);
       expect(await root.history('mechanic-a'), hasLength(1));

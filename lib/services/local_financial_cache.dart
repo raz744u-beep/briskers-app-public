@@ -131,13 +131,20 @@ class LocalFinancialCache {
   Future<bool> hasServerInvoiceReceipts(String businessId) async =>
       await _load(businessId, _invoiceReceiptsKey) != null;
 
-  Future<List<Map<String,dynamic>>> loadInvoiceReceipts(String businessId) async {
+  Future<List<Map<String,dynamic>>> loadInvoiceReceipts(String businessId, {bool strict = false}) async {
     final raw = await _load(businessId, _invoiceReceiptsKey);
-    if (raw == null || raw.isEmpty) return const [];
+    if (raw == null) return const [];
     try {
-      return (jsonDecode(raw) as List).whereType<Map>()
+      final rows = jsonDecode(raw) as List;
+      if (strict && rows.any((row) => row is! Map<String, dynamic>)) {
+        throw const FormatException('Unreadable saved payment receipts.');
+      }
+      return rows.whereType<Map>()
           .map((row) => Map<String,dynamic>.from(row)).toList();
-    } catch (_) { return const []; }
+    } catch (_) {
+      if (strict) throw const FormatException('Unreadable saved payment receipts.');
+      return const [];
+    }
   }
 
 
@@ -858,6 +865,41 @@ class LocalFinancialCache {
         inScope(row)).toList();
   }
 
+  static (String, String, String)? _savedAttachmentIdentity(Object? raw) {
+    if (raw is! Map || !const {null, 'synced'}.contains(raw['upload_state'])) {
+      return null;
+    }
+    final id = raw['attachment_id'] ?? raw['id'];
+    final bucket = raw['bucket'];
+    final key = raw['key'];
+    if (id is! String || id.isEmpty || id.startsWith('local-') ||
+        bucket is! String || bucket.isEmpty || key is! String || key.isEmpty) {
+      return null;
+    }
+    return (id, bucket, key);
+  }
+
+  static List<dynamic>? _keepSavedReceiptPaths(Object? before, Object? incoming) {
+    if (before is! List || incoming is! List) return null;
+    final paths = <(String, String, String), String>{};
+    for (final raw in before) {
+      final identity = _savedAttachmentIdentity(raw);
+      if (identity == null) continue;
+      final path = (raw as Map)['local_file_path'];
+      if (path is String && path.isNotEmpty) paths[identity] = path;
+    }
+    if (paths.isEmpty) return null;
+    return [
+      for (final item in incoming)
+        if (item is Map &&
+            (item['local_file_path'] == null || item['local_file_path'] == '') &&
+            paths.containsKey(_savedAttachmentIdentity(item)))
+          {...item, 'local_file_path': paths[_savedAttachmentIdentity(item)]}
+        else
+          item,
+    ];
+  }
+
   Future<void> saveTransactionDetail(
     String businessId,
     String transactionId,
@@ -886,12 +928,16 @@ class LocalFinancialCache {
         // local receipt. Explicit recurring recovery performs versioned merges.
         return;
       }
+      final attachments = _keepSavedReceiptPaths(
+        existing?['attachments'], detail['attachments'],
+      );
       await _save(
         businessId,
         'transaction_detail_$transactionId',
         jsonEncode({
           'copy_number': ?existing?['copy_number'],
           ...detail,
+          'attachments': ?attachments,
           if (existing?['payroll_operation_id'] != null) ...{
             'payroll_operation_id': existing!['payroll_operation_id'],
             'payment_method': existing['payment_method'],
