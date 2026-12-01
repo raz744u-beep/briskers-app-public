@@ -1404,7 +1404,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     final now = DateTime.now();
     final owner = widget.roleCode == 'owner';
 
-    return ColoredBox(
+    return Material(
       color: Colors.white,
       child: SafeArea(
         bottom: false,
