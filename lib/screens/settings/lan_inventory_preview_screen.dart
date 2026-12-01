@@ -230,9 +230,6 @@ class _LanInventoryPageState extends State<_LanInventoryPage> {
       widget.businessId,
     );
     if (!mounted) return;
-    final missing = {
-      for (final entry in difference.onlyOnSource) entry.identity,
-    };
     final sourceById = {for (final entry in source) entry.identity: entry};
     final histories = LanCustomerVehicleCopy.historiesIn(bundle);
     final local = await LanRecordInventory(
@@ -246,6 +243,16 @@ class _LanInventoryPageState extends State<_LanInventoryPage> {
           localInventory: local,
         );
     if (!mounted) return;
+    final comparison = LanRecordInventory.compare(source, local);
+    final missing = {
+      for (final entry in comparison.onlyOnSource) entry.identity,
+      for (final entry in comparison.unverified)
+        if ((entry.kind == 'invoice' || entry.kind == 'estimate') &&
+            entry.hasDocumentDetail &&
+            comparison.destinationVersions[entry.identity]?.hasDocumentDetail ==
+                false)
+          entry.identity,
+    };
     final savedCustomers = {
       for (final row in local)
         if (row.kind == 'customer') row.identity,
@@ -353,9 +360,17 @@ class _LanInventoryPageState extends State<_LanInventoryPage> {
     final local = await inventory.read(business);
     final comparison = LanRecordInventory.compare(source, local);
     final offered = LanCustomerVehicleCopy.individualOffers(business, bundle);
+    final copy = LanCustomerVehicleCopy(localDatabase);
+    final allowsNew = await copy.allowsNewCustomersAndVehicles(
+      business,
+      bundle,
+    );
+    const customerVehicleHold =
+        'This phone has newer or unverified customer and vehicle sync history. Missing jobs and documents can still be copied when their linked customers and vehicles are verified here.';
     final candidates = [
       for (final row in comparison.onlyOnSource)
-        if (offered.contains(row.identity))
+        if (offered.contains(row.identity) &&
+            (allowsNew || (row.kind != 'customer' && row.kind != 'vehicle')))
           MapEntry(row.identity, _recordLabel(row)),
       for (final row in comparison.unverified)
         if (comparison.destinationVersions[row.identity] case final saved?
@@ -370,19 +385,21 @@ class _LanInventoryPageState extends State<_LanInventoryPage> {
     if (!mounted) return;
     if (candidates.isEmpty) {
       setState(
-        () => _copyResult =
-            'No missing records or saved details are available to select.',
+        () => _copyResult = allowsNew
+            ? 'No missing records or saved details are available to select.'
+            : '$customerVehicleHold No eligible records were offered.',
       );
       return;
     }
     final approved = await _chooseCopy(
       title: 'Choose individual records',
-      instructions:
-          'Select the records you need. Include any missing customer or vehicle they depend on. Existing records and pending edits are protected.',
+      instructions: allowsNew
+          ? 'Select the records you need. Include any missing customer or vehicle they depend on. Existing records and pending edits are protected.'
+          : customerVehicleHold,
       candidates: candidates,
     );
     if (approved == null || !mounted) return;
-    final copied = await LanCustomerVehicleCopy(localDatabase).copyMissing(
+    final copied = await copy.copyMissing(
       business: business,
       bundle: bundle,
       approvedIdentities: approved,

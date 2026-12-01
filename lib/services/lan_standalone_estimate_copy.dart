@@ -584,8 +584,9 @@ class LanStandaloneEstimateCopy {
     final existing = {
       for (final row in await db.select(db.localDocuments).get()) row.id: row,
     };
-    final numbers = await LocalNumberAllocator(db)
-        .occupiedNumbers(business, kind);
+    final numbers = await LocalNumberAllocator(
+      db,
+    ).occupiedNumbers(business, kind);
     final ids = <String>{};
     final sourceNumbers = <int>{};
     var copied = 0;
