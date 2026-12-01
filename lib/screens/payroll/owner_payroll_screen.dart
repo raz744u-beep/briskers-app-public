@@ -2225,9 +2225,7 @@ class _OwnerPayrollScreenState extends State<OwnerPayrollScreen> with WidgetsBin
           'line_id': entry.key,
           'document_id': entry.value.first['invoice_id'],
           'source_description': entry.value.first['description'],
-          'status': entry.value.every((row) => row['state'] == 'Done') ? 'done'
-              : entry.value.any((row) => row['state'] != 'Open') ? 'in_progress'
-              : 'planned',
+          'status': LocalPayrollRepository.serviceTaskStatus(entry.value),
         },
     ];
     for (final task in _taskSources) {

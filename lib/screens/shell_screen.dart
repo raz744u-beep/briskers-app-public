@@ -25,6 +25,8 @@ import '../services/briskers_api.dart';
 import '../services/local_payment_methods_cache.dart';
 import '../services/local_standard_notes_service.dart';
 import '../services/local_job_repository.dart';
+import '../services/local_payroll_repository.dart';
+import '../local/local_database_provider.dart';
 import '../widgets/briskers_page_header.dart';
 import '../widgets/connection_header_toggle.dart';
 import '../widgets/briskers_module_dock.dart';
@@ -124,6 +126,8 @@ class _ShellScreenState extends State<ShellScreen> with WidgetsBindingObserver {
       LocalAppointmentRepository();
   final LocalCustomerRepository _localCustomers = LocalCustomerRepository();
   final LocalDocumentRepository _localDocuments = LocalDocumentRepository();
+  final _tasksInProgress = ValueNotifier<int>(0);
+  StreamSubscription<int>? _tasksCountSubscription;
   int _homeJobsCount = 0;
   int _homeAppointmentsCount = 0;
   int _homeCustomersNewCount = 0;
@@ -177,6 +181,7 @@ class _ShellScreenState extends State<ShellScreen> with WidgetsBindingObserver {
     _index = widget.initialIndex.clamp(0, 7);
     BriskersConnectionModeController.instance.addListener(_connectionChanged);
     unawaited(_prepareOfflineChoices());
+    _watchTasksCount();
     _refreshHomeJobsCount();
     _homeJobsCountSubscription = _localJobs
         .watchActiveJobCount(widget.businessId)
@@ -404,9 +409,39 @@ class _ShellScreenState extends State<ShellScreen> with WidgetsBindingObserver {
   }
 
   @override
+  void didUpdateWidget(covariant ShellScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.businessId != widget.businessId ||
+        oldWidget.roleCode != widget.roleCode) {
+      _tasksCountSubscription?.cancel();
+      _tasksCountSubscription = null;
+      _tasksInProgress.value = 0;
+      _watchTasksCount();
+    }
+  }
+
+  void _watchTasksCount() {
+    if (widget.roleCode != 'owner' || !OwnerPayrollScreen.enabled) return;
+    _tasksCountSubscription = LocalPayrollRepository(
+      localDatabase,
+      business: widget.businessId,
+      owner: true,
+    ).watchInProgressTaskCount().listen(
+      (count) {
+        if (mounted) _tasksInProgress.value = count;
+      },
+      onError: (Object error) {
+        // Keep the last saved count while local storage is temporarily busy.
+      },
+    );
+  }
+
+  @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     ShopNavigationPreferences.changes.removeListener(_navigationChanged);
+    _tasksCountSubscription?.cancel();
+    _tasksInProgress.dispose();
     _retirementRetry?.cancel();
     _retirementChanges?.cancel();
     _customerReviewsSubscription?.cancel();
@@ -528,13 +563,15 @@ class _ShellScreenState extends State<ShellScreen> with WidgetsBindingObserver {
       ShopNavigationSection.invoices: _homeInvoicesOpenCount,
       ShopNavigationSection.schedule: _homeAppointmentsCount,
     };
-    return BriskersModuleDock(
+    Widget dock(int tasksCount) => BriskersModuleDock(
       selectedIndex: sections.indexOf(selected ?? ShopNavigationSection.values[_index]),
       destinations: [
         for (final section in sections)
           BriskersDockDestination(
             label: section.label, icon: section.icon, color: section.color,
-            count: counts[section] ?? 0,
+            count: section == ShopNavigationSection.tasks
+                ? tasksCount
+                : counts[section] ?? 0,
           ),
       ],
       onBadgeSelected: (position) {
@@ -549,6 +586,11 @@ class _ShellScreenState extends State<ShellScreen> with WidgetsBindingObserver {
         unawaited(_openCustomers(request));
       },
       onSelected: (position) => _selectDockSection(sections[position], nested: nested),
+    );
+    if (!sections.contains(ShopNavigationSection.tasks)) return dock(0);
+    return ValueListenableBuilder<int>(
+      valueListenable: _tasksInProgress,
+      builder: (_, count, _) => dock(count),
     );
   }
 

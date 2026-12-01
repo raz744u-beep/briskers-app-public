@@ -17,36 +17,45 @@ class RecentRecordsCard extends StatefulWidget {
 
 class _RecentRecordsCardState extends State<RecentRecordsCard> {
   bool _expanded = false;
-  double? _collapsedOffset;
+  double? _offsetBeforeOpening;
 
-  void _toggle() {
+  void _toggleExpanded() {
+    final opening = !_expanded;
     final position = Scrollable.maybeOf(context)?.position;
-    final expanding = !_expanded;
-    if (expanding) _collapsedOffset = position?.pixels;
-    final restoreOffset = _collapsedOffset;
-    setState(() => _expanded = expanding);
+    if (opening) {
+      _offsetBeforeOpening = position?.pixels;
+    }
+    final previousOffset = _offsetBeforeOpening;
+    setState(() => _expanded = opening);
 
-    if (position == null) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || _expanded != expanding ||
-          Scrollable.maybeOf(context)?.position != position ||
-          !position.hasContentDimensions) {
+      if (!mounted || _expanded != opening) return;
+      final reducedMotion = MediaQuery.maybeOf(context)?.disableAnimations ?? false;
+      final duration = reducedMotion ? Duration.zero : const Duration(milliseconds: 280);
+      if (opening) {
+        Scrollable.ensureVisible(
+          context,
+          alignment: 0,
+          duration: duration,
+          curve: Curves.easeOutCubic,
+        );
         return;
       }
 
-      const duration = Duration(milliseconds: 280);
-      const curve = Curves.easeOutCubic;
-      if (expanding) {
-        Scrollable.ensureVisible(context, duration: duration, curve: curve);
-      } else if (restoreOffset != null) {
-        position.animateTo(
-          restoreOffset.clamp(
-            position.minScrollExtent,
-            position.maxScrollExtent,
-          ).toDouble(),
-          duration: duration,
-          curve: curve,
-        );
+      if (previousOffset == null ||
+          position == null ||
+          !position.hasContentDimensions ||
+          !identical(Scrollable.maybeOf(context)?.position, position)) {
+        return;
+      }
+      final target = previousOffset
+          .clamp(position.minScrollExtent, position.maxScrollExtent)
+          .toDouble();
+      if (target == position.pixels) return;
+      if (reducedMotion) {
+        position.jumpTo(target);
+      } else {
+        position.animateTo(target, duration: duration, curve: Curves.easeOutCubic);
       }
     });
   }
@@ -124,7 +133,7 @@ class _RecentRecordsCardState extends State<RecentRecordsCard> {
       margin: const EdgeInsets.fromLTRB(12,0,12,12),
       title: 'Recently Viewed',icon: Icons.history,
       expanded: _expanded,
-      onToggle: _toggle,
+      onToggle: _toggleExpanded,
       action: shown.isEmpty ? null : TextButton(
         onPressed: widget.onClear,
         style: TextButton.styleFrom(foregroundColor: Colors.white,

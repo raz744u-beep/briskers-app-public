@@ -444,6 +444,54 @@ class BriskersLocalDatabase extends _$BriskersLocalDatabase {
           ),
         );
 
+  static const _taskStatusTables = {
+    'regular_payroll_portions',
+    'regular_payroll_tasks',
+    'regular_payroll_shop_tasks',
+    'regular_payroll_shop_task_jobs',
+    'regular_payroll_assignment_meta',
+    'regular_payroll_employees',
+    'regular_payroll_estimates',
+    'regular_payroll_task_sources',
+    'regular_payroll_task_order',
+    'regular_payroll_owner_prior_paid_v1',
+    'regular_payroll_audit',
+    'regular_payroll_work_coverage',
+    'regular_payroll_payments',
+    'regular_payroll_reversals_v1',
+    'local_mechanic_work_credits_v1',
+    'historical_general_tasks_v1',
+    'historical_general_task_cutover_v1',
+    'local_document_identity_aliases',
+    'local_documents',
+    'local_jobs',
+  };
+
+  static final _writtenTable = RegExp(
+    r'^\s*(?:(?:INSERT(?:\s+OR\s+\w+)?|REPLACE)\s+INTO|UPDATE(?:\s+OR\s+\w+)?|DELETE\s+FROM)\s+["`\[]?(\w+)',
+    caseSensitive: false,
+  );
+
+  static const _rawTaskUpdate = TableUpdate('saved_task_status');
+
+  Stream<Set<TableUpdate>> taskStatusUpdates() => tableUpdates(
+    const TableUpdateQuery.allOf([
+      TableUpdateQuery.onTableName('saved_task_status'),
+      TableUpdateQuery.onTableName('local_documents'),
+      TableUpdateQuery.onTableName('local_jobs'),
+    ]),
+  );
+
+  @override
+  Future<void> customStatement(String statement, [List<dynamic>? args]) {
+    final table = _writtenTable.firstMatch(statement)?.group(1)?.toLowerCase();
+    final write = super.customStatement(statement, args);
+    if (!_taskStatusTables.contains(table)) return write;
+    // Raw task tables are outside Drift's generated schema. Report their
+    // writes through Drift so observers see commits and never see rollbacks.
+    return write.then((_) => notifyUpdates({_rawTaskUpdate}));
+  }
+
   @override
   int get schemaVersion => 23;
 

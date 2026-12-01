@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'offline_financial_write_service.dart';
 import 'payroll_expense_link_store.dart';
 import 'local_task_metadata.dart';
@@ -1947,19 +1948,116 @@ class LocalPayrollRepository {
   Future<List<Map<String, dynamic>>> work({String? employee, String? job}) async {
     _authorize();
     await prepare();
-    final notes=await HistoricalTaskRecordkeeping(db).read(business);
+    return _savedWork(employee: employee, job: job);
+  }
+
+  /// Read previously initialized payroll without running coverage recovery.
+  Future<List<Map<String, dynamic>>> savedWorkForCloseout() {
+    _authorize();
+    return _savedWork(useSavedAliasesOnly: true);
+  }
+
+  static String serviceTaskStatus(Iterable<Map<String, dynamic>> allocations) {
+    if (allocations.every((row) => row['state'] == 'Done')) return 'done';
+    if (allocations.any((row) => row['state'] != 'Open')) return 'in_progress';
+    return 'planned';
+  }
+
+  Stream<int> watchInProgressTaskCount() {
+    _authorize();
+    return Stream<int>.multi((controller) {
+      var refreshing = false;
+      var needsRefresh = false;
+      var cancelled = false;
+
+      Future<void> refresh() async {
+        needsRefresh = true;
+        if (refreshing) return;
+        refreshing = true;
+        while (needsRefresh && !cancelled) {
+          needsRefresh = false;
+          try {
+            final count = await _inProgressTaskCount();
+            if (!cancelled && !needsRefresh) controller.add(count);
+          } catch (error, stack) {
+            if (!cancelled) controller.addError(error, stack);
+          }
+        }
+        refreshing = false;
+      }
+
+      final subscription = db.taskStatusUpdates().listen(
+        (_) => unawaited(refresh()),
+        onError: controller.addError,
+        onDone: controller.close,
+      );
+      controller.onCancel = () {
+        cancelled = true;
+        return subscription.cancel();
+      };
+      unawaited(refresh());
+    }).distinct();
+  }
+
+  Future<int> _inProgressTaskCount() async {
+    final tables = (await _read("SELECT name FROM sqlite_master WHERE type='table'"))
+        .map((row) => row['name']).toSet();
+    final serviceReady = tables.containsAll({
+      'regular_payroll_portions',
+      'regular_payroll_tasks',
+      'regular_payroll_employees',
+      'regular_payroll_assignment_meta',
+      'regular_payroll_task_sources',
+      'regular_payroll_audit',
+      'local_mechanic_work_credits_v1',
+    });
+    final allocations = serviceReady
+        ? await _savedWork(useSavedAliasesOnly: true, statusOnly: true)
+        : const <Map<String, dynamic>>[];
+    final serviceTasks = <String, List<Map<String, dynamic>>>{};
+    for (final row in allocations) {
+      if (row['duplicate_of_task_id'] == null) {
+        (serviceTasks[row['task_id'] as String] ??= []).add(row);
+      }
+    }
+    final generalTasks = tables.contains('regular_payroll_shop_tasks')
+        ? await _read(
+            "SELECT id FROM regular_payroll_shop_tasks WHERE business_id=? AND status='in_progress'",
+            [business],
+          )
+        : const <Map<String, dynamic>>[];
+    final historical = generalTasks.isEmpty
+        ? const <int>{}
+        : await HistoricalGeneralTasks(db).completed(business, readOnly: true);
+    _authorize();
+    return serviceTasks.values
+            .where((rows) => serviceTaskStatus(rows) == 'in_progress')
+            .length +
+        generalTasks.where((row) => !historical.contains(row['id'])).length;
+  }
+
+  Future<List<Map<String, dynamic>>> _savedWork({
+    String? employee,
+    String? job,
+    bool useSavedAliasesOnly = false,
+    bool statusOnly = false,
+  }) async {
+    final notes = statusOnly ? const <String, Map<String, dynamic>>{}
+        : await HistoricalTaskRecordkeeping(db).read(business);
     // Historical recordkeeping can move the displayed mechanic without
     // rewriting a settled allocation. Include those IDs before SQL filtering.
     final reassigned=employee==null?null:jsonEncode([
       for(final entry in notes.entries)
         if(entry.value['employee_id']==employee)entry.key,
     ]);
-    final rows = await _read(
-      "SELECT p.business_id,p.id,p.task_id,p.employee_id,e.name AS employee_name,sch.start_date AS work_start_date,sch.end_date AS work_end_date,COALESCE((SELECT po.priority FROM task_priority_overrides_v1 po WHERE po.business_id=t.business_id AND po.task_kind='labor' AND po.task_id=t.id),sch.priority) AS priority,sch.payroll_treatment,"
-      "CASE WHEN h.allocation_id IS NULL THEN 0 ELSE 1 END AS owner_prior_paid,"
+    const archivedLabor =
       "CASE WHEN s.source_kind='invoice' AND (date(d.document_date) IS NULL OR date(d.document_date)!=d.document_date OR d.document_date < '${LocalInvoiceTaskStore.payrollCutover}') AND NOT EXISTS "
       "(SELECT 1 FROM regular_payroll_audit a WHERE a.business_id=p.business_id AND a.operation_id=p.id "
-      "AND a.event='owner_reviewed_unpaid_carry') THEN 1 ELSE 0 END AS archived_labor,"
+      "AND a.event='owner_reviewed_unpaid_carry') THEN 1 ELSE 0 END AS archived_labor";
+    const workColumns =
+      "p.business_id,p.id,p.task_id,p.employee_id,e.name AS employee_name,sch.start_date AS work_start_date,sch.end_date AS work_end_date,COALESCE((SELECT po.priority FROM task_priority_overrides_v1 po WHERE po.business_id=t.business_id AND po.task_kind='labor' AND po.task_id=t.id),sch.priority) AS priority,sch.payroll_treatment,"
+      "CASE WHEN h.allocation_id IS NULL THEN 0 ELSE 1 END AS owner_prior_paid,"
+      '$archivedLabor,'
       "COALESCE(cw.week,(SELECT json_extract(a.payload,'\$.week') FROM regular_payroll_audit a WHERE a.business_id=p.business_id AND a.operation_id=p.id AND a.event='owner_reviewed_unpaid_carry' ORDER BY a.id DESC LIMIT 1)) AS carry_week,cw.reason AS carry_reason,e.rate AS saved_rate,e.base_enabled,p.state,p.completed_date,c.revision AS version,COALESCE(tm.description,t.description) AS description,tm.task_name,tm.date_mode,t.job_id,"
       "j.job_number,j.customer_name,j.vehicle_label,j.created_at AS job_created_at,"
       "(SELECT MIN(document_date) FROM local_documents jd WHERE jd.business_id=t.business_id AND jd.job_id=t.job_id) AS job_document_date,"
@@ -1977,32 +2075,44 @@ class LocalPayrollRepository {
       "CASE WHEN c.paid_operation_id IS NOT NULL THEN c.actual_minutes ELSE 0 END) AS paid_minutes,"
       "COALESCE((SELECT SUM(x.amount) FROM regular_payroll_active_coverage_v1 x "
       "WHERE x.business_id=c.business_id AND x.credit_id=c.allocation_id),"
-      "CASE WHEN c.paid_operation_id IS NOT NULL THEN (c.actual_minutes*c.rate_cents+30)/60 ELSE 0 END) AS paid_cents "
-      "FROM regular_payroll_portions p "
-      "JOIN regular_payroll_tasks t ON t.business_id=p.business_id AND t.id=p.task_id "
-      "JOIN local_mechanic_work_credits_v1 c ON c.business_id=p.business_id AND c.allocation_id=p.id "
-      "JOIN regular_payroll_employees e ON e.business_id=p.business_id AND e.id=p.employee_id "
-      "LEFT JOIN regular_payroll_assignment_meta m ON m.business_id=p.business_id AND m.task_id=p.task_id AND m.employee_id=p.employee_id "
+      "CASE WHEN c.paid_operation_id IS NOT NULL THEN (c.actual_minutes*c.rate_cents+30)/60 ELSE 0 END) AS paid_cents ";
+    const detailJoins =
       "LEFT JOIN regular_payroll_actual_time at ON at.business_id=p.business_id AND at.credit_id=p.id "
       "LEFT JOIN regular_payroll_owner_prior_paid_v1 h ON h.business_id=p.business_id AND h.allocation_id=p.id "
       "LEFT JOIN regular_payroll_carry_weeks_v1 cw ON cw.business_id=p.business_id AND cw.allocation_id=p.id "
       "LEFT JOIN local_jobs j ON j.business_id=t.business_id AND j.id=t.job_id "
       "LEFT JOIN regular_task_schedule_v1 sch ON sch.business_id=t.business_id AND sch.task_id=t.id "
       "LEFT JOIN regular_task_metadata tm ON tm.business_id=t.business_id AND tm.task_id=t.id "
-      "LEFT JOIN regular_payroll_task_sources s ON s.business_id=t.business_id AND s.task_id=t.id "
-      "LEFT JOIN local_documents d ON d.business_id=s.business_id AND d.id=s.invoice_id "
       "LEFT JOIN regular_payroll_task_order o ON o.business_id=t.business_id AND o.task_id=t.id "
       "LEFT JOIN regular_payroll_estimates est ON est.business_id=p.business_id "
-      "AND est.task_id=p.task_id AND est.employee_id=p.employee_id "
+      "AND est.task_id=p.task_id AND est.employee_id=p.employee_id ";
+    final rows = await _read(
+      'SELECT ${statusOnly ? 'p.id,p.task_id,p.state,$archivedLabor ' : workColumns}'
+      "FROM regular_payroll_portions p "
+      "JOIN regular_payroll_tasks t ON t.business_id=p.business_id AND t.id=p.task_id "
+      "JOIN local_mechanic_work_credits_v1 c ON c.business_id=p.business_id AND c.allocation_id=p.id "
+      "JOIN regular_payroll_employees e ON e.business_id=p.business_id AND e.id=p.employee_id "
+      "LEFT JOIN regular_payroll_assignment_meta m ON m.business_id=p.business_id AND m.task_id=p.task_id AND m.employee_id=p.employee_id "
+      "LEFT JOIN regular_payroll_task_sources s ON s.business_id=p.business_id AND s.task_id=p.task_id "
+      "LEFT JOIN local_documents d ON d.business_id=s.business_id AND d.id=s.invoice_id "
+      "${statusOnly ? '' : detailJoins}"
       "WHERE (COALESCE(m.active,1)=1 OR c.actual_minutes>0 OR c.paid_operation_id IS NOT NULL) AND p.business_id=?  "
       "${job == null ? '' : 'AND t.job_id=? '}"
       "${employee==null?'':'AND (p.employee_id=? OR p.id IN (SELECT value FROM json_each(?))) '}ORDER BY p.id",
       [business, ?job,if(employee!=null)...[employee,reassigned!]],
     );
     _authorize();
-    final taskAliases = await LocalPayrollTaskIdentity(db).aliases(business);
+    final taskAliases = await LocalPayrollTaskIdentity(db).aliases(
+      business, refreshDocumentAliases: !useSavedAliasesOnly,
+    );
     final verifiedPaid=await VerifiedPaidLabor(db).allocations(business);
     return rows.map((row) {
+      final projected = {
+        ...LocalPayrollTaskIdentity.project(row, taskAliases),
+        if (verifiedPaid.contains(row['id']) || row['archived_labor'] == 1)
+          'state': 'Done',
+      };
+      if (statusOnly) return projected;
       final total = row['state'] == 'In Progress'
               ? row['estimated_minutes'] as int
               : row['actual_minutes'] as int;
@@ -2016,9 +2126,8 @@ class LocalPayrollRepository {
           }
           final remaining = total - paid;
       return {
-        ...LocalPayrollTaskIdentity.project(row, taskAliases),
+        ...projected,
         if(rate==0 && paymentRate>0) 'payment_rate_cents':paymentRate,
-        if(verifiedPaid.contains(row['id']) || row['archived_labor']==1) 'state':'Done',
         if(row['archived_labor']==1 && notes[row['id']]!=null) ...{
           'employee_id':notes[row['id']]!['employee_id'],
           'employee_name':notes[row['id']]!['employee_name'],

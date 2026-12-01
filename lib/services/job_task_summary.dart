@@ -30,8 +30,9 @@ class JobTaskSummary {
 
   Future<Map<String, JobTaskProgress>> progressForJobs(
     String business,
-    List<String> jobs,
-  ) async {
+    List<String> jobs, {
+    bool readOnlyHistory = false,
+  }) async {
     final result = {for (final id in jobs) id: const JobTaskProgress(0, 0)};
     final verifiedPaid=await VerifiedPaidLabor(db).allocations(business);
     final laborReady = await _has('regular_payroll_tasks');
@@ -78,7 +79,10 @@ class JobTaskSummary {
           JOIN regular_payroll_shop_task_jobs j ON j.business_id=t.business_id AND j.task_id=t.id
           WHERE j.business_id=? AND j.job_id IN ($marks)
         """, variables: args).get();
-        final historical=await HistoricalGeneralTasks(db).completed(business);
+        final historical = await HistoricalGeneralTasks(db).completed(
+          business,
+          readOnly: readOnlyHistory,
+        );
         for (final row in general) {
           final id = row.read<String>('job_id');
           final old = result[id]!;
