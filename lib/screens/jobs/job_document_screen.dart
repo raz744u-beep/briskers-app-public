@@ -8,6 +8,7 @@ import '../../widgets/recent_record_view.dart';
 import '../../services/local_estimate_number.dart';
 import '../../services/local_invoice_payment_coverage_events.dart';
 import '../../services/local_invoice_closure.dart';
+import '../../services/invoice_closing_preferences.dart';
 import '../payroll/owner_payroll_screen.dart';
 import '../payroll/job_tasks_access.dart';
 import 'owner_local_invoice_delete_action.dart';
@@ -297,6 +298,10 @@ class _JobDocumentScreenState extends State<JobDocumentScreen>
   bool _startingPaymentDialog = false;
   bool _initialActionHandled = false;
   Timer? _pendingInvoiceResolution;
+  late final _invoiceClosingPreferences =
+      InvoiceClosingPreferences(widget.businessId);
+  StreamSubscription<String>? _invoiceClosingPreferenceSubscription;
+  bool _separateInvoiceFinalization = false;
   bool _notesDirty = false;
   String? _error;
 
@@ -334,6 +339,13 @@ class _JobDocumentScreenState extends State<JobDocumentScreen>
     super.initState();
     BriskersConnectionModeController.instance.addListener(_onModeChanged);
     _load();
+    if (widget.isOwner) {
+      _invoiceClosingPreferenceSubscription =
+          _invoiceClosingPreferences.changes.listen((_) {
+        unawaited(_loadInvoiceClosingPreference());
+      });
+      unawaited(_loadInvoiceClosingPreference());
+    }
     if (widget.documentId.startsWith('local-invoice-')) {
       // When sync finishes in the background, switch to the real numbered
       // invoice. Do not interrupt an item editor or confirmation sheet.
@@ -381,8 +393,20 @@ class _JobDocumentScreenState extends State<JobDocumentScreen>
     });
   }
 
+  Future<void> _loadInvoiceClosingPreference() async {
+    try {
+      final separate = await _invoiceClosingPreferences.load();
+      if (mounted && separate != _separateInvoiceFinalization) {
+        setState(() => _separateInvoiceFinalization = separate);
+      }
+    } catch (_) {
+      // The one-step workflow is available even without a saved preference.
+    }
+  }
+
   @override
   void dispose() {
+    _invoiceClosingPreferenceSubscription?.cancel();
     _pendingInvoiceResolution?.cancel();
     BriskersConnectionModeController.instance.removeListener(_onModeChanged);
     _workspaceHeaderController.dispose();
@@ -6398,6 +6422,9 @@ class _JobDocumentScreenState extends State<JobDocumentScreen>
     required num pendingPaid,
     required num balance,
   }) {
+    final invoice = DocumentPresentation(_detail!);
+    final showSeparateFinalization = widget.isOwner &&
+        (_separateInvoiceFinalization || !invoice.fullyCovered);
     final payments = List<dynamic>.from(_detail?['payments'] ?? const [])
         .map((raw) => Map<String, dynamic>.from(raw as Map))
         .toList();
@@ -6468,8 +6495,8 @@ class _JobDocumentScreenState extends State<JobDocumentScreen>
               padding: EdgeInsets.only(top: 12),
               child: Text(
                 'A saved payment needs review. The payment list and totals '
-                'show what Briskers can verify. Finalize Received Payment shows '
-                'which correction needs attention.',
+                'show what Briskers can verify. Review the saved payment '
+                'before posting it to Income or closing the invoice.',
                 style: TextStyle(color: Color(0xFF946200)),
               ),
             ),
@@ -6670,10 +6697,13 @@ class _JobDocumentScreenState extends State<JobDocumentScreen>
               ),
             ),
           const SizedBox(height: 16),
-          if (widget.isOwner && DocumentPresentation(_detail!).fullyCovered && !DocumentPresentation(_detail!).isClosed)
-            OutlinedButton.icon(onPressed: _busy ? null : _closeInvoice,
-              icon: const Icon(Icons.lock_outline), label: const Text('Close Invoice')),
-          if (pendingPaid > 0.005 && !DocumentPresentation(_detail!).isClosed) ...[
+          if (widget.isOwner && invoice.fullyCovered && !invoice.isClosed)
+            OutlinedButton.icon(
+              onPressed: _busy || _startingFinalization ? null : _closeInvoice,
+              icon: const Icon(Icons.lock_outline),
+              label: const Text('Close Invoice'),
+            ),
+          if (pendingPaid > 0.005 && !invoice.isClosed) ...[
             Card(
               margin: const EdgeInsets.only(bottom: 12),
               color: const Color(0xFFFFF4DE),
@@ -6689,21 +6719,24 @@ class _JobDocumentScreenState extends State<JobDocumentScreen>
                         fontWeight: FontWeight.w600,
                       ),
                     ),
-                    if (widget.isOwner) ...[
-                    if (_finalizationError != null) ...[
-                      const SizedBox(height: 8),
-                      Text(
-                        _finalizationError!,
-                        style: TextStyle(color: Theme.of(context).colorScheme.error),
+                    if (showSeparateFinalization) ...[
+                      if (_finalizationError != null) ...[
+                        const SizedBox(height: 8),
+                        Text(
+                          _finalizationError!,
+                          style: TextStyle(
+                            color: Theme.of(context).colorScheme.error,
+                          ),
+                        ),
+                      ],
+                      const SizedBox(height: 10),
+                      FilledButton.icon(
+                        onPressed: _busy || _startingFinalization
+                            ? null
+                            : _finalizeEnteredPayments,
+                        icon: const Icon(Icons.check_circle_outline),
+                        label: const Text('Finalize Received Payment'),
                       ),
-                    ],
-                    const SizedBox(height: 10),
-                    FilledButton.icon(
-                      onPressed: _busy || _startingFinalization
-                          ? null : _finalizeEnteredPayments,
-                      icon: const Icon(Icons.check_circle_outline),
-                      label: const Text('Finalize Received Payment'),
-                    ),
                     ],
                   ],
                 ),

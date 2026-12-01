@@ -16,6 +16,7 @@ import 'expense_settings_screen.dart';
 import 'friday_closeout_setting.dart';
 import 'job_statuses_settings_screen.dart';
 import 'kiosk_checkin_settings_screen.dart';
+import 'invoice_closing_setting.dart';
 import 'invoice_statuses_settings_screen.dart';
 import 'language_settings_screen.dart';
 import 'navigation_settings_screen.dart';
@@ -399,6 +400,11 @@ class SettingsScreen extends StatelessWidget {
               );
             },
           ),
+          if (roleCode == 'owner')
+            InvoiceClosingSetting(
+              key: ValueKey(businessId),
+              businessId: businessId,
+            ),
           const Divider(),
           ListTile(
             leading: const Icon(
@@ -619,7 +625,6 @@ class _CustomerNextActionSettingState extends State<_CustomerNextActionSetting> 
     title: const Text('Offer the next action for new customers'),
     subtitle: const Text('After saving a customer and vehicle, offer a job, invoice, or estimate.'),
     value: _enabled ?? true,
-    activeThumbColor: BriskersColors.confirm,
     onChanged: _enabled == null || _saving ? null : _save,
   );
 }

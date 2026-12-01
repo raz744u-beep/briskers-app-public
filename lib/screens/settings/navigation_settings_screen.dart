@@ -176,7 +176,6 @@ class _NavigationSettingsScreenState extends State<NavigationSettingsScreen> {
                     children: [
                       Switch(
                         value: item.visible,
-                        activeThumbColor: BriskersColors.confirm,
                         onChanged:
                             _saving || section == ShopNavigationSection.settings
                             ? null

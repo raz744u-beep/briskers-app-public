@@ -134,7 +134,7 @@ class _WarrantyWorkflowSettingsScreenState
                 textCapitalization: TextCapitalization.sentences,
                 decoration: const InputDecoration(labelText: 'Notes (optional)', border: OutlineInputBorder())),
               SwitchListTile(contentPadding: EdgeInsets.zero, value: active,
-                title: const Text('Active'), activeThumbColor: BriskersColors.confirm,
+                title: const Text('Active'),
                 onChanged: (value) => setSheetState(() => active = value)),
           ]),
           actions: [
@@ -271,7 +271,6 @@ class _WarrantyWorkflowSettingsScreenState
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
                   value: active,
-                  activeThumbColor: BriskersColors.invoices,
                   title: const Text('Active'),
                   onChanged: (value) =>
                       setSheetState(() => active = value),
@@ -397,7 +396,6 @@ class _WarrantyWorkflowSettingsScreenState
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
                   value: active,
-                  activeThumbColor: BriskersColors.invoices,
                   title: const Text('Active'),
                   onChanged: (value) =>
                       setSheetState(() => active = value),
