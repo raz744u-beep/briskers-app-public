@@ -837,6 +837,40 @@ void main() {
       LocalDocumentDetailCache.key(shop, 'eligible'),
     );
     expect(jsonDecode(raw!)['lines'].single['name'], 'Transmission service');
+    final detailKey = LocalDocumentDetailCache.key(shop, 'eligible');
+    await receiver.customStatement(
+      'DELETE FROM local_document_details WHERE cache_key=?', [detailKey],
+    );
+    final approvedDetails = {identity('estimate', 'eligible')};
+    Future<int> fillDetails() async => (await copy.copyMissing(
+      business: shop, bundle: bundle, approvedIdentities: approvedDetails,
+      individualRecords: true,
+    )).estimates;
+    await receiver.customStatement(
+      "UPDATE local_documents SET total=146 WHERE id='eligible'",
+    );
+    expect(await fillDetails(), 0);
+    expect(await LocalDocumentSqlStore.read(receiver, detailKey), isNull);
+    await receiver.customStatement(
+      "UPDATE local_documents SET total=145 WHERE id='eligible'",
+    );
+    expect(await fillDetails(), 1);
+    expect(await LocalDocumentSqlStore.read(receiver, detailKey), raw);
+    expect(await fillDetails(), 0);
+    final paidKey = LocalDocumentDetailCache.key(shop, 'paid-invoice');
+    final paidDetail = await LocalDocumentSqlStore.read(receiver, paidKey);
+    await receiver.customStatement(
+      'DELETE FROM local_document_details WHERE cache_key=?', [paidKey],
+    );
+    expect((await copy.copyMissing(
+      business: shop, bundle: bundle,
+      approvedIdentities: {identity('invoice', 'paid-invoice')},
+      individualRecords: true,
+    )).invoices, 1);
+    expect(await LocalDocumentSqlStore.read(receiver, paidKey), paidDetail);
+    expect(await financial.LocalFinancialCache(database: receiver).loadTransactions(
+      shop, direction: 'income',
+    ), hasLength(2));
     final groups = await receiver
         .customSelect(
           "SELECT id,name,description,position FROM repair_groups_v1 "

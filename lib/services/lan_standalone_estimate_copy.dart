@@ -541,6 +541,7 @@ class LanStandaloneEstimateCopy {
     required Set<String> queuedIds,
     required Set<String> approvedIdentities,
     String kind = 'estimate',
+    bool fillMissingDetails = false,
   }) async {
     if (bundle == null) return 0;
     if (bundle is! Map<String, dynamic> ||
@@ -581,11 +582,10 @@ class LanStandaloneEstimateCopy {
       for (final row in cached) row.read<String>('cache_key'),
     };
     final existing = {
-      for (final row in await db.select(db.localDocuments).get()) row.id,
+      for (final row in await db.select(db.localDocuments).get()) row.id: row,
     };
-    final numbers = await LocalNumberAllocator(
-      db,
-    ).occupiedNumbers(business, kind);
+    final numbers = await LocalNumberAllocator(db)
+        .occupiedNumbers(business, kind);
     final ids = <String>{};
     final sourceNumbers = <int>{};
     var copied = 0;
@@ -632,14 +632,16 @@ class LanStandaloneEstimateCopy {
         throw const FormatException('Duplicate LAN estimate number.');
       }
       final key = LocalDocumentDetailCache.key(business, row.id);
+      final savedIndex = existing[row.id];
+      final fillDetail = fillMissingDetails && savedIndex == row;
       if (!approvedIdentities.contains(
             LanRecordInventory.recordIdentity(business, kind, row.id),
           ) ||
           blocked.contains(row.id) ||
-          existing.contains(row.id) ||
+          (savedIndex != null && !fillDetail) ||
           existingGroups.containsKey(row.id) ||
           existingDetails.contains(key) ||
-          numbers.contains(number) ||
+          (!fillDetail && numbers.contains(number)) ||
           await RecoveryCommitStore.isOriginal(db, business, row.id) ||
           await RecoveryCommitStore.snapshot(db, business, row.id) != null) {
         continue;
@@ -689,7 +691,7 @@ class LanStandaloneEstimateCopy {
         }
       }
 
-      await db.into(db.localDocuments).insert(row);
+      if (!fillDetail) await db.into(db.localDocuments).insert(row);
       await db.customStatement(
         'INSERT INTO local_document_details VALUES (?,?)',
         [key, serialized],
