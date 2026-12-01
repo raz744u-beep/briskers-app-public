@@ -318,6 +318,14 @@ void main() {
     );
     final offered = await LanJobPhotoCopy(sender, directory: () async => sourceMedia).offer(shop);
     expect(offered.length, 2);
+    final historyCopy = LanCustomerVehicleCopy(receiver);
+    final histories = LanCustomerVehicleCopy.historiesIn(
+      await LanCustomerVehicleCopy(sender).share(shop),
+    );
+    expect(
+      await historyCopy.customersWithMissingMedia(shop, histories),
+      {identity('customer', 'client')},
+    );
     var attempts = 0;
     final failedPhoto = await copy(fetchPhoto: (key) async {
       if (++attempts == 2) return [0];
@@ -331,6 +339,10 @@ void main() {
 
     expect(await copy(fetchPhoto: (key) => offered[key]!.readAsBytes()),
       (name: 'Grouped Customer', copied: 8, review: null));
+    expect(
+      await historyCopy.customersWithMissingMedia(shop, histories),
+      isEmpty,
+    );
     final savedFinding = await receiver.select(receiver.localFindingPhotos).getSingle();
     expect(await File(savedFinding.localFilePath!).readAsBytes(), [4, 5, 6]);
     expect(await copy(fetchPhoto: (_) => throw StateError('Unexpected extra download')),

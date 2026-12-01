@@ -235,37 +235,49 @@ class _LanInventoryPageState extends State<_LanInventoryPage> {
     final local = await LanRecordInventory(
       localDatabase,
     ).read(widget.businessId);
-    final reviewByCustomer = await LanCustomerVehicleCopy(localDatabase)
-        .reviewHistories(
-          business: widget.businessId,
-          bundle: bundle,
-          sourceInventory: source,
-          localInventory: local,
-        );
-    if (!mounted) return;
     final comparison = LanRecordInventory.compare(source, local);
+    final localIds = {for (final row in local) row.identity};
     final missing = {
       for (final entry in comparison.onlyOnSource) entry.identity,
       for (final entry in comparison.unverified)
-        if ((entry.kind == 'invoice' || entry.kind == 'estimate') &&
-            entry.hasDocumentDetail &&
-            comparison.destinationVersions[entry.identity]?.hasDocumentDetail ==
-                false)
+        if (sourceById.containsKey(entry.identity) &&
+            (!localIds.contains(entry.identity) ||
+                ((entry.kind == 'invoice' || entry.kind == 'estimate') &&
+                    entry.hasDocumentDetail &&
+                    comparison.destinationVersions[entry.identity]
+                            ?.hasDocumentDetail ==
+                        false)))
           entry.identity,
     };
     final savedCustomers = {
       for (final row in local)
         if (row.kind == 'customer') row.identity,
     };
+    final copy = LanCustomerVehicleCopy(localDatabase);
+    final mediaGaps = await copy.customersWithMissingMedia(
+      widget.businessId,
+      histories,
+    );
+    final visible = {
+      for (final entry in histories.entries)
+        if (entry.value.members.any(missing.contains) ||
+            mediaGaps.contains(entry.key))
+          entry.key,
+    };
+    if (!mounted) return;
+    final reviewByCustomer = await copy.reviewHistories(
+      business: widget.businessId,
+      bundle: bundle,
+      sourceInventory: source,
+      localInventory: local,
+      customers: visible,
+    );
+    if (!mounted) return;
     final candidates = <MapEntry<String, String>>[];
     final heldCustomers = <String>{};
     for (final entry in histories.entries) {
       final group = entry.value;
-      if (!group.members.any(missing.contains) &&
-          group.findings.isEmpty &&
-          group.inspections.isEmpty) {
-        continue;
-      }
+      if (!visible.contains(entry.key)) continue;
       final counts = <String, int>{};
       for (final id in group.members) {
         final kind = sourceById[id]?.kind;

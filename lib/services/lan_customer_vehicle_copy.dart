@@ -378,11 +378,57 @@ class LanCustomerVehicleCopy {
     };
   }
 
+  Future<Set<String>> customersWithMissingMedia(
+    String business,
+    Map<String, LanCustomerHistoryOffer> histories,
+  ) async {
+    final findings = await (db.select(
+      db.localFindings,
+    )..where((row) => row.businessId.equals(business))).get();
+    final inspections = await (db.select(
+      db.localPreInspections,
+    )..where((row) => row.businessId.equals(business))).get();
+    final findingPhotos = await (db.select(
+      db.localFindingPhotos,
+    )..where((row) => row.businessId.equals(business))).get();
+    final inspectionPhotos = await (db.select(
+      db.localPreInspectionPhotos,
+    )..where((row) => row.businessId.equals(business))).get();
+
+    bool hasGap(
+      List<Map<String, dynamic>> records,
+      Set<String> recordIds,
+      Set<String> photoIds,
+    ) => records.any(
+      (entry) =>
+          !recordIds.contains((entry['record'] as Map)['id']) ||
+          (entry['photos'] as List).any(
+            (photo) => !photoIds.contains((photo as Map)['id']),
+          ),
+    );
+
+    final findingIds = {for (final row in findings) row.id};
+    final inspectionIds = {for (final row in inspections) row.id};
+    final findingPhotoIds = {for (final row in findingPhotos) row.id};
+    final inspectionPhotoIds = {for (final row in inspectionPhotos) row.id};
+    return {
+      for (final entry in histories.entries)
+        if (hasGap(entry.value.findings, findingIds, findingPhotoIds) ||
+            hasGap(
+              entry.value.inspections,
+              inspectionIds,
+              inspectionPhotoIds,
+            ))
+          entry.key,
+    };
+  }
+
   Future<Map<String, List<String>>> reviewHistories({
     required String business,
     required Map<String, dynamic> bundle,
     required Iterable<LanInventoryEntry> sourceInventory,
     required Iterable<LanInventoryEntry> localInventory,
+    Set<String>? customers,
   }) async {
     final source = {for (final item in sourceInventory) item.identity: item};
     final local = {for (final item in localInventory) item.identity: item};
@@ -394,7 +440,8 @@ class LanCustomerVehicleCopy {
     );
     return {
       for (final entry in historiesIn(bundle).entries)
-        entry.key: _reviewGroup(
+        if (customers == null || customers.contains(entry.key))
+          entry.key: _reviewGroup(
           entry.key,
           entry.value,
           source,
