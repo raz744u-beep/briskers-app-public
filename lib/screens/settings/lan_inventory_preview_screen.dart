@@ -106,9 +106,8 @@ class _LanInventoryPageState extends State<_LanInventoryPage> {
       if (mounted) {
         final message = '$error';
         setState(() => _error = message);
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(message)));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(message)));
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -208,9 +207,8 @@ class _LanInventoryPageState extends State<_LanInventoryPage> {
     _clearComparison();
     final source = await LanInventorySession.fetch(code, widget.businessId);
     if (!mounted) return;
-    final here = await LanRecordInventory(
-      localDatabase,
-    ).read(widget.businessId);
+    final here = await LanRecordInventory(localDatabase)
+        .read(widget.businessId);
     if (mounted) {
       setState(() {
         _difference = LanRecordInventory.compare(source, here);
@@ -235,9 +233,8 @@ class _LanInventoryPageState extends State<_LanInventoryPage> {
     };
     final sourceById = {for (final entry in source) entry.identity: entry};
     final histories = LanCustomerVehicleCopy.historiesIn(bundle);
-    final local = await LanRecordInventory(
-      localDatabase,
-    ).read(widget.businessId);
+    final local = await LanRecordInventory(localDatabase)
+        .read(widget.businessId);
     final reviewByCustomer = await LanCustomerVehicleCopy(localDatabase)
         .reviewHistories(
           business: widget.businessId,
@@ -294,8 +291,7 @@ class _LanInventoryPageState extends State<_LanInventoryPage> {
     }
     if (candidates.isEmpty) {
       setState(
-        () => _copyResult =
-            'There are no missing records linked to a customer in this comparison.',
+        () => _copyResult = 'There are no missing records linked to a customer in this comparison.',
       );
       return;
     }
@@ -331,12 +327,10 @@ class _LanInventoryPageState extends State<_LanInventoryPage> {
       for (final item in reviewed) '${item.name} — ${item.review}',
     ].join('\n');
     setState(() => _copyResult = summary);
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text(headline)));
-    final here = await LanRecordInventory(
-      localDatabase,
-    ).read(widget.businessId);
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(headline)));
+    final here = await LanRecordInventory(localDatabase)
+        .read(widget.businessId);
     if (mounted) {
       setState(() => _difference = LanRecordInventory.compare(source, here));
     }
@@ -353,10 +347,15 @@ class _LanInventoryPageState extends State<_LanInventoryPage> {
     final local = await inventory.read(business);
     final comparison = LanRecordInventory.compare(source, local);
     final offered = LanCustomerVehicleCopy.individualOffers(business, bundle);
+    final copy = LanCustomerVehicleCopy(localDatabase);
+    final allowsNew = await copy.allowsNewRecords(business, bundle);
+    const detailsOnly =
+        'This phone has newer or unverified customer and vehicle sync history. You can fill missing details for existing matching documents.';
     final candidates = [
-      for (final row in comparison.onlyOnSource)
-        if (offered.contains(row.identity))
-          MapEntry(row.identity, _recordLabel(row)),
+      if (allowsNew)
+        for (final row in comparison.onlyOnSource)
+          if (offered.contains(row.identity))
+            MapEntry(row.identity, _recordLabel(row)),
       for (final row in comparison.unverified)
         if (comparison.destinationVersions[row.identity] case final saved?
             when offered.contains(row.identity) &&
@@ -370,19 +369,21 @@ class _LanInventoryPageState extends State<_LanInventoryPage> {
     if (!mounted) return;
     if (candidates.isEmpty) {
       setState(
-        () => _copyResult =
-            'No missing records or saved details are available to select.',
+        () => _copyResult = allowsNew
+            ? 'No missing records or saved details are available to select.'
+            : '$detailsOnly No eligible details were offered.',
       );
       return;
     }
     final approved = await _chooseCopy(
       title: 'Choose individual records',
-      instructions:
-          'Select the records you need. Include any missing customer or vehicle they depend on. Existing records and pending edits are protected.',
+      instructions: allowsNew
+          ? 'Select the records you need. Include any missing customer or vehicle they depend on. Existing records and pending edits are protected.'
+          : detailsOnly,
       candidates: candidates,
     );
     if (approved == null || !mounted) return;
-    final copied = await LanCustomerVehicleCopy(localDatabase).copyMissing(
+    final copied = await copy.copyMissing(
       business: business,
       bundle: bundle,
       approvedIdentities: approved,
@@ -413,9 +414,8 @@ class _LanInventoryPageState extends State<_LanInventoryPage> {
       _copyResult = summary;
       _difference = after;
     });
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text(headline)));
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(headline)));
   });
 
   Future<Set<String>?> _chooseCopy({
@@ -549,19 +549,16 @@ class _LanInventoryPageState extends State<_LanInventoryPage> {
     }
     final approved = await _chooseCopy(
       title: 'Choose expenses or receipts',
-      instructions:
-          'Expenses need matching accounts. Receipts need matching posted income on this phone.',
+      instructions: 'Expenses need matching accounts. Receipts need matching posted income on this phone.',
       candidates: candidates,
     );
     if (approved == null || !mounted) return;
     final db = localDatabase;
     final (copied, copiedReceipts) = await db.transaction(() async {
-      final expenses = await LanExpenseCopy(
-        db,
-      ).copyMissing(business, raw, approved);
-      final payments = await LanFinancialInventory(
-        db,
-      ).copyPostedReceipts(business, receipts, approved);
+      final expenses = await LanExpenseCopy(db)
+          .copyMissing(business, raw, approved);
+      final payments = await LanFinancialInventory(db)
+          .copyPostedReceipts(business, receipts, approved);
       return (expenses, payments);
     });
     if (mounted) {
@@ -594,17 +591,15 @@ class _LanInventoryPageState extends State<_LanInventoryPage> {
     }
     final approved = await _chooseCopy(
       title: 'Choose general tasks to copy',
-      instructions:
-          'Open general tasks can copy to matching employees and jobs. Tasks with reminders are held for review.',
+      instructions: 'Open general tasks can copy to matching employees and jobs. Tasks with reminders are held for review.',
       candidates: [
         for (final row in records)
           MapEntry(row['operation_id'] as String, row['description'] as String),
       ],
     );
     if (approved == null || !mounted) return;
-    final copied = await LanGeneralTaskCopy(
-      localDatabase,
-    ).copyMissing(business, records, approved);
+    final copied = await LanGeneralTaskCopy(localDatabase)
+        .copyMissing(business, records, approved);
     if (mounted) {
       setState(() => _copyResult = 'Copied $copied general tasks.');
     }

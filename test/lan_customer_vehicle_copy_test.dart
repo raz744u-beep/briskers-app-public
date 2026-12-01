@@ -841,6 +841,11 @@ void main() {
     await receiver.customStatement(
       'DELETE FROM local_document_details WHERE cache_key=?', [detailKey],
     );
+    // Newer customer inventory does not prevent restoring an exact document
+    // already on this device. It still prevents importing any new headers.
+    await receiver.customStatement(
+      "UPDATE local_sync_states SET last_server_cursor=41 WHERE scope='customers_vehicles'",
+    );
     final approvedDetails = {identity('estimate', 'eligible')};
     Future<int> fillDetails() async => (await copy.copyMissing(
       business: shop, bundle: bundle, approvedIdentities: approvedDetails,
@@ -857,6 +862,24 @@ void main() {
     expect(await fillDetails(), 1);
     expect(await LocalDocumentSqlStore.read(receiver, detailKey), raw);
     expect(await fillDetails(), 0);
+    final header = await (receiver.select(receiver.localDocuments)
+      ..where((row) => row.id.equals('linked'))).getSingle();
+    await receiver.customStatement("DELETE FROM local_documents WHERE id='linked'");
+    final linkedKey = LocalDocumentDetailCache.key(shop, 'linked');
+    final linkedDetail = await LocalDocumentSqlStore.read(receiver, linkedKey);
+    await receiver.customStatement(
+      'DELETE FROM local_document_details WHERE cache_key=?', [linkedKey],
+    );
+    expect((await copy.copyMissing(
+      business: shop, bundle: bundle,
+      approvedIdentities: {identity('estimate', 'linked')},
+      individualRecords: true,
+    )).estimates, 0);
+    await receiver.into(receiver.localDocuments).insert(header);
+    await LocalDocumentSqlStore.write(receiver, linkedKey, linkedDetail!);
+    await receiver.customStatement(
+      "UPDATE local_sync_states SET bootstrapped=0 WHERE scope='customers_vehicles'",
+    );
     final paidKey = LocalDocumentDetailCache.key(shop, 'paid-invoice');
     final paidDetail = await LocalDocumentSqlStore.read(receiver, paidKey);
     await receiver.customStatement(

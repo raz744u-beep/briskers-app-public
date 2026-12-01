@@ -116,6 +116,19 @@ class LanCustomerVehicleCopy {
         };
       });
 
+  Future<bool> allowsNewRecords(
+    String business,
+    Map<String, dynamic> bundle,
+  ) async {
+    final sourceCursor = bundle['cursor'];
+    final here = await _cursor(business);
+    return bundle['version'] == 1 &&
+        sourceCursor is int &&
+        here != null &&
+        here >= 0 &&
+        sourceCursor >= here;
+  }
+
   Future<({int customers, int vehicles, int jobs, int estimates, int invoices})>
   copyMissing({
     required String business,
@@ -125,12 +138,13 @@ class LanCustomerVehicleCopy {
     bool individualRecords = false,
   }) => db.transaction(() async {
     final sourceCursor = bundle['cursor'];
-    final here = await _cursor(business);
-    if (bundle['version'] != 1 ||
-        sourceCursor is! int ||
-        here == null ||
-        here < 0 ||
-        sourceCursor < here) {
+    if (bundle['version'] != 1 || sourceCursor is! int || sourceCursor < 0) {
+      throw const FormatException(
+        'The source phone has no verified customer and vehicle sync history.',
+      );
+    }
+    final allowNewRecords = await allowsNewRecords(business, bundle);
+    if (!allowNewRecords && !individualRecords) {
       throw StateError(
         'This receiver has newer or unverified customer and vehicle sync history. Review both phones.',
       );
@@ -214,6 +228,7 @@ class LanCustomerVehicleCopy {
     }
 
     bool approved(String kind, String id) =>
+        allowNewRecords &&
         !queued.contains(id) &&
         approvedIdentities.contains(
           LanRecordInventory.recordIdentity(business, kind, id),
@@ -275,15 +290,17 @@ class LanCustomerVehicleCopy {
           .into(db.localCustomerVehicles)
           .insert(linksByVehicle[id]!.single);
     }
-    final copiedJobs = await LanStandaloneJobCopy(db).copyMissing(
-      business: business,
-      bundle: bundle['jobs'],
-      sourceCustomers: sourceCustomers,
-      sourceVehicles: sourceVehicles,
-      sourceLinks: linksByVehicle,
-      queuedIds: queued,
-      approvedIdentities: approvedIdentities,
-    );
+    final copiedJobs = allowNewRecords
+        ? await LanStandaloneJobCopy(db).copyMissing(
+            business: business,
+            bundle: bundle['jobs'],
+            sourceCustomers: sourceCustomers,
+            sourceVehicles: sourceVehicles,
+            sourceLinks: linksByVehicle,
+            queuedIds: queued,
+            approvedIdentities: approvedIdentities,
+          )
+        : 0;
     final copiedEstimates = await LanStandaloneEstimateCopy(db).copyMissing(
       business: business,
       bundle: bundle['estimates'],
@@ -293,6 +310,7 @@ class LanCustomerVehicleCopy {
       queuedIds: queued,
       approvedIdentities: approvedIdentities,
       fillMissingDetails: individualRecords,
+      detailsOnly: !allowNewRecords,
     );
     final copiedInvoices = await LanStandaloneEstimateCopy(db).copyMissing(
       business: business,
@@ -303,6 +321,7 @@ class LanCustomerVehicleCopy {
       queuedIds: queued,
       approvedIdentities: approvedIdentities,
       fillMissingDetails: individualRecords,
+      detailsOnly: !allowNewRecords,
       kind: 'invoice',
     );
     return (

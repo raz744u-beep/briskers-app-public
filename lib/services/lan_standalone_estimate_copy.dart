@@ -542,6 +542,7 @@ class LanStandaloneEstimateCopy {
     required Set<String> approvedIdentities,
     String kind = 'estimate',
     bool fillMissingDetails = false,
+    bool detailsOnly = false,
   }) async {
     if (bundle == null) return 0;
     if (bundle is! Map<String, dynamic> ||
@@ -633,12 +634,13 @@ class LanStandaloneEstimateCopy {
       }
       final key = LocalDocumentDetailCache.key(business, row.id);
       final savedIndex = existing[row.id];
-      final fillDetail = fillMissingDetails && savedIndex == row;
+      final fillDetail =
+          (fillMissingDetails || detailsOnly) && savedIndex == row;
       if (!approvedIdentities.contains(
             LanRecordInventory.recordIdentity(business, kind, row.id),
           ) ||
           blocked.contains(row.id) ||
-          (savedIndex != null && !fillDetail) ||
+          ((detailsOnly || savedIndex != null) && !fillDetail) ||
           existingGroups.containsKey(row.id) ||
           existingDetails.contains(key) ||
           (!fillDetail && numbers.contains(number)) ||
