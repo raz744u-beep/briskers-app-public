@@ -122,6 +122,7 @@ class LanCustomerVehicleCopy {
     required Map<String, dynamic> bundle,
     required Set<String> approvedIdentities,
     String? matchedCustomerIdentity,
+    bool individualRecords = false,
   }) => db.transaction(() async {
     final sourceCursor = bundle['cursor'];
     final here = await _cursor(business);
@@ -177,8 +178,9 @@ class LanCustomerVehicleCopy {
           row.syncState == 'synced' &&
           !queued.contains(row.id) &&
           sourceCustomers.containsKey(row.id) &&
-          LanRecordInventory.recordIdentity(business, 'customer', row.id) ==
-              matchedCustomerIdentity) {
+          (individualRecords ||
+              LanRecordInventory.recordIdentity(business, 'customer', row.id) ==
+                  matchedCustomerIdentity)) {
         sourceCustomers[row.id] = row;
       }
     }
@@ -290,6 +292,7 @@ class LanCustomerVehicleCopy {
       sourceLinks: linksByVehicle,
       queuedIds: queued,
       approvedIdentities: approvedIdentities,
+      fillMissingDetails: individualRecords,
     );
     final copiedInvoices = await LanStandaloneEstimateCopy(db).copyMissing(
       business: business,
@@ -299,6 +302,7 @@ class LanCustomerVehicleCopy {
       sourceLinks: linksByVehicle,
       queuedIds: queued,
       approvedIdentities: approvedIdentities,
+      fillMissingDetails: individualRecords,
       kind: 'invoice',
     );
     return (
@@ -309,6 +313,28 @@ class LanCustomerVehicleCopy {
       vehicles: vehicleCandidates.length,
     );
   });
+
+  static Set<String> individualOffers(
+    String business,
+    Map<String, dynamic> bundle,
+  ) {
+    String identity(String kind, Map row) =>
+        LanRecordInventory.recordIdentity(business, kind, row['id'] as String);
+    Iterable<Map> rows(Object? value) =>
+        (value as List? ?? const []).whereType<Map>();
+    final jobs = bundle['jobs'] as Map?;
+    return {
+      for (final row in rows(bundle['customers'])) identity('customer', row),
+      for (final row in rows(bundle['vehicles'])) identity('vehicle', row),
+      for (final row in rows(jobs?['records'])) identity('job', row),
+      for (final key in ['recordsWithVisits', 'recordsWithWorkDates'])
+        for (final row in rows(jobs?[key])) identity('job', row['job'] as Map),
+      for (final kind in ['estimate', 'invoice'])
+        for (final key in ['records', 'groupedRecords', 'linkedRecords'])
+          for (final row in rows((bundle['${kind}s'] as Map?)?[key]))
+            identity(kind, row['index'] as Map),
+    };
+  }
 
   Future<Map<String, List<String>>> _possibleDuplicates(
     String business,
@@ -400,9 +426,7 @@ class LanCustomerVehicleCopy {
       if (record.kind == 'job' &&
           (sourceTaskEvidence is! Map ||
               sourceTaskEvidence[id] != localTaskEvidence[id])) {
-        issues.add(
-          '$label has unmatched task or payroll history.',
-        );
+        issues.add('$label has unmatched task or payroll history.');
       }
     }
     return issues.toSet().toList();
