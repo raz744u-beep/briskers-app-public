@@ -9,6 +9,7 @@ LanInventoryEntry entry(
   String kind = 'job',
   String fingerprint = 'same',
   bool pending = false,
+  Map<String, String> review = const {},
   bool hasDocumentDetail = true,
 }) => (
   kind: kind,
@@ -16,7 +17,7 @@ LanInventoryEntry entry(
   fingerprint: fingerprint,
   pending: pending,
   hasDocumentDetail: hasDocumentDetail,
-  review: const {},
+  review: review,
 );
 
 void main() {
@@ -45,6 +46,11 @@ void main() {
     const business = 'synthetic-shop';
     final job = entry(
       LanRecordInventory.recordIdentity(business, 'job', 'job-1'),
+      pending: true,
+      review: {
+        'Sync checks': 'Saved sync status is pending, record has a local-only ID, '
+            'a linked visit has an unconfirmed sync status',
+      },
     );
     final bundle = <String, dynamic>{
       'version': 1,
@@ -70,6 +76,9 @@ void main() {
 
     final inventory = await LanInventorySession.fetch(session.code, business);
     expect(inventory.single.identity, job.identity);
+    expect(inventory.single.pending, isTrue);
+    expect(inventory.single.review['Sync checks'], hasLength(97));
+    expect(inventory.single.review['Sync checks'], endsWith('…'));
     final ledger = await LanInventorySession.fetch(session.code, business, financial: true);
     expect(ledger.single.identity, 'expense-key');
     expect(

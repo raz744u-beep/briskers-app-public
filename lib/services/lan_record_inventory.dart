@@ -136,7 +136,7 @@ class LanRecordInventory {
           review: {
             ..._reviewFields(recordKind, payload, detail),
             if (pendingReasons.isNotEmpty)
-              'Sync checks': pendingReasons.join(', '),
+              'Sync checks': limitReviewValue(pendingReasons.join(', ')),
             'Job Date': ?(invalidDate ? 'Invalid date' : workDate),
             if (history != null) 'Visits': '${history.length}',
             if (groups != null) 'Repair groups': '${groups['groups']!.length}',
@@ -147,6 +147,11 @@ class LanRecordInventory {
     return List.unmodifiable(entries);
   });
 
+  static String limitReviewValue(Object? value) {
+    final text = value?.toString() ?? '';
+    return text.length <= 96 ? text : '${text.substring(0, 96)}…';
+  }
+
   static Map<String, String> _reviewFields(
     String kind, Map<String, Object?> row, List<Object?>? detail,
   ) {
@@ -156,12 +161,8 @@ class LanRecordInventory {
       'job' => {'Number': 'job_number', 'Title': 'title', 'Status': 'status', 'Mileage in': 'odometer_in'},
       _ => {'Number': 'document_number', 'Status': 'status', 'Total': 'total', 'Date': 'document_date'},
     };
-    String limited(Object? value) {
-      final text = value?.toString() ?? '';
-      return text.length <= 96 ? text : '${text.substring(0, 96)}…';
-    }
     return {
-      for (final field in fields.entries) field.key: limited(row[field.value]),
+      for (final field in fields.entries) field.key: limitReviewValue(row[field.value]),
       if (detail != null) 'Line items': '${detail.length - 1}',
     };
   }
