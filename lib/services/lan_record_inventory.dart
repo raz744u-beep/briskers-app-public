@@ -111,10 +111,16 @@ class LanRecordInventory {
         final workDate = recordKind == 'job' ? dates[id] : null;
         final invalidDate = workDate != null && LocalTaskSchedule.parse(workDate) == null;
         final history = recordKind == 'job' ? visitsByJob[id] : null;
-        final pending = payload.remove('sync_state') != 'synced' ||
-            id.startsWith('local-') || invalidDate ||
-            (history?.any((visit) => visit.syncState != 'synced' ||
-                visit.id.startsWith('local-')) ?? false);
+        final syncState = payload.remove('sync_state');
+        final pendingReasons = [
+          if (syncState != 'synced') 'saved sync status is ${syncState ?? 'unknown'}',
+          if (id.startsWith('local-')) 'record has a local-only ID',
+          if (invalidDate) 'saved job date is invalid',
+          if (history?.any((visit) => visit.syncState != 'synced') ?? false)
+            'a linked visit has an unconfirmed sync status',
+          if (history?.any((visit) => visit.id.startsWith('local-')) ?? false)
+            'a linked visit has a local-only ID',
+        ];
         final detail = _documentFields(cached, business, id, recordKind);
         final groups = recordKind == 'estimate' ? repairGroups[id] : null;
         entries.add((
@@ -125,10 +131,12 @@ class LanRecordInventory {
             if (history != null) [for (final visit in history) visit.toJson()],
             ?workDate,
           ]),
-          pending: pending,
+          pending: pendingReasons.isNotEmpty,
           hasDocumentDetail: detail != null,
           review: {
             ..._reviewFields(recordKind, payload, detail),
+            if (pendingReasons.isNotEmpty)
+              'Sync checks': pendingReasons.join(', '),
             'Job Date': ?(invalidDate ? 'Invalid date' : workDate),
             if (history != null) 'Visits': '${history.length}',
             if (groups != null) 'Repair groups': '${groups['groups']!.length}',
