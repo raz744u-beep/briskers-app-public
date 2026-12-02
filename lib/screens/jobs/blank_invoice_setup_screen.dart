@@ -8,6 +8,7 @@ import '../../core/connection_mode.dart';
 import '../../services/offline_document_draft_service.dart';
 import '../../services/local_customer_repository.dart';
 import '../../services/local_number_allocator.dart';
+import '../../services/verified_local_conversion_repair.dart';
 import '../../services/device_owner_authorization.dart';
 import '../../services/local_owner_authorization.dart';
 import '../../local/local_database_provider.dart';
@@ -88,6 +89,7 @@ class _BlankInvoiceSetupScreenState extends State<BlankInvoiceSetupScreen> {
         });
         return;
       }
+      await VerifiedLocalConversionRepair(localDatabase).recoverReleasedNumbers(widget.businessId);
       final preview = await numbers.invoicePreview(widget.businessId);
       final invoices = preview.invoices;
       final jobs = preview.jobs;

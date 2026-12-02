@@ -3,6 +3,8 @@ import 'package:drift/drift.dart' show Variable;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:briskers_app/local/briskers_local_database.dart';
+import 'package:briskers_app/services/local_job_retirement.dart';
+import 'package:briskers_app/services/local_number_allocator.dart';
 import 'package:briskers_app/services/local_owner_invoice_numbering.dart';
 import 'package:briskers_app/services/local_document_repository.dart';
 
@@ -110,5 +112,66 @@ void main() {
         status,job_number) VALUES('other-job',?,'full','Other','open','J-8101')''',[business]);
     await expectLater(assign(),throwsStateError);
     expect((await invoice())['document_number'],null);
+  });
+
+  test('an audited conversion undo offers its released pair only once', () async {
+    const operation = 'synthetic-conversion';
+    const job = 'local-conversion-job-$operation';
+    const invoice = 'local-invoice-$operation';
+    const number = 7010;
+    final allocator = LocalNumberAllocator(db);
+    await db.customStatement(
+      'INSERT INTO local_jobs(id,business_id,access_scope,title,status,job_number,sync_state) '
+      "VALUES (?,?,'full','Synthetic job','open',?,'pending')",
+      [job, business, 'J-$number'],
+    );
+    await db.customStatement(
+      'INSERT INTO local_documents(id,business_id,job_id,kind,status,document_number,sync_state) '
+      "VALUES (?,?,?,'invoice','issued',?,'pending')",
+      [invoice, business, job, '$number'],
+    );
+    await allocator.allocate(business, 'invoice', 'later-invoice', requested: 7012);
+    await allocator.allocate(business, 'job', 'later-job', requested: 7012);
+    await LocalJobRetirement.ensureSchema(db);
+    await db.customStatement(
+      'INSERT INTO local_job_retirement_requests '
+      '(business_id,job_id,operation_id,actor_id,snapshot_json,state,created_at) '
+      "VALUES (?,?,?,?,?,'locally_cancelled',1)",
+      [
+        business, job, operation, 'synthetic-owner',
+        jsonEncode({'queued_conversion': {'operation': 'convert_estimate'}}),
+      ],
+    );
+    for (final (kind, id) in [('invoice', invoice), ('job', job)]) {
+      await LocalJobRetirement.recordEntity(
+        db, businessId: business, jobId: job, entityKind: kind,
+        entityId: id, operationId: operation, state: 'locally_cancelled',
+      );
+    }
+    final beforeRelease = await allocator.invoicePreview(business);
+    expect(beforeRelease.invoices, isEmpty);
+    expect(beforeRelease.jobs, isEmpty);
+
+    await allocator.release(business, 'invoice', invoice, previousNumber: number);
+    await allocator.release(business, 'job', job, previousNumber: number);
+    final preview = await allocator.invoicePreview(business);
+    expect(preview.invoices, [number]);
+    expect(preview.jobs, [number]);
+    expect(preview.nextInvoice, 7013);
+    expect(preview.nextJob, 7013);
+    expect(await allocator.allocate(business, 'invoice', 'new-invoice', requested: number), number);
+    expect(await allocator.allocate(business, 'job', 'new-job', requested: number), number);
+    final afterReuse = await allocator.invoicePreview(business);
+    expect(afterReuse.invoices, isEmpty);
+    expect(afterReuse.jobs, isEmpty);
+    await expectLater(
+      allocator.allocate(business, 'invoice', 'duplicate-invoice', requested: number),
+      throwsStateError,
+    );
+    final original = await db.customSelect(
+      'SELECT document_number FROM local_documents WHERE id=?',
+      variables: [const Variable(invoice)],
+    ).getSingle();
+    expect(original.read<String>('document_number'), '$number');
   });
 }
