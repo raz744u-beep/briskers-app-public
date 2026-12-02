@@ -1,3 +1,8 @@
+List<int> vehicleModelYears(DateTime today) {
+  final newest = today.year + 1;
+  return List.generate(30, (index) => newest - index);
+}
+
 const vehicleMakes = <String>[
   'Acura',
   'Alfa Romeo',
