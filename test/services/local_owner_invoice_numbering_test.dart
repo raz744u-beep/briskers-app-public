@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:drift/drift.dart' show Variable;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:briskers_app/local/briskers_local_database.dart';
 import 'package:briskers_app/services/local_job_retirement.dart';
 import 'package:briskers_app/services/local_number_allocator.dart';
@@ -9,8 +10,12 @@ import 'package:briskers_app/services/local_owner_invoice_numbering.dart';
 import 'package:briskers_app/services/local_document_repository.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   late BriskersLocalDatabase db;
-  setUp(() => db=BriskersLocalDatabase(NativeDatabase.memory()));
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+    db = BriskersLocalDatabase(NativeDatabase.memory());
+  });
   tearDown(() async => db.close());
   const business='synthetic-business';
   Future<void> seed() async {
