@@ -4935,9 +4935,12 @@ class _JobDocumentScreenState extends State<JobDocumentScreen>
         (invoice['receipts'] as List).fold<int>(0, (n, receipt) => n + (receipt['amount_cents'] as int)));
       if (!mounted) return;
       final ok = await showDialog<bool>(context: context, builder: (_) => OwnerConfirmationDialog(
-        title: 'Close Invoice?', confirm: 'Finalize & Close', sections: [
-          Text('Payments to finalize: ${_money(amount / 100)}'),
-          const Text('Original receipt dates are kept. Closing the job alone does not finalize payments.')],
+        title: 'Close invoice?', confirm: 'Close invoice', sections: [
+          if (amount > 0)
+            Text('Closing posts ${_money(amount / 100)} to Income using the original receipt dates.'),
+          if (amount == 0)
+            const Text('Close this paid invoice.'),
+        ],
       ));
       if (ok != true || !mounted) return;
       await _run(() => closure.close(widget.businessId, [widget.documentId], isOwner: true, confirmed: plan));
@@ -6410,6 +6413,9 @@ class _JobDocumentScreenState extends State<JobDocumentScreen>
     final invoice = DocumentPresentation(_detail!);
     final showSeparateFinalization = widget.isOwner &&
         (_separateInvoiceFinalization || !invoice.fullyCovered);
+    final readyToClose = invoice.fullyCovered && !invoice.isClosed &&
+        _detail?['_payment_reconciliation_required'] != true;
+    final waitingToSync = _detail?['_local_pending_payment'] == true;
     final payments = List<dynamic>.from(_detail?['payments'] ?? const [])
         .map((raw) => Map<String, dynamic>.from(raw as Map))
         .toList();
@@ -6442,32 +6448,14 @@ class _JobDocumentScreenState extends State<JobDocumentScreen>
                     value: _money(total),
                   ),
                   _AmountRow(
-                    label: pendingPaid > 0.005
-                        ? 'Payment received'
-                        : tr('paid'),
+                    label: tr('paid'),
                     value: _money(shownPaid),
                     valueColor:
                         shownPaid > 0 ? const Color(0xFF0C9A43) : null,
                   ),
-                  if (pendingPaid > 0.005) ...[
-                    _AmountRow(
-                      label: 'Finalized payment',
-                      value: _money(finalizedPaid),
-                    ),
-                    _AmountRow(
-                      label: 'Awaiting finalization',
-                      value: _money(pendingPaid),
-                    ),
-                  ],
-                  if (_detail?['_local_pending_payment'] == true &&
-                      pendingPaid > 0.005)
-                    _AmountRow(
-                      label: 'Waiting to sync',
-                      value: _money(_detail?['_local_pending_payment_amount']),
-                    ),
                   const Divider(height: 18),
                   _AmountRow(
-                    label: tr('balance'),
+                    label: 'Balance due',
                     value: _money(safeBalance),
                     bold: true,
                   ),
@@ -6475,6 +6463,49 @@ class _JobDocumentScreenState extends State<JobDocumentScreen>
               ),
             ),
           ),
+          if (readyToClose || waitingToSync)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(
+                [
+                  if (readyToClose) 'Ready to close',
+                  if (waitingToSync) 'Waiting to sync',
+                ].join(' · '),
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ),
+          if (widget.isOwner && invoice.fullyCovered && !invoice.isClosed)
+            Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: FilledButton.icon(
+                onPressed: _busy || _startingFinalization ? null : _closeInvoice,
+                icon: const Icon(Icons.lock_outline),
+                label: const Text('Close invoice'),
+              ),
+            ),
+          if (showSeparateFinalization && pendingPaid > 0.005 && !invoice.isClosed) ...[
+            if (_finalizationError != null)
+              Text(
+                _finalizationError!,
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              ),
+            OutlinedButton.icon(
+              onPressed: _busy || _startingFinalization
+                  ? null
+                  : _finalizeEnteredPayments,
+              icon: const Icon(Icons.check_circle_outline),
+              label: const Text('Finalize Received Payment'),
+            ),
+          ],
+          if (pendingPaid > 0.005)
+            ExpansionTile(
+              tilePadding: EdgeInsets.zero,
+              title: const Text('Payment details'),
+              children: [
+                _AmountRow(label: 'Finalized payment', value: _money(finalizedPaid)),
+                _AmountRow(label: 'Awaiting finalization', value: _money(pendingPaid)),
+              ],
+            ),
           if (_detail?['_payment_reconciliation_required'] == true)
             const Padding(
               padding: EdgeInsets.only(top: 12),
@@ -6682,52 +6713,6 @@ class _JobDocumentScreenState extends State<JobDocumentScreen>
               ),
             ),
           const SizedBox(height: 16),
-          if (widget.isOwner && invoice.fullyCovered && !invoice.isClosed)
-            OutlinedButton.icon(
-              onPressed: _busy || _startingFinalization ? null : _closeInvoice,
-              icon: const Icon(Icons.lock_outline),
-              label: const Text('Close Invoice'),
-            ),
-          if (pendingPaid > 0.005 && !invoice.isClosed) ...[
-            Card(
-              margin: const EdgeInsets.only(bottom: 12),
-              color: const Color(0xFFFFF4DE),
-              child: Padding(
-                padding: const EdgeInsets.all(14),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Text(
-                      '${_money(pendingPaid)} recorded and ready to post to Income.',
-                      style: const TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    if (showSeparateFinalization) ...[
-                      if (_finalizationError != null) ...[
-                        const SizedBox(height: 8),
-                        Text(
-                          _finalizationError!,
-                          style: TextStyle(
-                            color: Theme.of(context).colorScheme.error,
-                          ),
-                        ),
-                      ],
-                      const SizedBox(height: 10),
-                      FilledButton.icon(
-                        onPressed: _busy || _startingFinalization
-                            ? null
-                            : _finalizeEnteredPayments,
-                        icon: const Icon(Icons.check_circle_outline),
-                        label: const Text('Finalize Received Payment'),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-            ),
-          ],
           if (safeBalance > 0.005)
             SizedBox(
               width: double.infinity,
@@ -6747,34 +6732,6 @@ class _JobDocumentScreenState extends State<JobDocumentScreen>
                     ? 'Opening payment...' : tr('addPayment')),
               ),
             )
-          else
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
-              decoration: BoxDecoration(
-                color: const Color(0xFFEAF8EE),
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(
-                  color: const Color(0xFFCBEBD3),
-                ),
-              ),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  const Icon(
-                    Icons.check_circle,
-                    color: Color(0xFF0C9A43),
-                  ),
-                  const SizedBox(width: 8),
-                  Text(
-                    DocumentPresentation(_detail!).isClosed ? tr('invoiceClosed') : tr('paidInFull'),
-                    style: const TextStyle(
-                      color: Color(0xFF08752F),
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                ],
-              ),
-            ),
         ],
       ),
     );
