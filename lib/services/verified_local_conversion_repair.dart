@@ -53,7 +53,9 @@ class VerifiedLocalConversionRepair {
       final operation = row.read<String>('operation_id');
       if (!appliesTo(business, invoice) ||
           invoice != 'local-invoice-$operation' ||
-          job != 'local-conversion-job-$operation') continue;
+          job != 'local-conversion-job-$operation') {
+        continue;
+      }
       await _releaseNumbers(business, invoice, job);
     }
   });
