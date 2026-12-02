@@ -8,6 +8,8 @@ import 'local_customer_vehicle_identity.dart';
 import 'local_owner_authorization.dart';
 import 'local_document_detail_cache.dart';
 import 'local_document_sql_store.dart';
+import 'local_job_graph_delete.dart';
+import 'local_job_work_date.dart';
 import 'offline_document_draft_service.dart';
 import 'sync_replay_fence.dart';
 
@@ -15,7 +17,8 @@ enum LocalCustomerDeleteGroup {
   profile('Customer profile'),
   vehicles('Vehicles'),
   appointments('Appointments'),
-  estimates('Draft estimates');
+  estimates('Draft estimates'),
+  jobs('Jobs');
 
   const LocalCustomerDeleteGroup(this.label);
   final String label;
@@ -28,6 +31,8 @@ class LocalCustomerDeletePreview {
     this._appointments,
     this._estimates,
     this._estimateVehicles,
+    this._jobs,
+    this._jobPlans,
     this._queue,
     this._snapshot,
   );
@@ -37,6 +42,8 @@ class LocalCustomerDeletePreview {
   final List<QueryRow> _appointments;
   final List<QueryRow> _estimates;
   final Set<String> _estimateVehicles;
+  final List<QueryRow> _jobs;
+  final Map<String, List<Map<String, dynamic>>> _jobPlans;
   final List<QueryRow> _queue;
   final String _snapshot;
 
@@ -46,6 +53,7 @@ class LocalCustomerDeletePreview {
     if (_appointments.isNotEmpty)
       LocalCustomerDeleteGroup.appointments: _appointments.length,
     if (_estimates.isNotEmpty) LocalCustomerDeleteGroup.estimates: _estimates.length,
+    if (_jobs.isNotEmpty) LocalCustomerDeleteGroup.jobs: _jobs.length,
   };
 
   String? selectionError(Set<LocalCustomerDeleteGroup> selection) {
@@ -66,6 +74,11 @@ class LocalCustomerDeletePreview {
         !selection.contains(LocalCustomerDeleteGroup.estimates) &&
         _estimateVehicles.isNotEmpty) {
       return 'Select Draft estimates too. A saved estimate uses one of these vehicles.';
+    }
+    if (selection.contains(LocalCustomerDeleteGroup.vehicles) &&
+        !selection.contains(LocalCustomerDeleteGroup.jobs) &&
+        _jobs.any((row) => row.data['vehicle_id'] != null)) {
+      return 'Select Jobs too. A saved job uses one of these vehicles.';
     }
     return null;
   }
@@ -100,6 +113,19 @@ class LocalCustomerDelete {
         for (final row in current._estimates) {
           await drafts.cancelNeverSyncedStandaloneEstimate(
             businessId, row.read<String>('id'),
+          );
+        }
+      }
+      if (selected.contains(LocalCustomerDeleteGroup.jobs)) {
+        final jobDelete = LocalJobGraphDelete.ownerDirected(_db, ownerGrant: _grant);
+        for (final plan in current._jobPlans.entries) {
+          await jobDelete.confirm(
+            businessId: businessId, jobId: plan.key,
+            actorId: _grant.actorId, reviewed: plan.value,
+          );
+          await _db.customStatement(
+            'DELETE FROM local_job_work_dates WHERE business_id=? AND job_id=?',
+            [businessId, plan.key],
           );
         }
       }
@@ -210,21 +236,21 @@ class LocalCustomerDelete {
       }
     }
     final jobs = await _query(
-      'SELECT 1 FROM local_jobs WHERE business_id=? AND (customer_id=?$vehicleFilter) LIMIT 1',
+      'SELECT * FROM local_jobs WHERE business_id=? AND (customer_id=?$vehicleFilter) ORDER BY id',
       relatedIds,
     );
     final documents = await _query(
       'SELECT * FROM local_documents WHERE business_id=? AND customer_id=? ORDER BY id',
       [businessId, customerId],
     );
-    if (jobs.isNotEmpty || documents.any((row) =>
+    if (documents.any((row) =>
         !row.read<String>('id').startsWith('local-estimate-') ||
         row.data['kind'] != 'estimate' ||
         row.data['status'] != 'draft' ||
         row.data['sync_state'] != 'pending' ||
         row.data['converted'] != 0 ||
         row.data['job_id'] != null)) {
-      throw StateError('Linked jobs, invoices, or synchronized estimates require customer deletion with history.');
+      throw StateError('Linked invoices or synchronized estimates require customer deletion with history.');
     }
     final estimateVehicles = <String>{};
     final draftDetails = <Map<String, dynamic>>[];
@@ -243,6 +269,32 @@ class LocalCustomerDelete {
       draftDetails.add(detail);
     }
 
+    // Reuse the Owner job inventory and commit path for simple unsent jobs.
+    // Jobs with service, attachment, or financial history need their own
+    // explicit review, since a new customer may have linked older records.
+    final jobPlans = <String, List<Map<String, dynamic>>>{};
+    final jobDates = <String, String?>{};
+    final jobDelete = LocalJobGraphDelete.ownerDirected(_db, ownerGrant: _grant);
+    final workDates = LocalJobWorkDate(_db);
+    for (final job in jobs) {
+      final id = job.read<String>('id');
+      if (job.data['customer_id'] != customerId ||
+          job.data['sync_state'] != 'pending' ||
+          job.data['server_updated_at'] != null ||
+          job.data['status'] != 'open' ||
+          job.data['payment_state'] != null) {
+        throw StateError('A linked job already has service, payment, or sync history.');
+      }
+      final plan = await jobDelete.preview(
+        businessId: businessId, jobId: id, actorId: _grant.actorId,
+      );
+      if (plan.any((row) => !const {'job', 'queued_operation'}.contains(row['kind']))) {
+        throw StateError('A linked job has records that require separate review.');
+      }
+      jobPlans[id] = plan;
+      jobDates[id] = (await workDates.read(businessId, id))?.toIso8601String();
+    }
+
     final appointments = await _query(
       'SELECT * FROM local_appointments WHERE business_id=? AND (customer_id=?$vehicleFilter) ORDER BY id',
       relatedIds,
@@ -250,6 +302,7 @@ class LocalCustomerDelete {
     final expected = <String, String>{
       customerId: 'customer_create',
       for (final id in vehicleIds) id: 'vehicle_create',
+      for (final id in jobPlans.keys) id: 'job_create',
       for (final row in documents) row.read<String>('id'): 'document_draft_create',
     };
     for (final appointment in appointments) {
@@ -307,11 +360,14 @@ class LocalCustomerDelete {
     }
     _grant.assertValid(businessId, _grant.actorId);
     return LocalCustomerDeletePreview._(
-      customerId, vehicles, appointments, documents, estimateVehicles, related,
+      customerId, vehicles, appointments, documents, estimateVehicles,
+      jobs, jobPlans, related,
       jsonEncode([
-        for (final rows in [customers, vehicles, appointments, documents, related])
+        for (final rows in [customers, vehicles, appointments, documents, jobs, related])
           rows.map((row) => row.data).toList(),
         draftDetails,
+        jobPlans,
+        jobDates,
       ]),
     );
   }

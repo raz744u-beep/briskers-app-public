@@ -7,6 +7,7 @@ import 'package:briskers_app/services/local_document_detail_cache.dart';
 import 'package:briskers_app/services/local_owner_authorization.dart';
 import 'package:briskers_app/services/offline_customer_vehicle_admin_service.dart';
 import 'package:briskers_app/services/offline_document_draft_service.dart';
+import 'package:briskers_app/services/offline_job_admin_service.dart';
 import 'package:briskers_app/services/sync_replay_fence.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -131,6 +132,34 @@ void main() {
       expect(await LocalDocumentDetailCache(database: db).load(_business, estimate), isNull);
       expect(await db.customSelect('SELECT id FROM local_documents').get(), isEmpty);
       expect(await db.customSelect('SELECT id FROM local_customers').get(), hasLength(1));
+    } finally {
+      await db.close();
+    }
+  });
+
+  test('a new local job is included and can be removed with its creation queue', () async {
+    SharedPreferences.setMockInitialValues({});
+    final db = BriskersLocalDatabase(NativeDatabase.memory());
+    try {
+      final customer = await _seed(db);
+      final vehicle = await db.customSelect('SELECT id FROM local_vehicles').getSingle();
+      final jobId = await OfflineJobAdminService(database: db).queueJobCreate(
+        _business, customerId: customer, customerName: 'Synthetic customer',
+        vehicleId: vehicle.read<String>('id'), title: 'Synthetic job',
+      );
+      final service = LocalCustomerDelete(db, await _authority().authorizeLocal(_business));
+      final preview = await service.preview(_business, customer);
+      expect(preview.counts[LocalCustomerDeleteGroup.jobs], 1);
+      expect(preview.selectionError({
+        LocalCustomerDeleteGroup.vehicles,
+        LocalCustomerDeleteGroup.appointments,
+      }), isNotNull);
+      await service.confirm(_business, preview, {LocalCustomerDeleteGroup.jobs});
+      expect(await db.customSelect('SELECT id FROM local_jobs').get(), isEmpty);
+      expect(await db.customSelect('SELECT job_id FROM local_job_work_dates').get(), isEmpty);
+      expect(await db.customSelect("SELECT id FROM sync_outbox WHERE entity_type='job_create'").get(), isEmpty);
+      expect(await db.customSelect('SELECT id FROM local_customers').get(), hasLength(1));
+      expect(jobId, isNotEmpty);
     } finally {
       await db.close();
     }
