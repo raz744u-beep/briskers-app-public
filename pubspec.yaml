@@ -26,6 +26,9 @@ dependencies:
   google_mlkit_text_recognition: 0.17.1
   supabase_flutter: ^2.17.2
   firebase_core: 4.9.0
+  # Android firebase_core 4.9.0 sends 14 FirebaseOptions fields.
+  # The 7.1.0 Dart decoder reads a 15th field and fails during startup.
+  firebase_core_platform_interface: 7.0.1
   firebase_messaging: 16.2.2
   pdf: ^3.11.3
   printing: ^5.14.2

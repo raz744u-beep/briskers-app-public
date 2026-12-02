@@ -893,9 +893,11 @@ class LocalJobRepository {
     final jobRows = await _database
         .customSelect(
           '''
-      SELECT *
-      FROM local_jobs
-      WHERE business_id = ? AND id = ?
+      SELECT j.*, COALESCE(NULLIF(TRIM(j.vehicle_vin), ''), NULLIF(TRIM(v.vin), ''))
+        AS detail_vehicle_vin
+      FROM local_jobs j
+      LEFT JOIN local_vehicles v ON v.business_id = j.business_id AND v.id = j.vehicle_id
+      WHERE j.business_id = ? AND j.id = ?
       LIMIT 1
       ''',
           variables: [Variable<String>(businessId), Variable<String>(jobId)],
@@ -991,7 +993,7 @@ class LocalJobRepository {
       ),
       'vehicle_id': vehicleId,
       'vehicle': row.readNullable<String>('vehicle_label'),
-      'vehicle_vin': row.readNullable<String>('vehicle_vin'),
+      'vehicle_vin': row.readNullable<String>('detail_vehicle_vin'),
       'vehicle_plate': row.readNullable<String>('vehicle_plate'),
       'assigned_employee_id': row.readNullable<String>('assigned_employee_id'),
       'assigned_employee': row.readNullable<String>('assigned_employee_name'),
