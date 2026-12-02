@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
@@ -33,6 +35,7 @@ class _WebsiteAppointmentInboxScreenState
   Set<String> _booked = {};
   bool _enabled = false;
   bool _alertsAvailable = false;
+  bool _checkingAlerts = false;
   bool _alertsEnabled = false;
   bool _busy = true;
   String? _errorKey;
@@ -57,23 +60,25 @@ class _WebsiteAppointmentInboxScreenState
       if (enable == false) await _alerts.disable();
       if (enable != null) await widget.inbox.setEnabled(enable);
       final enabled = await widget.inbox.isEnabled();
-      final alertsAvailable =
-          enabled && await WebsiteAppointmentAlerts.available();
-      final alertsEnabled = alertsAvailable && await _alerts.isEnabled();
       final cached = await widget.inbox.cachedRequests();
       final booked = enabled
           ? await _appointmentSync.websiteBookings(widget.inbox.businessId)
+              .timeout(const Duration(seconds: 5))
           : <String>{};
       if (!mounted) return;
       setState(() {
         _enabled = enabled;
-        _alertsAvailable = alertsAvailable;
-        _alertsEnabled = alertsEnabled;
+        if (!enabled) {
+          _alertsAvailable = false;
+          _alertsEnabled = false;
+        }
         _requests = cached;
         _booked = booked;
       });
       if (enabled) {
-        final requests = await widget.inbox.refresh();
+        unawaited(_loadAlertStatus());
+        final requests = await widget.inbox.refresh()
+            .timeout(const Duration(seconds: 18));
         if (mounted) setState(() => _requests = requests);
       }
     } catch (_) {
@@ -81,6 +86,25 @@ class _WebsiteAppointmentInboxScreenState
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+  }
+
+  Future<void> _loadAlertStatus() async {
+    if (_checkingAlerts) return;
+    setState(() => _checkingAlerts = true);
+    var available = false;
+    var enabled = false;
+    try {
+      available = await WebsiteAppointmentAlerts.available();
+      enabled = available && await _alerts.isEnabled();
+    } catch (_) {
+      available = false;
+    }
+    if (!mounted) return;
+    setState(() {
+      _checkingAlerts = false;
+      _alertsAvailable = _enabled && available;
+      _alertsEnabled = _enabled && enabled;
+    });
   }
 
   Future<void> _setAlerts(bool enabled) async {
@@ -175,7 +199,8 @@ class _WebsiteAppointmentInboxScreenState
               value: _alertsEnabled,
               onChanged: _busy ? null : _setAlerts,
             )
-          else if (_enabled && !_busy && WebsiteAppointmentAlerts.supportedPlatform)
+          else if (_enabled && !_busy && !_checkingAlerts &&
+              WebsiteAppointmentAlerts.supportedPlatform)
             ListTile(
               leading: Icon(Icons.notifications_off_outlined, color: colors.error),
               title: Text(tr('websiteAlertsInitializationFailed')),
