@@ -803,6 +803,12 @@ class AppointmentSyncService {
           queue.single.readNullable<int>('last_attempt_at') != null) {
         throw StateError('Appointment creation may already have reached server.');
       }
+      await _ensureWebsiteBookings();
+      await _database.customStatement(
+        "DELETE FROM local_website_bookings WHERE business_id=? "
+        "AND ('local-appointment-' || operation_id)=?",
+        [businessId, appointmentId],
+      );
       await _database.customStatement(
         'DELETE FROM sync_outbox WHERE id=?',
         [queue.single.read<int>('id')],
