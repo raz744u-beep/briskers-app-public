@@ -34,7 +34,6 @@ class _NewVehicleScreenState extends State<NewVehicleScreen> {
   final OfflineCustomerVehicleAdminService _offlineAdmin =
       OfflineCustomerVehicleAdminService();
 
-  final _year = TextEditingController();
   final _model = TextEditingController();
   final _vin = TextEditingController();
   final _plate = TextEditingController();
@@ -42,6 +41,7 @@ class _NewVehicleScreenState extends State<NewVehicleScreen> {
   final _color = TextEditingController();
   final _keyPassword = TextEditingController();
 
+  String _year = '';
   String? _make;
   String? _licenseState;
   String? _error;
@@ -52,7 +52,7 @@ class _NewVehicleScreenState extends State<NewVehicleScreen> {
     super.initState();
     final vehicle = widget.vehicle ?? widget.initialVehicle;
     if (vehicle != null) {
-      _year.text = vehicle['year']?.toString() ?? '';
+      _year = vehicle['year']?.toString().trim() ?? '';
       _model.text = vehicle['model']?.toString() ?? '';
       _vin.text = vehicle['vin']?.toString() ?? '';
       _plate.text = vehicle['license_plate']?.toString() ?? '';
@@ -74,7 +74,6 @@ class _NewVehicleScreenState extends State<NewVehicleScreen> {
 
   @override
   void dispose() {
-    _year.dispose();
     _model.dispose();
     _vin.dispose();
     _plate.dispose();
@@ -103,10 +102,8 @@ class _NewVehicleScreenState extends State<NewVehicleScreen> {
       return;
     }
 
-    final year = _year.text.trim().isEmpty
-        ? null
-        : int.tryParse(_year.text.trim());
-    if (_year.text.trim().isNotEmpty && year == null) {
+    final year = int.tryParse(_year);
+    if (_year.isNotEmpty && year == null) {
       setState(() => _error = 'Enter a valid vehicle year.');
       return;
     }
@@ -184,6 +181,14 @@ class _NewVehicleScreenState extends State<NewVehicleScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final years = vehicleModelYears(DateTime.now()).map((year) => '$year');
+    final originalVehicle = widget.vehicle ?? widget.initialVehicle;
+    final originalYear = originalVehicle?['year']?.toString().trim() ?? '';
+    final yearOptions = [
+      ...years,
+      if (originalYear.isNotEmpty && !years.contains(originalYear))
+        originalYear,
+    ];
     return Scaffold(
       appBar: AppBar(
         title: Text(widget.isEditing ? 'Edit vehicle' : 'Add vehicle'),
@@ -197,14 +202,18 @@ class _NewVehicleScreenState extends State<NewVehicleScreen> {
             children: [
               SizedBox(
                 width: 110,
-                child: TextField(
-                  controller: _year,
-                  keyboardType: TextInputType.number,
-                  inputFormatters: [
-                    FilteringTextInputFormatter.digitsOnly,
-                    LengthLimitingTextInputFormatter(4),
-                  ],
+                child: DropdownButtonFormField<String>(
+                  initialValue: _year.isEmpty ? null : _year,
+                  isExpanded: true,
                   decoration: const InputDecoration(labelText: 'Year'),
+                  items: [
+                    for (final year in yearOptions)
+                      DropdownMenuItem(value: year, child: Text(year)),
+                    const DropdownMenuItem(value: '', child: Text('None')),
+                  ],
+                  onChanged: _busy
+                      ? null
+                      : (value) => setState(() => _year = value ?? ''),
                 ),
               ),
               const SizedBox(width: 12),
