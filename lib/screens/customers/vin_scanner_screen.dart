@@ -1,12 +1,23 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show compute;
 import 'package:flutter/material.dart';
 import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
+import 'package:image/image.dart' as imaging;
 import 'package:image_picker/image_picker.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
 import '../../core/vin_capture_parser.dart';
+
+Uint8List? _rotateVinPhoto((Uint8List, int) input) {
+  final decoded = imaging.decodeImage(input.$1);
+  if (decoded == null) return null;
+  final upright = imaging.bakeOrientation(decoded);
+  final rotated = imaging.copyRotate(upright, angle: input.$2);
+  return imaging.encodeJpg(rotated, quality: 95);
+}
 
 enum _CaptureStage { choose, barcode, processing, review }
 
@@ -179,14 +190,17 @@ class _VinScannerScreenState extends State<VinScannerScreen> {
       // Latin ML Kit OCR runs on the device. Do not upload/store the image.
       final recognizer = TextRecognizer(script: TextRecognitionScript.latin);
       try {
-        final result = await recognizer.processImage(
-          InputImage.fromFilePath(image.path),
-        );
-        final lines = [
-          for (final block in result.blocks)
-            for (final line in block.lines) line.text,
-        ];
-        _review(VinCaptureParser.fromTextLines(lines));
+        final candidates = await _readVinText(recognizer, image.path);
+        if (mounted && !candidates.any(VinCaptureParser.hasValidCheckDigit)) {
+          // A door-jamb sticker may be sideways even when the camera photo
+          // itself has the correct EXIF orientation.
+          try {
+            candidates.addAll(await _readSidewaysVin(recognizer, image));
+          } catch (_) {
+            // Keep any candidates from the original image.
+          }
+        }
+        _review(candidates.toList());
       } finally {
         await recognizer.close();
       }
@@ -196,6 +210,44 @@ class _VinScannerScreenState extends State<VinScannerScreen> {
         _stage = _CaptureStage.choose;
         _error = 'Could not read the photo. Retake it or enter the VIN.';
       });
+    }
+  }
+
+  Future<Set<String>> _readVinText(
+    TextRecognizer recognizer,
+    String path,
+  ) async {
+    final result = await recognizer.processImage(InputImage.fromFilePath(path));
+    return VinCaptureParser.fromTextLines([
+      for (final block in result.blocks)
+        for (final line in block.lines) line.text,
+    ]).toSet();
+  }
+
+  Future<Set<String>> _readSidewaysVin(
+    TextRecognizer recognizer,
+    XFile image,
+  ) async {
+    final original = await image.readAsBytes();
+    final directory = await Directory.systemTemp.createTemp('briskers-vin-');
+    final photo = File('${directory.path}/rotated.jpg');
+    final candidates = <String>{};
+    try {
+      for (final angle in [90, 270, 180]) {
+        if (!mounted) break;
+        final rotated = await compute(_rotateVinPhoto, (original, angle));
+        if (rotated == null || !mounted) break;
+        await photo.writeAsBytes(rotated);
+        candidates.addAll(await _readVinText(recognizer, photo.path));
+        if (candidates.any(VinCaptureParser.hasValidCheckDigit)) break;
+      }
+      return candidates;
+    } finally {
+      try {
+        await directory.delete(recursive: true);
+      } on FileSystemException {
+        // Temporary photo cleanup is best-effort.
+      }
     }
   }
 
