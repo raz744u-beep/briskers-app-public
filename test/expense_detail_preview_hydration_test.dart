@@ -213,6 +213,23 @@ void main() {
     expect(find.byTooltip('Delete receipt photo'), findsNothing);
   }
 
+  testWidgets('generated occurrence remains recurring after detail refresh omits its rule', (tester) async {
+    await open(tester, summary: {
+      ..._summary(),
+      'recurring_rule_id': 'synthetic-schedule',
+      'recurring_occurrence_date': '2026-10-20',
+    });
+    await flushFrame(tester);
+    cache.reads.single.result.complete(null);
+    api.details.single.result.complete({..._detail('Fetched occurrence'), 'job_id': null});
+    await flushFrame(tester);
+    await tester.scrollUntilVisible(find.text('Created by a recurring schedule'), 120);
+    expect(find.text('Created by a recurring schedule'), findsOneWidget);
+    expect(find.text('Manage schedule'), findsOneWidget);
+    expect(find.text('Make recurring'), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('cold Auto open paints saved expense while network remains blocked', (tester) async {
     await tester.pumpWidget(MaterialApp(home: ExpenseDetailScreen(
       businessId: _business, transactionId: _transaction,
