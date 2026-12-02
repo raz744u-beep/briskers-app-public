@@ -31,9 +31,13 @@ class WebsiteAppointmentAlerts {
 
   static Future<bool> _initialize() async {
     try {
-      await Firebase.initializeApp();
+      await Firebase.initializeApp().timeout(const Duration(seconds: 8));
       return true;
-    } catch (_) {
+    } on FirebaseException catch (error) {
+      debugPrint('Website appointment alert startup failed: ${error.code}');
+      return false;
+    } catch (error) {
+      debugPrint('Website appointment alert startup failed: ${error.runtimeType}');
       return false;
     }
   }
