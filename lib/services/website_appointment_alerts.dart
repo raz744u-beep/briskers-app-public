@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math';
 
 import 'package:firebase_core/firebase_core.dart';
@@ -13,6 +14,8 @@ class WebsiteAppointmentAlerts {
   final String businessId;
   final String userId;
   static Future<bool>? _initialization;
+  static String? _startupFailureCode;
+  static String? get startupFailureCode => _startupFailureCode;
   static const _table = 'briskers_website_appointment_alert_devices';
   String get _key => 'website_appointment_alert_device_${businessId}_$userId';
 
@@ -30,16 +33,24 @@ class WebsiteAppointmentAlerts {
   }
 
   static Future<bool> _initialize() async {
+    _startupFailureCode = null;
     try {
-      await Firebase.initializeApp().timeout(const Duration(seconds: 8));
+      await Firebase.initializeApp().timeout(const Duration(seconds: 15));
       return true;
     } on FirebaseException catch (error) {
-      debugPrint('Website appointment alert startup failed: ${error.code}');
-      return false;
+      _startupFailureCode = switch (error.code) {
+        'no-app' => 'Firebase: no-app',
+        'duplicate-app' => 'Firebase: duplicate-app',
+        'channel-error' => 'Firebase: channel-error',
+        _ => 'Firebase: initialization-failed',
+      };
     } catch (error) {
-      debugPrint('Website appointment alert startup failed: ${error.runtimeType}');
-      return false;
+      _startupFailureCode = error is TimeoutException
+          ? 'Firebase: timeout'
+          : 'Firebase: initialization-failed';
     }
+    debugPrint('Website appointment alert startup failed: $_startupFailureCode');
+    return false;
   }
 
   bool matches(RemoteMessage message) =>
