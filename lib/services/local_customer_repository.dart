@@ -12,6 +12,50 @@ class LocalCustomerRepository {
 
   final BriskersLocalDatabase _database;
 
+  Future<void> _ensureArchiveMarkers() => _database.customStatement('''
+    CREATE TABLE IF NOT EXISTS local_customer_archive_markers (
+      business_id TEXT NOT NULL,
+      customer_id TEXT NOT NULL,
+      PRIMARY KEY (business_id, customer_id)
+    )
+  ''');
+
+  Future<bool> isArchived(String businessId, String customerId) async {
+    await _ensureArchiveMarkers();
+    final row = await _database.customSelect(
+      'SELECT 1 FROM local_customer_archive_markers WHERE business_id=? AND customer_id=?',
+      variables: [Variable(businessId), Variable(customerId)],
+    ).getSingleOrNull();
+    return row != null;
+  }
+
+  Future<Set<String>> archivedIds(String businessId) async {
+    await _ensureArchiveMarkers();
+    final rows = await _database.customSelect(
+      'SELECT customer_id FROM local_customer_archive_markers WHERE business_id=?',
+      variables: [Variable(businessId)],
+    ).get();
+    return rows.map((row) => row.read<String>('customer_id')).toSet();
+  }
+
+  /// Only after the Owner's archive operation is acknowledged by the server.
+  Future<void> recordAcknowledgedArchive(String businessId, String customerId) =>
+      _database.transaction(() async {
+        await _ensureArchiveMarkers();
+        await _database.customStatement(
+          'INSERT OR IGNORE INTO local_customer_archive_markers VALUES (?,?)',
+          [businessId, customerId],
+        );
+        await _database.customStatement(
+          'DELETE FROM local_customer_vehicles WHERE business_id=? AND customer_id=?',
+          [businessId, customerId],
+        );
+        await _database.customStatement(
+          'DELETE FROM local_customers WHERE business_id=? AND id=?',
+          [businessId, customerId],
+        );
+      });
+
   Future<bool> hasBootstrap(String businessId) async {
     final rows = await _database.customSelect(
       '''

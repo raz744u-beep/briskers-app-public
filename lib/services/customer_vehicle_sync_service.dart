@@ -6,6 +6,7 @@ import 'package:drift/drift.dart';
 import '../local/briskers_local_database.dart';
 import '../local/local_database_provider.dart';
 import 'briskers_api.dart';
+import 'local_customer_repository.dart';
 
 class CustomerVehicleSyncService {
   CustomerVehicleSyncService({
@@ -62,6 +63,7 @@ class CustomerVehicleSyncService {
       await _applyBundle(
         businessId,
         detail,
+        archived: await LocalCustomerRepository(database: _database).archivedIds(businessId),
       );
     });
     _syncEvents.add(businessId);
@@ -152,11 +154,13 @@ class CustomerVehicleSyncService {
         hasMore = response['has_more'] == true;
 
         await _database.transaction(() async {
+          final archived = await LocalCustomerRepository(database: _database).archivedIds(businessId);
           for (final raw in bundles) {
             if (raw is! Map) continue;
             await _applyBundle(
               businessId,
               Map<String, dynamic>.from(raw),
+              archived: archived,
             );
           }
 
@@ -279,8 +283,9 @@ class CustomerVehicleSyncService {
             await _removeCustomer(businessId, id, pruneOrphans: false);
           }
         }
+        final archived = await LocalCustomerRepository(database: _database).archivedIds(businessId);
         for (final bundle in authoritative.values) {
-          await _applyBundle(businessId, bundle, pruneOrphans: false);
+          await _applyBundle(businessId, bundle, pruneOrphans: false, archived: archived);
         }
         // A single orphan scan after the complete snapshot avoids repeating
         // a full vehicle-table pass for each of ~2,800 customer bundles.
@@ -318,6 +323,7 @@ class CustomerVehicleSyncService {
     String businessId,
     Map<String, dynamic> bundle, {
     bool pruneOrphans = true,
+    required Set<String> archived,
   }) async {
     final rawCustomer = bundle['customer'];
     if (rawCustomer is! Map) return;
@@ -326,7 +332,7 @@ class CustomerVehicleSyncService {
         Map<String, dynamic>.from(rawCustomer);
     final customerId =
         customer['id']?.toString() ?? '';
-    if (customerId.isEmpty) return;
+    if (customerId.isEmpty || archived.contains(customerId)) return;
     final localState = await _database.customSelect(
       'SELECT sync_state FROM local_customers WHERE business_id=? AND id=?',
       variables: [Variable<String>(businessId), Variable<String>(customerId)],

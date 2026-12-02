@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:briskers_app/local/briskers_local_database.dart';
 import 'package:briskers_app/services/briskers_api.dart';
 import 'package:briskers_app/services/customer_vehicle_sync_service.dart';
+import 'package:briskers_app/services/local_customer_repository.dart';
 
 class _FakeCustomerVehicleApi extends BriskersApi {
   _FakeCustomerVehicleApi({this.revokeAll = false});
@@ -104,6 +105,33 @@ class _FakeCustomerVehicleApi extends BriskersApi {
 }
 
 void main() {
+  test('a confirmed archive cannot be restored by stale customer refresh', () async {
+    final database = BriskersLocalDatabase(NativeDatabase.memory());
+    try {
+      final repo = LocalCustomerRepository(database: database);
+      final service = CustomerVehicleSyncService(database: database);
+      const staleBundle = <String, dynamic>{
+        'customer': {'id': 'synthetic-customer', 'name': 'Synthetic profile'},
+        'vehicles': [
+          {'id': 'synthetic-vehicle', 'make': 'Synthetic make', 'model': 'Synthetic model'},
+        ],
+      };
+      await service.refreshCustomer('test-shop', 'synthetic-customer', fetchedDetail: staleBundle);
+      expect(await repo.customerTotal('test-shop'), 1);
+
+      await repo.recordAcknowledgedArchive('test-shop', 'synthetic-customer');
+      await service.refreshCustomer('test-shop', 'synthetic-customer', fetchedDetail: staleBundle);
+
+      expect(await repo.customerTotal('test-shop'), 0);
+      expect(await repo.isArchived('test-shop', 'synthetic-customer'), isTrue);
+      expect(await repo.isArchived('different-shop', 'synthetic-customer'), isFalse);
+      expect(await database.customSelect('SELECT id FROM local_vehicles').get(), hasLength(1));
+      expect(await database.customSelect('SELECT vehicle_id FROM local_customer_vehicles').get(), isEmpty);
+    } finally {
+      await database.close();
+    }
+  });
+
   test('customer vehicle sync bootstraps then revokes one customer', () async {
     final database = BriskersLocalDatabase(NativeDatabase.memory());
     final api = _FakeCustomerVehicleApi();

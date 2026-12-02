@@ -232,9 +232,10 @@ class _CustomersScreenState extends State<CustomersScreen> {
               search: query.isEmpty ? null : query,
             );
 
+      final archived = await _localCustomers.archivedIds(widget.businessId);
       if (!mounted || request != _searchRequest) return;
       setState(() {
-        _rows = rows;
+        _rows = rows.where((row) => !archived.contains(row['id'])).toList();
         _showingLocal = !forceOnline && !_onlineReady;
         _error = null;
       });
@@ -252,7 +253,7 @@ class _CustomersScreenState extends State<CustomersScreen> {
             return;
           }
           setState(() {
-            _rows = authorized;
+            _rows = authorized.where((row) => !archived.contains(row['id'])).toList();
             _showingLocal = false;
             _error = null;
           });
