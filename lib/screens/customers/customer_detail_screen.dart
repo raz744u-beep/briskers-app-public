@@ -90,6 +90,7 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen>
   bool _onlineReady = false;
   bool _showingLocal = false;
   bool _deletingLocalCustomer = false;
+  bool _archivedCustomer = false;
 
   bool get _canEditLocal => _data != null && _canManageQuickActions;
   bool get _canManageQuickActions => canManageCustomerActions(widget.roleCode);
@@ -891,6 +892,17 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen>
       final customerId = await identity.customer(widget.businessId, widget.customerId);
       if (!mounted || !visibility.isCurrent(generation)) return;
       _resolvedCustomerId = customerId;
+      if (await _localCustomers.isArchived(widget.businessId, customerId)) {
+        if (!mounted || !visibility.isCurrent(generation)) return;
+        setState(() {
+          _archivedCustomer = true;
+          _data = null;
+          _onlineReady = false;
+          _showingLocal = false;
+          _error = 'This customer has been archived.';
+        });
+        return;
+      }
     } catch (_) {
       // A failed local identity lookup must not block an online refresh.
     }
@@ -1435,7 +1447,7 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen>
   @override
   Widget build(BuildContext context) {
     final customer = Map<String, dynamic>.from(
-      _data?['customer'] ?? widget.initialCustomerSummary ?? const {},
+      _data?['customer'] ?? (_archivedCustomer ? null : widget.initialCustomerSummary) ?? const {},
     );
     if (_data != null && customer.isNotEmpty) {
       recordRecentView(widget.businessId, (
@@ -1494,7 +1506,7 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen>
               label: const Text('New'),
             ),
       body: _data == null
-          ? widget.initialCustomerSummary == null
+          ? (_archivedCustomer || widget.initialCustomerSummary == null)
               ? Center(
                   child: _error == null
                       ? const CircularProgressIndicator()

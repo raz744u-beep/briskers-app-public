@@ -12,6 +12,7 @@ import 'lan_financial_inventory.dart';
 import 'lan_general_task_copy.dart';
 import 'lan_standalone_job_copy.dart';
 import 'lan_standalone_estimate_copy.dart';
+import 'local_customer_repository.dart';
 
 typedef LanCustomerHistoryResult = ({String name, int copied, String? review});
 
@@ -238,9 +239,10 @@ class LanCustomerVehicleCopy {
           LanRecordInventory.recordIdentity(business, kind, id),
         );
 
+    final archived = await LocalCustomerRepository(database: db).archivedIds(business);
     final customerCandidates = {
       for (final row in sourceCustomers.values)
-        if (approved('customer', row.id) &&
+        if (!archived.contains(row.id) && approved('customer', row.id) &&
             !customerById.containsKey(row.id) &&
             row.displayName.trim().isNotEmpty &&
             _customerKeys(row).every(

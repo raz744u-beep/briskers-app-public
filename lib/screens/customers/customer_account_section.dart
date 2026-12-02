@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../services/briskers_api.dart';
+import '../../services/local_customer_repository.dart';
 
 class CustomerAccountSection extends StatefulWidget {
   const CustomerAccountSection({
@@ -167,10 +168,19 @@ class _CustomerAccountSectionState extends State<CustomerAccountSection> {
       _error = null;
     });
     try {
-      await _api.customerAccountAction(
+      final result = await _api.customerAccountAction(
         widget.businessId,
         widget.customerId,
         'delete_customer',
+      );
+      final acknowledgement = result['archived'];
+      if (result['ok'] != true ||
+          (acknowledgement != true &&
+              (acknowledgement is! Map || acknowledgement['archived'] != true))) {
+        throw StateError('The server did not confirm the customer archive.');
+      }
+      await LocalCustomerRepository().recordAcknowledgedArchive(
+        widget.businessId, widget.customerId,
       );
       if (mounted) widget.onDeleted?.call();
     } catch (error) {
