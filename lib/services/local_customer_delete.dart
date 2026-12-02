@@ -6,12 +6,15 @@ import '../local/briskers_local_database.dart';
 import 'appointment_sync_service.dart';
 import 'local_customer_vehicle_identity.dart';
 import 'local_owner_authorization.dart';
+import 'local_document_detail_cache.dart';
+import 'offline_document_draft_service.dart';
 import 'sync_replay_fence.dart';
 
 enum LocalCustomerDeleteGroup {
   profile('Customer profile'),
   vehicles('Vehicles'),
-  appointments('Appointments');
+  appointments('Appointments'),
+  estimates('Draft estimates');
 
   const LocalCustomerDeleteGroup(this.label);
   final String label;
@@ -22,6 +25,8 @@ class LocalCustomerDeletePreview {
     this.customerId,
     this._vehicles,
     this._appointments,
+    this._estimates,
+    this._estimateVehicles,
     this._queue,
     this._snapshot,
   );
@@ -29,6 +34,8 @@ class LocalCustomerDeletePreview {
   final String customerId;
   final List<QueryRow> _vehicles;
   final List<QueryRow> _appointments;
+  final List<QueryRow> _estimates;
+  final Set<String> _estimateVehicles;
   final List<QueryRow> _queue;
   final String _snapshot;
 
@@ -37,6 +44,7 @@ class LocalCustomerDeletePreview {
     if (_vehicles.isNotEmpty) LocalCustomerDeleteGroup.vehicles: _vehicles.length,
     if (_appointments.isNotEmpty)
       LocalCustomerDeleteGroup.appointments: _appointments.length,
+    if (_estimates.isNotEmpty) LocalCustomerDeleteGroup.estimates: _estimates.length,
   };
 
   String? selectionError(Set<LocalCustomerDeleteGroup> selection) {
@@ -46,12 +54,17 @@ class LocalCustomerDeletePreview {
     }
     if (selection.contains(LocalCustomerDeleteGroup.profile) &&
         !selection.containsAll(counts.keys)) {
-      return 'Select the linked vehicles and appointments to delete the customer profile.';
+      return 'Select all linked records to delete the customer profile.';
     }
     if (selection.contains(LocalCustomerDeleteGroup.vehicles) &&
         !selection.contains(LocalCustomerDeleteGroup.appointments) &&
         _appointments.any((row) => row.data['vehicle_id'] != null)) {
       return 'Select Appointments too. A saved appointment uses one of these vehicles.';
+    }
+    if (selection.contains(LocalCustomerDeleteGroup.vehicles) &&
+        !selection.contains(LocalCustomerDeleteGroup.estimates) &&
+        _estimateVehicles.isNotEmpty) {
+      return 'Select Draft estimates too. A saved estimate uses one of these vehicles.';
     }
     return null;
   }
@@ -81,6 +94,14 @@ class LocalCustomerDelete {
       final error = current.selectionError(selected);
       if (error != null) throw StateError(error);
 
+      if (selected.contains(LocalCustomerDeleteGroup.estimates)) {
+        final drafts = OfflineDocumentDraftService(database: _db);
+        for (final row in current._estimates) {
+          await drafts.cancelNeverSyncedStandaloneEstimate(
+            businessId, row.read<String>('id'),
+          );
+        }
+      }
       final removeIds = <String>{};
       if (selected.contains(LocalCustomerDeleteGroup.appointments)) {
         for (final row in current._appointments) {
@@ -168,11 +189,33 @@ class LocalCustomerDelete {
       relatedIds,
     );
     final documents = await _query(
-      'SELECT 1 FROM local_documents WHERE business_id=? AND customer_id=? LIMIT 1',
+      'SELECT * FROM local_documents WHERE business_id=? AND customer_id=? ORDER BY id',
       [businessId, customerId],
     );
-    if (documents.isNotEmpty || jobs.isNotEmpty) {
-      throw StateError('Linked jobs or documents require customer deletion with history.');
+    if (jobs.isNotEmpty || documents.any((row) =>
+        !row.read<String>('id').startsWith('local-estimate-') ||
+        row.data['kind'] != 'estimate' ||
+        row.data['status'] != 'draft' ||
+        row.data['sync_state'] != 'pending' ||
+        row.data['converted'] != 0 ||
+        row.data['job_id'] != null)) {
+      throw StateError('Linked jobs, invoices, or synchronized estimates require customer deletion with history.');
+    }
+    final estimateVehicles = <String>{};
+    final draftDetails = <Map<String, dynamic>>[];
+    for (final document in documents) {
+      final id = document.read<String>('id');
+      final detail = await LocalDocumentDetailCache(database: _db).load(businessId, id);
+      if (detail == null || detail['_server_document_id'] != null ||
+          detail['converted'] == true || detail['customer_id'] != customerId ||
+          detail['job_id'] != null || detail['converted_invoice_id'] != null) {
+        throw StateError('A draft estimate has incomplete or linked history.');
+      }
+      final vehicleId = detail['vehicle_id'];
+      if (vehicleId is String && vehicleIds.contains(vehicleId)) {
+        estimateVehicles.add(vehicleId);
+      }
+      draftDetails.add(detail);
     }
 
     final appointments = await _query(
@@ -182,6 +225,7 @@ class LocalCustomerDelete {
     final expected = <String, String>{
       customerId: 'customer_create',
       for (final id in vehicleIds) id: 'vehicle_create',
+      for (final row in documents) row.read<String>('id'): 'document_draft_create',
     };
     for (final appointment in appointments) {
       final id = appointment.read<String>('id');
@@ -219,8 +263,13 @@ class LocalCustomerDelete {
         'SELECT 1 FROM local_job_recovery_receipts WHERE business_id=? AND outbox_id=? LIMIT 1',
         variables: [Variable(businessId), Variable(queueId)],
       ).get()).isNotEmpty;
+      final operation = switch (expected[id]) {
+        'vehicle_create' => 'update',
+        'document_draft_create' => 'create_estimate',
+        _ => 'create',
+      };
       if (expected[id] != row.data['entity_type'] || !found.add(id) ||
-          row.data['operation'] != (expected[id] == 'vehicle_create' ? 'update' : 'create') || row.data['state'] != 'pending' ||
+          row.data['operation'] != operation || row.data['state'] != 'pending' ||
           row.data['attempt_count'] != 0 || row.data['last_attempt_at'] != null ||
           fences.isNotEmpty || hasReceipt) {
         throw StateError('A linked operation has been edited, sent, or needs sync review.');
@@ -232,9 +281,12 @@ class LocalCustomerDelete {
     }
     _grant.assertValid(businessId, _grant.actorId);
     return LocalCustomerDeletePreview._(
-      customerId, vehicles, appointments, related,
-      jsonEncode([customers, vehicles, appointments, related]
-        .map((rows) => rows.map((row) => row.data).toList()).toList()),
+      customerId, vehicles, appointments, documents, estimateVehicles, related,
+      jsonEncode([
+        for (final rows in [customers, vehicles, appointments, documents, related])
+          rows.map((row) => row.data).toList(),
+        draftDetails,
+      ]),
     );
   }
 

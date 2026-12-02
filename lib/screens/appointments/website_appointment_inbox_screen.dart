@@ -135,10 +135,12 @@ class _WebsiteAppointmentInboxScreenState
           WebsiteRequestSave(widget.inbox.businessId, request),
           action: 'Save draft estimate',
           write: (customer, name, vehicle, label) async {
-            await _appointmentSync.recordWebsiteBooking(widget.inbox.businessId, operationId);
-            await OfflineDocumentDraftService().createStandaloneEstimate(
+            final estimateId = await OfflineDocumentDraftService().createStandaloneEstimate(
               widget.inbox.businessId, customerId: customer, customerName: name,
               vehicleId: vehicle, vehicleLabel: label, initialMemo: request.serviceNeeded,
+            );
+            await _appointmentSync.recordWebsiteEstimate(
+              widget.inbox.businessId, operationId, estimateId,
             );
           },
         );

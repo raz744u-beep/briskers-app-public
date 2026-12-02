@@ -292,13 +292,49 @@ class AppointmentSyncService {
     )
   ''');
 
-  Future<void> recordWebsiteBooking(String businessId, String operationId) async {
+  Future<void> _ensureWebsiteEstimateLinks() => _database.customStatement('''
+    CREATE TABLE IF NOT EXISTS local_website_estimate_bookings (
+      business_id TEXT NOT NULL,
+      estimate_id TEXT NOT NULL,
+      operation_id TEXT NOT NULL,
+      PRIMARY KEY (business_id, estimate_id),
+      UNIQUE (business_id, operation_id)
+    )
+  ''');
+
+  Future<void> recordWebsiteEstimate(
+    String businessId,
+    String operationId,
+    String estimateId,
+  ) => _database.transaction(() async {
     await _ensureWebsiteBookings();
+    await _ensureWebsiteEstimateLinks();
     await _database.customStatement(
       'INSERT INTO local_website_bookings (business_id, operation_id) VALUES (?, ?)',
       [businessId, operationId],
     );
-  }
+    await _database.customStatement(
+      'INSERT INTO local_website_estimate_bookings (business_id, estimate_id, operation_id) VALUES (?, ?, ?)',
+      [businessId, estimateId, operationId],
+    );
+  });
+
+  Future<void> releaseUnsentWebsiteEstimate(
+    String businessId,
+    String estimateId,
+  ) => _database.transaction(() async {
+    await _ensureWebsiteBookings();
+    await _ensureWebsiteEstimateLinks();
+    await _database.customStatement(
+      'DELETE FROM local_website_bookings WHERE business_id=? AND operation_id IN '
+      '(SELECT operation_id FROM local_website_estimate_bookings WHERE business_id=? AND estimate_id=?)',
+      [businessId, businessId, estimateId],
+    );
+    await _database.customStatement(
+      'DELETE FROM local_website_estimate_bookings WHERE business_id=? AND estimate_id=?',
+      [businessId, estimateId],
+    );
+  });
 
   Future<bool> hasWebsiteBooking(String businessId, String operationId) async {
     await _ensureWebsiteBookings();

@@ -1,3 +1,4 @@
+import 'appointment_sync_service.dart';
 import 'invoice_labor_work_summary.dart';
 import 'local_repair_groups.dart';
 import 'local_warranty_companies.dart';
@@ -860,6 +861,8 @@ class OfflineDocumentDraftService {
       await LocalNumberAllocator(_database).release(businessId, 'estimate',
         estimateId, previousNumber: estimate.data['document_number']);
       await _documents.recordEstimateDeleted(businessId, estimateId);
+      await AppointmentSyncService(database: _database)
+          .releaseUnsentWebsiteEstimate(businessId, estimateId);
     });
   }
 

@@ -3,11 +3,14 @@ import 'dart:io';
 import 'package:briskers_app/local/briskers_local_database.dart';
 import 'package:briskers_app/services/appointment_sync_service.dart';
 import 'package:briskers_app/services/local_customer_delete.dart';
+import 'package:briskers_app/services/local_document_detail_cache.dart';
 import 'package:briskers_app/services/local_owner_authorization.dart';
 import 'package:briskers_app/services/offline_customer_vehicle_admin_service.dart';
+import 'package:briskers_app/services/offline_document_draft_service.dart';
 import 'package:briskers_app/services/sync_replay_fence.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 const _business = 'synthetic-shop';
 const _request = 'synthetic-web-request';
@@ -50,6 +53,7 @@ Future<String> _seed(BriskersLocalDatabase db) async {
 }
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   test('select all cancels an unsent website booking and survives restart', () async {
     final directory = await Directory.systemTemp.createTemp('briskers-customer-delete-');
     final file = File('${directory.path}/test.sqlite');
@@ -97,6 +101,38 @@ void main() {
     } finally {
       await db.close();
       await directory.delete(recursive: true);
+    }
+  });
+
+  test('deleting an unsent website estimate releases its request marker', () async {
+    SharedPreferences.setMockInitialValues({});
+    final db = BriskersLocalDatabase(NativeDatabase.memory());
+    try {
+      final customer = await _seed(db);
+      final vehicle = await db.customSelect('SELECT id FROM local_vehicles').getSingle();
+      final drafts = OfflineDocumentDraftService(database: db);
+      final estimate = await drafts.createStandaloneEstimate(
+        _business, customerId: customer, customerName: 'Synthetic customer',
+        vehicleId: vehicle.read<String>('id'),
+      );
+      final appointments = AppointmentSyncService(database: db);
+      await appointments.recordWebsiteEstimate(_business, 'synthetic-estimate-request', estimate);
+      final service = LocalCustomerDelete(db, await _authority().authorizeLocal(_business));
+      final preview = await service.preview(_business, customer);
+
+      expect(preview.counts[LocalCustomerDeleteGroup.estimates], 1);
+      expect(preview.selectionError({
+        LocalCustomerDeleteGroup.vehicles,
+        LocalCustomerDeleteGroup.appointments,
+      }), isNotNull);
+      await service.confirm(_business, preview, {LocalCustomerDeleteGroup.estimates});
+      expect(await appointments.hasWebsiteBooking(_business, 'synthetic-estimate-request'), isFalse);
+      expect(await appointments.hasWebsiteBooking(_business, _request), isTrue);
+      expect(await LocalDocumentDetailCache(database: db).load(_business, estimate), isNull);
+      expect(await db.customSelect('SELECT id FROM local_documents').get(), isEmpty);
+      expect(await db.customSelect('SELECT id FROM local_customers').get(), hasLength(1));
+    } finally {
+      await db.close();
     }
   });
 
