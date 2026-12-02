@@ -55,7 +55,8 @@ void main() {
     expect(reconciliationGuard, greaterThanOrEqualTo(0));
     expect(serverEdit, greaterThan(reconciliationGuard));
     expect(edit, contains('queueServerPendingEdit('));
-    expect(screen, contains("label: 'Waiting to sync'"));
+    expect(screen, contains("final waitingToSync = _detail?['_local_pending_payment'] == true;"));
+    expect(screen, contains("if (waitingToSync) 'Waiting to sync'"));
     expect(screen, contains('paymentPendingLabel: _warrantyPaymentProcessed(pendingOnly: true)'));
     final panel = File('lib/screens/jobs/invoice_warranty_panel.dart').readAsStringSync();
     expect(panel, contains("widget.paymentPendingLabel ?? (widget.paymentProcessed"));

@@ -7,6 +7,7 @@ import 'appointment_sync_service.dart';
 import 'local_customer_vehicle_identity.dart';
 import 'local_owner_authorization.dart';
 import 'local_document_detail_cache.dart';
+import 'local_document_sql_store.dart';
 import 'offline_document_draft_service.dart';
 import 'sync_replay_fence.dart';
 
@@ -184,6 +185,30 @@ class LocalCustomerDelete {
     final vehicleFilter = vehicleIds.isEmpty
         ? '' : " OR vehicle_id IN (${List.filled(vehicleIds.length, '?').join(',')})";
     final relatedIds = [businessId, customerId, ...vehicleIds];
+    if (vehicleIds.isNotEmpty) {
+      final vehicleParameters = List.filled(vehicleIds.length, '?').join(',');
+      final findings = await _query(
+        'SELECT 1 FROM local_findings WHERE business_id=? '
+        'AND vehicle_id IN ($vehicleParameters) LIMIT 1',
+        [businessId, ...vehicleIds],
+      );
+      if (findings.isNotEmpty) {
+        throw StateError('A vehicle has saved findings that require separate review.');
+      }
+      await LocalDocumentSqlStore.ensure(_db);
+      final cachePrefix = LocalDocumentDetailCache.key(businessId, '');
+      final otherDocuments = await _query(
+        "SELECT 1 FROM local_document_details WHERE substr(cache_key,1,length(?))=? "
+        "AND CASE WHEN json_valid(payload_json) THEN "
+        "json_extract(payload_json,'\$.vehicle_id') IN ($vehicleParameters) "
+        "AND json_extract(payload_json,'\$.customer_id') IS NOT ? "
+        "ELSE 0 END LIMIT 1",
+        [cachePrefix, cachePrefix, ...vehicleIds, customerId],
+      );
+      if (otherDocuments.isNotEmpty) {
+        throw StateError('A vehicle is linked to another customer document.');
+      }
+    }
     final jobs = await _query(
       'SELECT 1 FROM local_jobs WHERE business_id=? AND (customer_id=?$vehicleFilter) LIMIT 1',
       relatedIds,
@@ -269,6 +294,7 @@ class LocalCustomerDelete {
         _ => 'create',
       };
       if (expected[id] != row.data['entity_type'] || !found.add(id) ||
+          payload is! Map || (id != customerId && payload['customer_id'] != customerId) ||
           row.data['operation'] != operation || row.data['state'] != 'pending' ||
           row.data['attempt_count'] != 0 || row.data['last_attempt_at'] != null ||
           fences.isNotEmpty || hasReceipt) {

@@ -136,6 +136,29 @@ void main() {
     }
   });
 
+  test('a standalone vehicle finding prevents orphaning it', () async {
+    final db = BriskersLocalDatabase(NativeDatabase.memory());
+    try {
+      final customer = await _seed(db);
+      final vehicle = await db.customSelect('SELECT id FROM local_vehicles').getSingle();
+      final service = LocalCustomerDelete(db, await _authority().authorizeLocal(_business));
+      final preview = await service.preview(_business, customer);
+      await db.customStatement(
+        "INSERT INTO local_findings(id,business_id,vehicle_id,body,status) VALUES(?,?,?,?,'open')",
+        ['synthetic-finding', _business, vehicle.read<String>('id'), 'Synthetic finding'],
+      );
+      await expectLater(
+        service.confirm(_business, preview, preview.counts.keys.toSet()),
+        throwsStateError,
+      );
+      expect(await db.customSelect('SELECT id FROM local_findings').get(), hasLength(1));
+      expect(await db.customSelect('SELECT id FROM local_vehicles').get(), hasLength(1));
+      expect(await db.customSelect('SELECT id FROM sync_outbox').get(), hasLength(3));
+    } finally {
+      await db.close();
+    }
+  });
+
   test('changed preview and attempted upload preserve the entire local graph', () async {
     final db = BriskersLocalDatabase(NativeDatabase.memory());
     try {

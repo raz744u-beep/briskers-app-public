@@ -22,7 +22,10 @@ void main() {
     expect(finalize, contains('OfflineInvoiceFinalization().finalizeLocally('));
     expect(finalize, isNot(contains('finalizePendingInvoicePayment(')));
     expect(source, contains('final showSeparateFinalization = widget.isOwner &&'));
-    expect(source, contains('if (showSeparateFinalization) ...['));
+    expect(
+      source,
+      contains('if (showSeparateFinalization && pendingPaid > 0.005 && !invoice.isClosed)'),
+    );
     final completionStart = source.indexOf('Future<void> _offerCompleteJobAfterPaymentEntry()');
     final completion = source.substring(completionStart, start);
     expect(completion, contains('reviewJobCompletion('));
