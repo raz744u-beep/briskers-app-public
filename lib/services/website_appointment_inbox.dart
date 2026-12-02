@@ -53,14 +53,17 @@ class WebsiteAppointmentInbox {
     }
 
     // Only this opt-in inbox read bypasses the regular shop sync mode.
-    final rows = await _client
-        .from('briskers_website_appointment_requests')
-        .select('gmail_message_id, booking_operation_id, received_at, request')
-        .eq('business_id', businessId)
-        .order('received_at', ascending: false)
-        .order('gmail_message_id', ascending: false)
-        .limit(100)
-        .timeout(const Duration(seconds: 15));
+    final rows = await websiteAppointmentRequest(
+      WebsiteAppointmentRequestType.inbox,
+      () => _client
+          .from('briskers_website_appointment_requests')
+          .select('gmail_message_id, booking_operation_id, received_at, request')
+          .eq('business_id', businessId)
+          .order('received_at', ascending: false)
+          .order('gmail_message_id', ascending: false)
+          .limit(100)
+          .timeout(const Duration(seconds: 15)),
+    );
 
     if (_client.auth.currentUser?.id != userId || !await isEnabled()) {
       return [];

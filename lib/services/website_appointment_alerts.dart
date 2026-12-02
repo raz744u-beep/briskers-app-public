@@ -16,10 +16,20 @@ class WebsiteAppointmentAlerts {
   static const _table = 'briskers_website_appointment_alert_devices';
   String get _key => 'website_appointment_alert_device_${businessId}_$userId';
 
-  static Future<bool> available() => _initialization ??= _initialize();
+  static bool get supportedPlatform =>
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+
+  static Future<bool> available() async {
+    if (!supportedPlatform) return false;
+    final initialization = _initialization ??= _initialize();
+    final ready = await initialization;
+    if (!ready && identical(_initialization, initialization)) {
+      _initialization = null;
+    }
+    return ready;
+  }
 
   static Future<bool> _initialize() async {
-    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return false;
     try {
       await Firebase.initializeApp();
       return true;
@@ -39,15 +49,15 @@ class WebsiteAppointmentAlerts {
     if (supabase.auth.currentUser?.id != userId) {
       throw StateError('The signed-in account changed.');
     }
-    await supabase
-        .from(_table)
-        .upsert({
-          'device_id': deviceId,
-          'business_id': businessId,
-          'user_id': userId,
-          'registration_token': token,
-        })
-        .timeout(const Duration(seconds: 10));
+    await websiteAppointmentRequest(
+      WebsiteAppointmentRequestType.registerDevice,
+      () => supabase.from(_table).upsert({
+        'device_id': deviceId,
+        'business_id': businessId,
+        'user_id': userId,
+        'registration_token': token,
+      }).timeout(const Duration(seconds: 10)),
+    );
   }
 
   Future<bool> enable() async {

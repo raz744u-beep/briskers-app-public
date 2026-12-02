@@ -90,6 +90,42 @@ void main() {
     expect(mode.forceOffline, isTrue);
   });
 
+  test('website opt-in permits only the matching inbox or alert operation', () async {
+    final calls = <String>[];
+    final client = BriskersSupabaseHttpClient(MockClient((request) async {
+      calls.add(request.method);
+      return http.Response('[]', 200);
+    }));
+    addTearDown(client.close);
+    await mode.setMode(BriskersConnectionMode.offline);
+    final inbox = Uri.parse(
+      '$supabaseUrl/rest/v1/briskers_website_appointment_requests',
+    );
+    final devices = Uri.parse(
+      '$supabaseUrl/rest/v1/briskers_website_appointment_alert_devices',
+    );
+    final denied = throwsA(isA<http.ClientException>());
+
+    await expectLater(client.get(inbox), denied);
+    await websiteAppointmentRequest(WebsiteAppointmentRequestType.inbox, () async {
+      await expectLater(client.post(inbox), denied);
+      await expectLater(client.get(devices), denied);
+      await expectLater(client.get(inbox.replace(host: 'example.com')), denied);
+      await client.get(inbox);
+    });
+    await websiteAppointmentRequest(
+      WebsiteAppointmentRequestType.registerDevice,
+      () => client.post(devices),
+    );
+    await websiteAppointmentRequest(
+      WebsiteAppointmentRequestType.removeDevice,
+      () => client.delete(devices),
+    );
+    await expectLater(client.post(devices), denied);
+    expect(calls, ['GET', 'POST', 'DELETE']);
+    expect(mode.forceOffline, isTrue);
+  });
+
   test(
     'worker checks persisted changes even with a stale isolate mode',
     () async {

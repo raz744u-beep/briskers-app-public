@@ -143,6 +143,10 @@ class _WebsiteAppointmentInboxScreenState
               title: Text(tr('websiteAppointmentAlerts')),
               value: _alertsEnabled,
               onChanged: _busy ? null : _setAlerts,
+            )
+          else if (_enabled && !_busy && WebsiteAppointmentAlerts.supportedPlatform)
+            ListTile(
+              title: Text(tr('websiteAlertsInitializationFailed')),
             ),
           if (_busy) const LinearProgressIndicator(),
           if (_errorKey case final key?) ListTile(title: Text(tr(key))),

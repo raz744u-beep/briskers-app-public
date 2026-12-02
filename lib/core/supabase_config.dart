@@ -34,6 +34,25 @@ Future<T> explicitSupabaseRead<T>(String rpc, Future<T> Function() read) {
   return runZoned(read, zoneValues: {_explicitRead: rpc});
 }
 
+enum WebsiteAppointmentRequestType {
+  inbox('GET', '/rest/v1/briskers_website_appointment_requests'),
+  registerDevice('POST', '/rest/v1/briskers_website_appointment_alert_devices'),
+  removeDevice('DELETE', '/rest/v1/briskers_website_appointment_alert_devices');
+
+  const WebsiteAppointmentRequestType(this.method, this.path);
+  final String method;
+  final String path;
+}
+
+final _websiteAppointmentRequest = Object();
+
+/// Preserve Force Offline for shop sync while allowing the opted-in inbox
+/// and the phone's own push registration to use their dedicated endpoints.
+Future<T> websiteAppointmentRequest<T>(
+  WebsiteAppointmentRequestType request,
+  Future<T> Function() send,
+) => runZoned(send, zoneValues: {_websiteAppointmentRequest: request});
+
 class BriskersSupabaseHttpClient extends http.BaseClient {
   BriskersSupabaseHttpClient(this._client, {this.readPersistedMode = false});
   final http.Client _client;
@@ -46,18 +65,22 @@ class BriskersSupabaseHttpClient extends http.BaseClient {
         ? await mode.offlineForBackgroundRequest()
         : mode.forceOffline) {
       final rpc = Zone.current[_explicitRead];
+      final website = Zone.current[_websiteAppointmentRequest];
+      final isWebsiteRequest = website is WebsiteAppointmentRequestType &&
+          request.method == website.method && request.url.path == website.path;
       // The SDK renews an expired access token before sending the RPC.
       // This one grant does not allow sign-in, other RPCs, or outbox writes.
-      final historySessionRefresh = _financialHistoryRpcs.contains(rpc) &&
+      final sessionRefresh = (_financialHistoryRpcs.contains(rpc) ||
+              website is WebsiteAppointmentRequestType) &&
+          request.method == 'POST' &&
           request.url.path == '/auth/v1/token' &&
           request.url.query == 'grant_type=refresh_token';
-      final requestedRead = rpc is String &&
+      final requestedRead = rpc is String && request.method == 'POST' &&
           request.url.path == '/rest/v1/rpc/$rpc';
       if (readPersistedMode ||
-          request.method != 'POST' ||
           request.url.scheme != 'https' ||
           request.url.origin != supabaseUrl ||
-          (!requestedRead && !historySessionRefresh)) {
+          (!requestedRead && !sessionRefresh && !isWebsiteRequest)) {
         throw http.ClientException(
           'Supabase access is paused in Force Offline.',
         );
