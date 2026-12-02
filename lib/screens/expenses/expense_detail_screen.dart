@@ -1656,12 +1656,26 @@ class _ExpenseDetailScreenState extends State<ExpenseDetailScreen>
     return '$label · $status';
   }
 
+  bool _isRecurringOccurrence(Map<String, dynamic>? detail) {
+    bool hasOccurrence(Map<String, dynamic>? row) =>
+        row != null &&
+        LocalFinancialCache.matchesTransaction(row, widget.businessId, widget.transactionId) &&
+        (row['recurring_engine_owned'] == true ||
+            ((row['recurring_rule_id']?.toString().isNotEmpty ?? false) &&
+                (row['recurring_occurrence_date']?.toString().isNotEmpty ?? false)));
+
+    return widget.transactionId.startsWith('local-recurring-') ||
+        hasOccurrence(detail) ||
+        hasOccurrence(widget.cachedDetail);
+  }
+
   Future<void> _manageRecurring() async {
     final detail = _detail;
     if (detail == null ||
         detail['editable'] != true ||
         _busy ||
-        !widget.allowRecurring) {
+        !widget.allowRecurring ||
+        (_isRecurringOccurrence(detail) && !widget.canDeleteTransaction)) {
       return;
     }
     if (widget.canDeleteTransaction ||
@@ -1897,6 +1911,7 @@ class _ExpenseDetailScreenState extends State<ExpenseDetailScreen>
     final recurringRule = recurring is Map
         ? Map<String, dynamic>.from(recurring)
         : null;
+    final recurringOccurrence = _isRecurringOccurrence(detail);
     final mayManageRecurring =
         widget.allowRecurring &&
         editable &&
@@ -2061,7 +2076,22 @@ class _ExpenseDetailScreenState extends State<ExpenseDetailScreen>
           if (jobNumber.isNotEmpty) _DetailRow(label: 'Job', value: jobNumber),
           if (documentNumber.isNotEmpty)
             _DetailRow(label: 'Invoice', value: documentNumber),
-          if (mayManageRecurring)
+          if (widget.allowRecurring && recurringOccurrence)
+            Card(
+              margin: const EdgeInsets.only(top: 12),
+              child: ListTile(
+                leading: const Icon(Icons.event_repeat_outlined),
+                title: const Text('Recurring transaction'),
+                subtitle: const Text('Created by a recurring schedule'),
+                trailing: mayManageRecurring && widget.canDeleteTransaction
+                    ? TextButton(
+                        onPressed: _manageRecurring,
+                        child: const Text('Manage schedule'),
+                      )
+                    : null,
+              ),
+            )
+          else if (mayManageRecurring)
             Card(
               margin: const EdgeInsets.only(top: 12),
               child: ListTile(
