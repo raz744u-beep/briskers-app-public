@@ -31,9 +31,12 @@ class NewVehicleScreen extends StatefulWidget {
 }
 
 class _NewVehicleScreenState extends State<NewVehicleScreen> {
+  static const _customYearOption = 'custom';
+
   final OfflineCustomerVehicleAdminService _offlineAdmin =
       OfflineCustomerVehicleAdminService();
 
+  final _customYear = TextEditingController();
   final _model = TextEditingController();
   final _vin = TextEditingController();
   final _plate = TextEditingController();
@@ -41,6 +44,7 @@ class _NewVehicleScreenState extends State<NewVehicleScreen> {
   final _color = TextEditingController();
   final _keyPassword = TextEditingController();
 
+  late final List<int> _yearOptions;
   String _year = '';
   String? _make;
   String? _licenseState;
@@ -50,9 +54,19 @@ class _NewVehicleScreenState extends State<NewVehicleScreen> {
   @override
   void initState() {
     super.initState();
+    _yearOptions = vehicleModelYears(DateTime.now());
     final vehicle = widget.vehicle ?? widget.initialVehicle;
     if (vehicle != null) {
-      _year = vehicle['year']?.toString().trim() ?? '';
+      final existingYear = vehicle['year']?.toString().trim() ?? '';
+      if (existingYear.isNotEmpty) {
+        final parsedYear = int.tryParse(existingYear);
+        if (parsedYear != null && _yearOptions.contains(parsedYear)) {
+          _year = '$parsedYear';
+        } else {
+          _year = _customYearOption;
+          _customYear.text = existingYear;
+        }
+      }
       _model.text = vehicle['model']?.toString() ?? '';
       _vin.text = vehicle['vin']?.toString() ?? '';
       _plate.text = vehicle['license_plate']?.toString() ?? '';
@@ -74,6 +88,7 @@ class _NewVehicleScreenState extends State<NewVehicleScreen> {
 
   @override
   void dispose() {
+    _customYear.dispose();
     _model.dispose();
     _vin.dispose();
     _plate.dispose();
@@ -102,8 +117,11 @@ class _NewVehicleScreenState extends State<NewVehicleScreen> {
       return;
     }
 
-    final year = int.tryParse(_year);
-    if (_year.isNotEmpty && year == null) {
+    final customYearSelected = _year == _customYearOption;
+    final year = int.tryParse(
+      customYearSelected ? _customYear.text.trim() : _year,
+    );
+    if (customYearSelected && (year == null || year < 1 || year > 9999)) {
       setState(() => _error = 'Enter a valid vehicle year.');
       return;
     }
@@ -181,14 +199,6 @@ class _NewVehicleScreenState extends State<NewVehicleScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final years = vehicleModelYears(DateTime.now()).map((year) => '$year');
-    final originalVehicle = widget.vehicle ?? widget.initialVehicle;
-    final originalYear = originalVehicle?['year']?.toString().trim() ?? '';
-    final yearOptions = [
-      ...years,
-      if (originalYear.isNotEmpty && !years.contains(originalYear))
-        originalYear,
-    ];
     return Scaffold(
       appBar: AppBar(
         title: Text(widget.isEditing ? 'Edit vehicle' : 'Add vehicle'),
@@ -207,9 +217,13 @@ class _NewVehicleScreenState extends State<NewVehicleScreen> {
                   isExpanded: true,
                   decoration: const InputDecoration(labelText: 'Year'),
                   items: [
-                    for (final year in yearOptions)
-                      DropdownMenuItem(value: year, child: Text(year)),
                     const DropdownMenuItem(value: '', child: Text('None')),
+                    for (final year in _yearOptions)
+                      DropdownMenuItem(value: '$year', child: Text('$year')),
+                    const DropdownMenuItem(
+                      value: _customYearOption,
+                      child: Text('Custom…'),
+                    ),
                   ],
                   onChanged: _busy
                       ? null
@@ -235,6 +249,19 @@ class _NewVehicleScreenState extends State<NewVehicleScreen> {
               ),
             ],
           ),
+          if (_year == _customYearOption) ...[
+            const SizedBox(height: 12),
+            TextField(
+              controller: _customYear,
+              enabled: !_busy,
+              keyboardType: TextInputType.number,
+              inputFormatters: [
+                FilteringTextInputFormatter.digitsOnly,
+                LengthLimitingTextInputFormatter(4),
+              ],
+              decoration: const InputDecoration(labelText: 'Custom year'),
+            ),
+          ],
           const SizedBox(height: 12),
           TextField(
             inputFormatters: const [FirstLetterCapitalizationFormatter()],
