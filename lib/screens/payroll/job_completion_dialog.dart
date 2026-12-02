@@ -97,11 +97,12 @@ class _JobCompletionDialogState extends State<_JobCompletionDialog> {
         widget.repository,
         _review.plan.job,
       );
-      if (mounted)
+      if (mounted) {
         setState(() {
           _review = review;
           _readFailed = false;
         });
+      }
     } catch (_) {
       if (mounted) setState(() => _readFailed = true);
     } finally {

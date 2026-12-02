@@ -261,7 +261,9 @@ class _OwnerPayrollScreenState extends State<OwnerPayrollScreen> with WidgetsBin
       if (_canView) await _load();
       final initialTaskId = widget.initialTaskId;
       if (!mounted || !_canView || initialTaskId == null ||
-          _didOpenInitialTask || ModalRoute.of(context)?.isCurrent != true) return;
+          _didOpenInitialTask || ModalRoute.of(context)?.isCurrent != true) {
+        return;
+      }
       _didOpenInitialTask = true;
       try {
         await _openTaskDetails({'line_id': initialTaskId}, false);

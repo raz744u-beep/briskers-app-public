@@ -21,9 +21,12 @@ void main() {
     expect(finalize, contains('if (!widget.isOwner || _startingFinalization) return;'));
     expect(finalize, contains('OfflineInvoiceFinalization().finalizeLocally('));
     expect(finalize, isNot(contains('finalizePendingInvoicePayment(')));
-    expect(source, contains('if (widget.isOwner) ...['));
-    expect(source, contains('Future<void> _offerCompleteJobAfterPaymentEntry()'));
-    expect(source, contains('This does not finalize the '));
+    expect(source, contains('final showSeparateFinalization = widget.isOwner &&'));
+    expect(source, contains('if (showSeparateFinalization) ...['));
+    final completionStart = source.indexOf('Future<void> _offerCompleteJobAfterPaymentEntry()');
+    final completion = source.substring(completionStart, start);
+    expect(completion, contains('reviewJobCompletion('));
+    expect(completion, isNot(contains('finalizeLocally(')));
   });
 
   test('local note projections protect refresh, PDF and stale signatures', () {

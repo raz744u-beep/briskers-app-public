@@ -96,7 +96,9 @@ void main() {
     expect(taskStatusListener,contains('event.businessId!=widget.businessId || event.jobId!=_jobId'));
     expect(taskStatusListener.indexOf('++_loadEpoch;'),lessThan(taskStatusListener.indexOf('unawaited(_load())')));
     expect(detail, contains("setState(() => _busy = false);"));
-    expect(detail, contains('await _offlineJobAdmin.queueStatus('));
+    expect(detail, contains('Future<void> saveStatus() => _offlineJobAdmin.queueStatus('));
+    expect(detail, contains('await saveStatus();'));
+    expect(detail, contains('await complete(saveStatus);'));
     expect(detail, contains('unawaited(() async {'));
     expect(detail, contains('bool get _canEditVehicleLocally'));
     expect(detail, contains("_job?['_local_snapshot'] == true"));

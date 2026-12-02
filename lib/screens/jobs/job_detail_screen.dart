@@ -1889,7 +1889,7 @@ class _JobDetailScreenState extends State<JobDetailScreen>
         break;
       }
     }
-    if (selectedStatus == null) return;
+    if (selectedStatus == null || !mounted) return;
 
     ApplyJobCompletion? complete;
     if (const {'completed', 'closed'}.contains(code)) {

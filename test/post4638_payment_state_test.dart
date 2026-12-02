@@ -11,6 +11,7 @@ import 'package:briskers_app/local/local_database_provider.dart';
 import 'package:briskers_app/screens/jobs/job_document_screen.dart';
 import 'package:briskers_app/services/local_document_detail_cache.dart';
 import 'package:briskers_app/services/invoice_payment_feed.dart';
+import 'package:briskers_app/services/invoice_closing_preferences.dart';
 import 'package:briskers_app/services/offline_invoice_finalization.dart';
 
 Map<String,dynamic> fixture(String id,List<num> amounts) => {
@@ -103,6 +104,7 @@ void main() {
       ],
     };
     await LocalDocumentDetailCache(database: db).save('shop', '6357', saved);
+    await const InvoiceClosingPreferences('shop').save(true);
     await tester.pumpWidget(const MaterialApp(home: JobDocumentScreen(
       businessId: 'shop', documentId: '6357', isOwner: true,
       roleCode: 'owner', initialTab: 'payment',
