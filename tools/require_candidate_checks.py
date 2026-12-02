@@ -63,7 +63,7 @@ def workflows_for_branch(branch):
 
 ALLOWED_EVENTS = {"pull_request", "workflow_dispatch"}
 PENDING_STATUSES = {"queued", "in_progress", "waiting", "pending", "requested"}
-MAX_WAIT_SECONDS = 2400
+MAX_WAIT_SECONDS = 4500
 REQUEST_TIMEOUT_SECONDS = 15
 
 
