@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../local/local_database_provider.dart';
 import '../../services/local_number_allocator.dart';
+import '../../services/verified_local_conversion_repair.dart';
 import '../../services/device_owner_authorization.dart';
 
 import '../../core/briskers_colors.dart';
@@ -38,6 +39,7 @@ class _DocumentNumberingSettingsScreenState
   Future<void> _reload() async {
     if (mounted) setState(() { _loading = true; _error = null; });
     try {
+      await VerifiedLocalConversionRepair(localDatabase).recoverReleasedNumbers(widget.businessId);
       final numbers=LocalNumberAllocator(localDatabase);
       final rows=<Map<String,dynamic>>[];
       final available = <String, List<int>>{};

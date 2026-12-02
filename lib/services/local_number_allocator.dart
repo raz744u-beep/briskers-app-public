@@ -45,12 +45,20 @@ class LocalNumberAllocator {
   Future<Map<int,Set<String>>> _used(String business, String kind,
       {List<Map<String,dynamic>>? snapshots}) async {
     final (table,column,predicate)=_table(kind);
-    final rows=await db.customSelect('SELECT id,$column AS number FROM $table '
+    final rows=await db.customSelect('SELECT id,$column AS number,sync_state,server_updated_at FROM $table '
       'WHERE business_id=?$predicate', variables:[Variable<String>(business)]).get();
+    final cancelled = kind == 'estimate'
+        ? const <String>{}
+        : await LocalNumberEvidence.cancelledNumberOwners(db, business, kind);
     final used=<int,Set<String>>{};
     for(final row in rows) {
+      final id = row.read<String>('id');
+      if (cancelled.contains(id) && row.data['sync_state'] == 'pending' &&
+          row.data['server_updated_at'] == null) {
+        continue;
+      }
       final number=_parse(row.data['number'],kind);
-      if(number!=null) (used[number] ??= <String>{}).add(row.read<String>('id'));
+      if(number!=null) (used[number] ??= <String>{}).add(id);
     }
     // A server list can omit a complete saved invoice. Its printed invoice
     // and job numbers are still occupied until an explicit local deletion.

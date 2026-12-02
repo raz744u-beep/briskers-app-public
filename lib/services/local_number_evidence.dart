@@ -9,6 +9,37 @@ import 'local_document_sql_store.dart';
 /// Number ownership survives an incomplete server index refresh. Read raw
 /// snapshots without projecting tasks, changing payments, or repairing numbers.
 class LocalNumberEvidence {
+  /// A verified, never-uploaded conversion undo retains its index for audit.
+  /// Only an explicit release adds the retired number to the reuse pool.
+  static Future<Set<String>> cancelledNumberOwners(
+    BriskersLocalDatabase db, String business, String kind,
+  ) async {
+    final tables = await db.customSelect(
+      "SELECT 1 FROM sqlite_master WHERE type='table' AND name IN "
+      "('local_job_retirement_requests','local_job_retirement_entities')",
+    ).get();
+    if (tables.length != 2) return const {};
+    final columns =
+        await db.customSelect('PRAGMA table_info(local_job_retirement_requests)').get();
+    if (!columns.any((row) => row.read<String>('name') == 'outcome_uncertain')) {
+      return const {};
+    }
+    final rows = await db.customSelect(
+      'SELECT e.entity_id FROM local_job_retirement_entities e '
+      'JOIN local_job_retirement_requests r ON r.business_id=e.business_id '
+      'AND r.job_id=e.job_id AND r.operation_id=e.operation_id '
+      "WHERE e.business_id=? AND e.entity_kind=? AND e.state='locally_cancelled' "
+      "AND r.state='locally_cancelled' AND r.attempt_count=0 AND r.outcome_uncertain=0 "
+      "AND CASE WHEN json_valid(r.snapshot_json) "
+      "THEN json_extract(r.snapshot_json,'\$.queued_conversion.operation') END='convert_estimate' "
+      "AND r.job_id='local-conversion-job-' || r.operation_id "
+      "AND e.entity_id=CASE e.entity_kind WHEN 'job' THEN r.job_id "
+      "WHEN 'invoice' THEN 'local-invoice-' || r.operation_id END",
+      variables: [Variable(business), Variable(kind)],
+    ).get();
+    return rows.map((row) => row.read<String>('entity_id')).toSet();
+  }
+
   static Future<List<Map<String, dynamic>>> documents(
     BriskersLocalDatabase db, String business, {bool numbersOnly = false,}
   ) async {

@@ -10,6 +10,7 @@ import 'local_document_sql_store.dart';
 import 'local_estimate_number.dart';
 import 'local_job_retirement.dart';
 import 'local_owner_authorization.dart';
+import 'local_number_allocator.dart';
 
 /// Repairs only the conversion matched by the Owner's local audit and the
 /// original issued estimate independently verified on the server.
@@ -26,6 +27,78 @@ class VerifiedLocalConversionRepair {
   static bool appliesTo(String business, String invoice) =>
       _fingerprint('$business:$invoice') ==
       'd58c1222f0616628c15889dd06d52ed08724b312366fa09fc84f7a688fd2b0a2';
+
+  /// Backfill the number pool for an already-undone audited conversion.
+  /// The deleted identities and audit stay in place. A visible gap alone
+  /// never authorizes a release.
+  Future<void> recoverReleasedNumbers(String business) => db.transaction(() async {
+    await LocalJobRetirement.ensureSchema(db);
+    final rows = await db.customSelect(
+      'SELECT i.entity_id AS invoice_id, r.job_id, r.operation_id '
+      'FROM local_job_retirement_requests r '
+      'JOIN local_job_retirement_entities i '
+      'ON i.business_id=r.business_id AND i.job_id=r.job_id '
+      "AND i.operation_id=r.operation_id AND i.entity_kind='invoice' "
+      'JOIN local_job_retirement_entities j '
+      'ON j.business_id=r.business_id AND j.job_id=r.job_id '
+      "AND j.operation_id=r.operation_id AND j.entity_kind='job' AND j.entity_id=r.job_id "
+      "WHERE r.business_id=? AND r.state='locally_cancelled' "
+      "AND r.attempt_count=0 AND r.outcome_uncertain=0 "
+      "AND i.state='locally_cancelled' AND j.state='locally_cancelled'",
+      variables: [Variable(business)],
+    ).get();
+    for (final row in rows) {
+      final invoice = row.read<String>('invoice_id');
+      final job = row.read<String>('job_id');
+      final operation = row.read<String>('operation_id');
+      if (!appliesTo(business, invoice) ||
+          invoice != 'local-invoice-$operation' ||
+          job != 'local-conversion-job-$operation') continue;
+      await _releaseNumbers(business, invoice, job);
+    }
+  });
+
+  Future<void> _releaseNumbers(String business, String invoice, String job) async {
+    final invoiceKey = LocalDocumentDetailCache.key(business, invoice);
+    if (!await LocalDocumentSqlStore.deleted(db, invoiceKey)) return;
+    final savedInvoice = await db.customSelect(
+      "SELECT 1 FROM local_documents WHERE business_id=? AND id=? AND job_id=? "
+      "AND kind='invoice' AND document_number='6387' AND sync_state='pending' "
+      "AND server_updated_at IS NULL",
+      variables: [Variable(business), Variable(invoice), Variable(job)],
+    ).getSingleOrNull();
+    final savedJob = await db.customSelect(
+      "SELECT 1 FROM local_jobs WHERE business_id=? AND id=? AND job_number='J-67' "
+      "AND sync_state='pending' AND server_updated_at IS NULL",
+      variables: [Variable(business), Variable(job)],
+    ).getSingleOrNull();
+    if (savedInvoice == null || savedJob == null) return;
+
+    final pending = await db.customSelect(
+      'SELECT 1 FROM sync_outbox WHERE business_id=? AND '
+      '(entity_id IN (?,?) OR instr(payload_json,?)>0 OR instr(payload_json,?)>0) LIMIT 1',
+      variables: [Variable(business), Variable(invoice), Variable(job),
+        Variable(invoice), Variable(job)],
+    ).getSingleOrNull();
+    if (pending != null) return;
+
+    // Keep the retired job and invoice immutable. The allocator ignores
+    // only exact locally cancelled identities when looking up occupied numbers.
+    final numbers = LocalNumberAllocator(db);
+    await numbers.ensureSchema();
+    for (final (kind, number, entity) in [('invoice', 6387, invoice), ('job', 67, job)]) {
+      final reservation = await db.customSelect(
+        'SELECT entity_id,active FROM local_number_reservations '
+        'WHERE business_id=? AND kind=? AND number=?',
+        variables: [Variable(business), Variable(kind), Variable(number)],
+      ).getSingleOrNull();
+      if (reservation != null &&
+          (reservation.data['entity_id'] != entity || reservation.data['active'] == 0)) {
+        continue;
+      }
+      await numbers.release(business, kind, entity, previousNumber: number);
+    }
+  }
 
   Future<void> undo(String business, String invoice, LocalOwnerGrant grant) async {
     if (!appliesTo(business, invoice) ||
@@ -152,6 +225,7 @@ class VerifiedLocalConversionRepair {
        ..remove('converted_invoice_number')
        ..remove('converted_invoice_date');
       await LocalDocumentSqlStore.write(db, estimateKey, jsonEncode(restored));
+      await _releaseNumbers(business, invoice, job);
     });
     LocalJobRetirement.notify(db, business, [job]);
   }
