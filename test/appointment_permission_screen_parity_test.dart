@@ -231,9 +231,12 @@ void main() {
   test('full payment offers job completion without auto closing work', () async {
     final invoice = await File('lib/screens/jobs/job_document_screen.dart').readAsString();
     expect(invoice, contains('_offerCompleteJobAfterPaymentEntry()'));
-    expect(invoice, contains("child: const Text('Keep Job Open')"));
-    expect(invoice, contains("title: const Text('Payment entered in full')"));
-    expect(invoice, contains("child: const Text('Complete Job')"));
+    expect(invoice, contains('reviewJobCompletion('));
+    expect(invoice, contains('alwaysConfirm: true'));
+    final dialog = await File('lib/screens/payroll/job_completion_dialog.dart').readAsString();
+    expect(dialog, contains("child: const Text('Keep Job Open')"));
+    expect(dialog, contains("title: const Text('Is the repair work finished?')"));
+    expect(dialog, contains("'Complete Listed Tasks & Job'"));
   });
 
   test('Standalone estimates use shared connection header without repeated title', () async {

@@ -6,6 +6,9 @@ import 'package:intl/intl.dart';
 import '../core/briskers_colors.dart';
 import '../core/briskers_i18n.dart';
 import '../core/job_status_style.dart';
+import '../core/connection_mode.dart';
+import '../services/offline_job_admin_service.dart';
+import 'payroll/job_completion_dialog.dart';
 import '../services/briskers_api.dart';
 import '../widgets/job_compact_card.dart';
 import 'customers/customer_detail_screen.dart';
@@ -1255,11 +1258,23 @@ class _DashboardScreenState extends State<DashboardScreen> {
     setState(() => _busyJobId = id);
 
     try {
-      await _api.changeJobStatus(
-        widget.businessId,
-        id,
-        statusCode,
-      );
+      if (const {'completed', 'closed'}.contains(statusCode)) {
+        final complete = await reviewJobCompletion(
+          context, business: widget.businessId, job: id,
+          isOwner: widget.roleCode == 'owner',
+        );
+        if (complete == null || !mounted) return;
+        final admin = OfflineJobAdminService();
+        await complete(() => admin.queueStatus(
+          widget.businessId, id, code: statusCode,
+          name: statusCode == 'closed' ? 'Closed' : 'Completed',
+        ));
+        if (!BriskersConnectionModeController.instance.forceOffline) {
+          await admin.flush(widget.businessId);
+        }
+      } else {
+        await _api.changeJobStatus(widget.businessId, id, statusCode);
+      }
       await _load();
       widget.onJobsChanged?.call();
     } catch (error) {

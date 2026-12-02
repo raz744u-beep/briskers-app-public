@@ -9,14 +9,16 @@ class JobTaskCompletionPlan {
     this.labor,
     this.general, {
     this.starting = false,
+    this.serviceOnly = false,
   });
-  final bool starting;
+  final bool starting, serviceOnly;
   final String job;
   final List<Map<String, dynamic>> labor, general;
   int get count =>
       labor.map((r) => r['task_id']).toSet().length + general.length;
   String get signature => jsonEncode([
     starting,
+    serviceOnly,
     for (final r in labor)
       [
         'labor',
@@ -39,9 +41,17 @@ class JobTaskCompletionPlan {
     List<Map<String, dynamic>> general,
     DateTime now, {
     bool starting = false,
+    bool serviceOnly = false,
   }) {
     final groups = <String, List<Map<String, dynamic>>>{};
-    for (final row in work.where((r) => r['job_id'] == job)) {
+    for (final row in work.where(
+      (r) =>
+          r['job_id'] == job &&
+          (!serviceOnly ||
+              (r['source_active'] != 0 &&
+                  r['archived_labor'] != 1 &&
+                  r['duplicate_of_task_id'] == null)),
+    )) {
       groups.putIfAbsent(row['task_id'] as String, () => []).add(row);
     }
     final labor = <Map<String, dynamic>>[];
@@ -78,7 +88,13 @@ class JobTaskCompletionPlan {
             .map(Map<String, dynamic>.of)
             .toList()
           ..sort((a, b) => (a['id'] as int).compareTo(b['id'] as int));
-    return JobTaskCompletionPlan(job, labor, reminders, starting: starting);
+    return JobTaskCompletionPlan(
+      job,
+      labor,
+      reminders,
+      starting: starting,
+      serviceOnly: serviceOnly,
+    );
   }
 }
 
@@ -90,14 +106,19 @@ class JobTaskBulkCompletion {
     String job,
     DateTime now, {
     bool starting = false,
+    bool serviceOnly = false,
   }) async {
     // Match the task workspace: materialize every saved invoice line and its
     // main-mechanic assignment before selecting the bulk action's snapshot.
     // A job-list summary can exist before all its labor allocations hydrate.
     await repository.recoverJobAssignments(job);
     return JobTaskCompletionPlan.fromRows(
-      job, await repository.work(job: job), await repository.shopTasks(), now,
+      job,
+      await repository.work(job: job),
+      serviceOnly ? const [] : await repository.shopTasks(),
+      now,
       starting: starting,
+      serviceOnly: serviceOnly,
     );
   }
 
@@ -122,6 +143,7 @@ class JobTaskBulkCompletion {
         confirmed.job,
         now,
         starting: confirmed.starting,
+        serviceOnly: confirmed.serviceOnly,
       );
       if (current.signature != confirmed.signature) {
         final work = await repository.work(job: confirmed.job);

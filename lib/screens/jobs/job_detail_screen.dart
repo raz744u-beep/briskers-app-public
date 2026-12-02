@@ -18,7 +18,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart' hide showDialog, showModalBottomSheet;
-import '../../services/owner_invoice_auto_close_service.dart';
+import '../payroll/job_completion_dialog.dart';
 import 'package:intl/intl.dart';
 import 'package:drift/drift.dart' show Variable;
 import 'package:image_picker/image_picker.dart';
@@ -1844,7 +1844,7 @@ class _JobDetailScreenState extends State<JobDetailScreen>
   }
 
   Future<void> _changeStatus(String code) async {
-    if (!_canQuickAdmin || _job == null) return;
+    if (!_canQuickAdmin || _job == null || _busy) return;
     if (code == _job!['status']?.toString()) return;
 
     String? note;
@@ -1891,6 +1891,20 @@ class _JobDetailScreenState extends State<JobDetailScreen>
     }
     if (selectedStatus == null) return;
 
+    ApplyJobCompletion? complete;
+    if (const {'completed', 'closed'}.contains(code)) {
+      try {
+        complete = await reviewJobCompletion(
+          context, business: widget.businessId, job: _jobId,
+          isOwner: widget.roleCode == 'owner',
+        );
+      } catch (error) {
+        if (mounted) setState(() => _error = error.toString());
+        return;
+      }
+      if (complete == null || !mounted || _job == null || _busy) return;
+    }
+
     final original = Map<String, dynamic>.from(_job!);
     final nextName = selectedStatus['name']?.toString() ?? code;
     final nextColor = selectedStatus['color_hex']?.toString();
@@ -1913,7 +1927,7 @@ class _JobDetailScreenState extends State<JobDetailScreen>
       };
     });
     try {
-      await _offlineJobAdmin.queueStatus(
+      Future<void> saveStatus() => _offlineJobAdmin.queueStatus(
         widget.businessId,
         _jobId,
         code: code,
@@ -1922,21 +1936,19 @@ class _JobDetailScreenState extends State<JobDetailScreen>
         iconKey: nextIcon,
         note: note,
       );
+      if (complete == null) {
+        await saveStatus();
+      } else {
+        await complete(saveStatus);
+      }
       if (!mounted) return;
       setState(() => _busy = false);
-      // Do not await HTTP, invoice closing or a full Job Detail graph to
+      // Do not await HTTP or a full Job Detail graph to
       // repaint the completed badge and remove this Job from Open.
       if (!BriskersConnectionModeController.instance.forceOffline) {
         unawaited(() async {
           try {
             await _offlineJobAdmin.flush(widget.businessId);
-            if (code == 'completed' && widget.roleCode == 'owner') {
-              await OwnerInvoiceAutoCloseService().closeEligible(
-                businessId: widget.businessId,
-                jobId: _jobId,
-                isOwner: true,
-              );
-            }
             if (mounted && !_contentBlocked) unawaited(_load());
           } catch (_) {
             // The durable local status + outbox still own the UI.

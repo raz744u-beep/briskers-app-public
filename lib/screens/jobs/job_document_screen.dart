@@ -11,6 +11,7 @@ import '../../services/local_invoice_closure.dart';
 import '../../services/invoice_closing_preferences.dart';
 import '../payroll/owner_payroll_screen.dart';
 import '../payroll/job_tasks_access.dart';
+import '../payroll/job_completion_dialog.dart';
 import 'owner_local_invoice_delete_action.dart';
 import '../../core/supabase_config.dart';
 import '../../services/device_owner_authorization.dart';
@@ -3536,31 +3537,15 @@ class _JobDocumentScreenState extends State<JobDocumentScreen>
       final status = (job['status']?.toString() ?? '').toLowerCase();
       if (const {'completed', 'closed', 'cancelled'}.contains(status)) return;
       if (!mounted) return;
-      final complete = await showDialog<bool>(
-        context: context,
-        builder: (dialogContext) => AlertDialog(
-          title: const Text('Payment entered in full'),
-          content: const Text(
-            'Is the repair work completed? This does not finalize the '
-            'payment or close the invoice. The Owner can do that later.',
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext, false),
-              child: const Text('Keep Job Open'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(dialogContext, true),
-              child: const Text('Complete Job'),
-            ),
-          ],
-        ),
+      final complete = await reviewJobCompletion(
+        context, business: widget.businessId, job: jobId,
+        isOwner: widget.isOwner, alwaysConfirm: true,
       );
-      if (complete == true) {
-        await _run(() => _offlineJobAdmin.queueStatus(
-          widget.businessId, jobId, code: 'completed', name: 'Completed'));
-        if(!offline) unawaited(_offlineJobAdmin.flush(widget.businessId));
-      }
+      if (complete == null || !mounted) return;
+      final saved = await _run(() => complete(() => _offlineJobAdmin.queueStatus(
+        widget.businessId, jobId, code: 'completed', name: 'Completed',
+      )));
+      if (saved && !offline) unawaited(_offlineJobAdmin.flush(widget.businessId));
     } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
@@ -9792,7 +9777,7 @@ class _PaymentEntryDialogState extends State<_PaymentEntryDialog> {
         children: [
           TextField(
             controller: _amount,
-            autofocus: false,
+            selectAllOnFocus: true,
             keyboardType: const TextInputType.numberWithOptions(decimal: true),
             decoration: InputDecoration(
               labelText: tr('paymentAmount'),

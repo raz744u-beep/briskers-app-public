@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:briskers_app/services/job_task_summary.dart';
+import 'package:briskers_app/services/job_completion_review.dart';
 import 'package:briskers_app/services/local_task_assignment_store.dart';
 import 'package:briskers_app/services/offline_job_admin_service.dart';
 import 'dart:io';
@@ -81,6 +82,40 @@ void main() {
           .map((r) => r.data)
           .toList(),
   ]);
+  test('job completion rolls back task credits if the job update fails', () async {
+    final review = await JobCompletionReview.load(repo, 'J-53');
+    expect(review.tasks, hasLength(6));
+    expect(review.canFinishAll, isTrue);
+    final before = await snapshot();
+    await expectLater(
+      review.complete(repo, () async => throw StateError('Job write failed')),
+      throwsStateError,
+    );
+    expect(await snapshot(), before);
+    expect((await JobCompletionReview.load(repo, 'J-53')).tasks, hasLength(6));
+  });
+
+  test('job completion reviews current service tasks and leaves general reminders open', () async {
+    await repo.addShopTask('kam', 'Call back', 'Reminder', job: 'J-53', due: now);
+    final first = await JobCompletionReview.load(repo, 'J-53');
+    final row = first.plan.labor.first;
+    final minutes = row['estimated_minutes'] as int;
+    await repo.recordAllocatedTime(row['id'] as String, 'Done', minutes, minutes, '2026-11-12');
+
+    await expectLater(first.complete(repo, () async => fail('Stale review saved')),
+        throwsStateError);
+    final refreshed = await JobCompletionReview.load(repo, 'J-53');
+    expect(refreshed.tasks, hasLength(5));
+    await refreshed.complete(repo, () => OfflineJobAdminService(database: db)
+        .queueStatus('shop', 'J-53', code: 'completed', name: 'Completed'));
+    expect((await JobCompletionReview.load(repo, 'J-53')).tasks, isEmpty);
+    final job = await db.customSelect("SELECT status FROM local_jobs WHERE id='J-53'").getSingle();
+    expect(job.read<String>('status'), 'completed');
+    expect((await repo.shopTasks()).single['status'], 'planned');
+    final paid = await db.customSelect('SELECT COUNT(*) AS n FROM regular_payroll_payments').getSingle();
+    expect(paid.read<int>('n'), 0);
+  });
+
   test(
     'Start All persists offline, preserves hours, and Finish All credits once',
     () async {

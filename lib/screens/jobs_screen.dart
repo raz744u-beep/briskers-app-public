@@ -4,7 +4,7 @@ import '../widgets/list_interaction_hint.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart' hide showDialog, showModalBottomSheet;
-import '../services/owner_invoice_auto_close_service.dart';
+import 'payroll/job_completion_dialog.dart';
 
 import '../core/briskers_colors.dart';
 import '../core/briskers_i18n.dart';
@@ -719,11 +719,8 @@ class _JobsScreenState extends State<JobsScreen>
       iconKey: selectedStatus['icon_key']?.toString(),
     );
     _pendingStatusIds.add(jobId);
-    // Paint the selected pill or remove a completed job from Open in this
-    // frame. SQLite + durable outbox are still committed before sync.
-    _applyLocalStatus(optimistic);
     try {
-      await _offlineJobAdmin.queueStatus(
+      Future<void> saveStatus() => _offlineJobAdmin.queueStatus(
         widget.businessId,
         jobId,
         code: statusCode,
@@ -731,25 +728,19 @@ class _JobsScreenState extends State<JobsScreen>
         colorHex: optimistic.colorHex,
         iconKey: optimistic.iconKey,
       );
-      if (statusCode == 'completed' && widget.roleCode == 'owner' &&
-          !BriskersConnectionModeController.instance.forceOffline) {
-        // Do not close the invoice before the queued completion reaches
-        // the server. Failed replay leaves existing invoice data unchanged.
-        unawaited(() async {
-          try {
-            await _offlineJobAdmin.flush(widget.businessId);
-            await OwnerInvoiceAutoCloseService().closeEligible(
-              businessId: widget.businessId,
-              jobId: job['id'].toString(),
-              isOwner: true,
-            );
-          } catch (_) {
-            // Queued changes remain durable and can be retried later.
-          }
-        }());
+      if (const {'completed', 'closed'}.contains(statusCode)) {
+        final complete = await reviewJobCompletion(
+          context, business: widget.businessId, job: jobId,
+          isOwner: widget.roleCode == 'owner',
+        );
+        if (complete == null || !mounted) return;
+        await complete(saveStatus);
+        _applyLocalStatus(optimistic);
       } else {
-        _scheduleQuickEditSync();
+        _applyLocalStatus(optimistic);
+        await saveStatus();
       }
+      _scheduleQuickEditSync();
       widget.onJobsChanged?.call();
     } catch (error) {
       if (mounted) {

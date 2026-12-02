@@ -72,6 +72,7 @@ class OwnerPayrollScreen extends StatefulWidget {
     this.jobId,
     this.invoiceId,
     this.focusLineId,
+    this.initialTaskId,
     this.invoiceLines = const [],
     this.jobInvoiceLabor = const {},
     this.reportsOnly = false,
@@ -115,6 +116,7 @@ class OwnerPayrollScreen extends StatefulWidget {
   final String? jobId;
   final String? invoiceId;
   final String? focusLineId;
+  final String? initialTaskId;
   final List<Map<String, dynamic>> invoiceLines;
   final Map<String, List<Map<String, dynamic>>> jobInvoiceLabor;
 
@@ -228,6 +230,8 @@ class _OwnerPayrollScreenState extends State<OwnerPayrollScreen> with WidgetsBin
         .authorizeSession(widget.businessId);
   }
 
+  bool _didOpenInitialTask = false;
+
   Future<void> _openSavedOwnerView() async {
     // Debug-only injected owner fixture never bypasses release identity checks.
     final debugOwner=kDebugMode && (PayrollUiScope.of(context)?.debugAllowOwnerView ?? false);
@@ -255,6 +259,18 @@ class _OwnerPayrollScreenState extends State<OwnerPayrollScreen> with WidgetsBin
         if (mounted && _canView) setState(() => _grant = grant);
       } catch (_) { /* Saved Owner view remains available. */ }
       if (_canView) await _load();
+      final initialTaskId = widget.initialTaskId;
+      if (!mounted || !_canView || initialTaskId == null ||
+          _didOpenInitialTask || ModalRoute.of(context)?.isCurrent != true) return;
+      _didOpenInitialTask = true;
+      try {
+        await _openTaskDetails({'line_id': initialTaskId}, false);
+        if (mounted && ModalRoute.of(context)?.isCurrent == true) {
+          Navigator.of(context).pop();
+        }
+      } catch (error) {
+        if (mounted) setState(() => _error = error.toString());
+      }
     }
   }
 

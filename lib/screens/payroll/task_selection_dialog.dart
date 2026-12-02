@@ -1,5 +1,9 @@
 import 'package:flutter/material.dart';
 
+import '../../core/briskers_colors.dart';
+import '../../core/job_display_description.dart';
+import '../../core/job_status_style.dart';
+
 const _teal = Color(0xFF00897E);
 
 /// Shared presentation for the existing service and mechanic selection flow.
@@ -72,7 +76,7 @@ Future<T?> showTaskSelection<T>(
                     color: chosen ? _teal : const Color(0xFF94A3B8),
                   ),
                   selectedColor: _teal,
-              selected: chosen,
+                  selected: chosen,
                   onTap: () => update(() => selected = option),
                 ),
               );
@@ -159,16 +163,186 @@ Future<String?> showTaskHours(BuildContext context) async {
   }
 }
 
-Future<String?> showJobTaskSelection(BuildContext context,List<Map<String,dynamic>> jobs,{bool allowNew=true}) async {
-  var query='';
-  return showDialog<String>(context:context,builder:(dialog)=>StatefulBuilder(builder:(context,update){
-    final rows=jobs.where((j)=>['job_number','invoice_number','customer_name','vehicle_label','requested_work','title'].map((k)=>j[k]??'').join(' ').toLowerCase().contains(query.toLowerCase())).toList();
-    return AlertDialog(scrollable:true,title:const Text('Choose Job · active or historical'),content:SizedBox(width:520,height:(MediaQuery.sizeOf(context).height-MediaQuery.viewInsetsOf(context).bottom-240).clamp(120.0,480.0),child:Column(children:[
-      TextField(decoration:const InputDecoration(labelText:'Search job, invoice, customer or vehicle',prefixIcon:Icon(Icons.search)),onChanged:(v)=>update(()=>query=v)),
-      Expanded(child:ListView(children:[for(final j in rows)ListTile(
-        title:Text('${j['job_number']??'Job'} · ${j['customer_name']??''}',style:const TextStyle(fontWeight:FontWeight.w800)),
-        subtitle:Text('${j['vehicle_label']??''}\nInvoice #${j['invoice_number']??'—'} · ${j['status_name']??j['status']}\n${j['requested_work']??j['title']??''}',maxLines:4,overflow:TextOverflow.ellipsis),
-        onTap:()=>Navigator.pop(dialog,j['id'] as String))])),
-    ])),actions:[TextButton(onPressed:()=>Navigator.pop(dialog),child:const Text('Cancel')),if(allowNew)TextButton(onPressed:()=>Navigator.pop(dialog,'new'),child:const Text('Create new Job'))]);
-  }));
+Future<String?> showJobTaskSelection(
+  BuildContext context,
+  List<Map<String, dynamic>> jobs, {
+  bool allowNew = true,
+}) {
+  var query = '';
+  return showDialog<String>(
+    context: context,
+    builder: (dialog) => StatefulBuilder(
+      builder: (context, update) {
+        final rows = jobs.where((job) {
+          const fields = [
+            'job_number',
+            'invoice_number',
+            'customer_name',
+            'vehicle_label',
+            'requested_work',
+            'title',
+          ];
+          return fields
+              .map((field) => job[field] ?? '')
+              .join(' ')
+              .toLowerCase()
+              .contains(query);
+        }).toList();
+        return AlertDialog(
+          backgroundColor: BriskersColors.surface,
+          title: const Text(
+            'Choose Job',
+            style: TextStyle(
+              color: BriskersColors.jobs,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          contentPadding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+          content: SizedBox(
+            width: 420,
+            height:
+                (MediaQuery.sizeOf(context).height -
+                        MediaQuery.viewInsetsOf(context).bottom -
+                        260)
+                    .clamp(80.0, 410.0),
+            child: Column(
+              children: [
+                TextField(
+                  decoration: const InputDecoration(
+                    hintText: 'Job, invoice, customer, or vehicle',
+                    prefixIcon: Icon(Icons.search, color: BriskersColors.jobs),
+                  ),
+                  onChanged: (value) =>
+                      update(() => query = value.trim().toLowerCase()),
+                ),
+                const SizedBox(height: 8),
+                Expanded(
+                  child: rows.isEmpty
+                      ? const Center(child: Text('No matching jobs'))
+                      : ListView.separated(
+                          itemCount: rows.length,
+                          separatorBuilder: (_, _) => const Divider(height: 1),
+                          itemBuilder: (_, index) {
+                            final job = rows[index];
+                            return _JobSelectionRow(
+                              job: job,
+                              onTap: () =>
+                                  Navigator.pop(dialog, job['id'] as String),
+                            );
+                          },
+                        ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialog),
+              style: TextButton.styleFrom(foregroundColor: BriskersColors.jobs),
+              child: const Text('Cancel'),
+            ),
+            if (allowNew)
+              FilledButton(
+                onPressed: () => Navigator.pop(dialog, 'new'),
+                style: FilledButton.styleFrom(
+                  backgroundColor: BriskersColors.jobs,
+                  foregroundColor: Colors.white,
+                ),
+                child: const Text('Create New Job'),
+              ),
+          ],
+        );
+      },
+    ),
+  );
+}
+
+class _JobSelectionRow extends StatelessWidget {
+  const _JobSelectionRow({required this.job, required this.onTap});
+
+  final Map<String, dynamic> job;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final number = job['job_number']?.toString().trim() ?? 'Job';
+    final customer = job['customer_name']?.toString().trim() ?? '';
+    final vehicle = job['vehicle_label']?.toString().trim() ?? '';
+    final invoice = job['invoice_number']?.toString().trim() ?? '';
+    final description = jobDisplayDescription(job);
+    final status = job['status']?.toString().trim() ?? '';
+    final statusLabel = switch (status.toLowerCase()) {
+      'open' => 'Open',
+      'in_progress' || 'in progress' => 'In Progress',
+      'complete' || 'completed' => 'Completed',
+      'closed' => 'Closed',
+      _ => job['status_name']?.toString().trim() ?? status,
+    };
+    final statusColor = operationalJobStatusColor(
+      status,
+      job['status_color']?.toString(),
+    );
+    final detail = [
+      if (invoice.isNotEmpty && invoice != '—') 'Invoice #$invoice',
+      if (description.isNotEmpty) description,
+    ].join(' · ');
+
+    return ListTile(
+      dense: true,
+      contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+      title: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            child: Text(
+              customer.isEmpty ? number : '$number · $customer',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontWeight: FontWeight.w800),
+            ),
+          ),
+          if (statusLabel.isNotEmpty) ...[
+            const SizedBox(width: 6),
+            Flexible(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: statusColor.withValues(alpha: 0.13),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 7,
+                    vertical: 2,
+                  ),
+                  child: Text(
+                    statusLabel,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: Color.alphaBlend(Colors.black26, statusColor),
+                      fontWeight: FontWeight.w700,
+                      fontSize: 11,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+      subtitle: vehicle.isEmpty && detail.isEmpty
+          ? null
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (vehicle.isNotEmpty)
+                  Text(vehicle, maxLines: 1, overflow: TextOverflow.ellipsis),
+                if (detail.isNotEmpty)
+                  Text(detail, maxLines: 1, overflow: TextOverflow.ellipsis),
+              ],
+            ),
+      trailing: const Icon(Icons.chevron_right, color: BriskersColors.jobs),
+      onTap: onTap,
+    );
+  }
 }
