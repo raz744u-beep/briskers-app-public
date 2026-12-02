@@ -520,9 +520,16 @@ class _CustomerServiceHistorySectionState
     return row['vehicle_id']?.toString() == selected;
   }
 
+  Object? _serviceDate(Map<String, dynamic> job) {
+    final date = job['job_date'];
+    final imported = (job['job_number']?.toString() ?? '')
+        .toUpperCase().startsWith('MB-');
+    return date ?? (imported ? null : job['created_at']);
+  }
+
   List<Map<String, dynamic>> get _visibleJobs =>
       _jobs.where(_matchesVehicle).where((j)=>_repairQuery.trim().isEmpty ||
-        '${j['job_date']??j['created_at']} ${_shortDate(j['job_date']??j['created_at'])} ${j['job_number']} ${j['title']} ${j['requested_work']} ${j['vehicle_label']} ${j['vehicle']} ${j['customer_name']} ${_completedSearch[j['id']]??''}'.toLowerCase().contains(_repairQuery.trim().toLowerCase())).toList();
+        '${_serviceDate(j)} ${_shortDate(_serviceDate(j))} ${j['job_number']} ${j['title']} ${j['requested_work']} ${j['vehicle_label']} ${j['vehicle']} ${j['customer_name']} ${_completedSearch[j['id']]??''}'.toLowerCase().contains(_repairQuery.trim().toLowerCase())).toList();
 
   List<Map<String, dynamic>> get _visibleEstimates => _documents
       .where((row) => row['kind']?.toString() == 'estimate')
@@ -840,7 +847,7 @@ class _CustomerServiceHistorySectionState
           'status':DocumentPresentation(d).statusLabel.toLowerCase(),
           'vehicle':d['vehicle_label']??widget.vehicles.whereType<Map>().where((v)=>v['id']==d['vehicle_id']).map((v)=>_vehicleLabel(Map<String,dynamic>.from(v))).firstOrNull},
     ]..sort((a,b) =>
-      '${b['job_date'] ?? b['created_at'] ?? ''}'.compareTo('${a['job_date'] ?? a['created_at'] ?? ''}'));
+      '${_serviceDate(b) ?? ''}'.compareTo('${_serviceDate(a) ?? ''}'));
     if(jobs.isEmpty) return const Padding(padding:EdgeInsets.all(16),child:Text('No matching visits.'));
     return Padding(padding:const EdgeInsets.all(10),child:Column(children:[
       for(final job in jobs) Builder(builder:(context){
@@ -857,7 +864,7 @@ class _CustomerServiceHistorySectionState
         if(status.toLowerCase()=='completed')done.addAll(descriptions);
         final pending=descriptions.where((text)=>!done.any((d)=>text.toLowerCase().endsWith(d.toLowerCase()))).toList();
         return CustomerServiceVisitCard(key:ValueKey('service-visit-$id'),
-          date:_shortDate(job['job_date']??job['created_at']),
+          date:_shortDate(_serviceDate(job)),
           jobNumber:job['job_number']?.toString()??'Job',
           vehicle:(job['vehicle']??job['vehicle_label'])?.toString()??'Vehicle not recorded',
           status:status,completed:done.toList(),pending:pending.toList(),

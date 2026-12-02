@@ -411,7 +411,13 @@ class LocalJobRepository {
     await _prepareVisibility(businessId);
     final rows = await _database.customSelect(
       "SELECT j.*, 0 AS open_findings, j.server_updated_at AS activity_at, "
-      "j.created_at AS job_date_at, NULL AS last_accessed_at "
+      "CASE WHEN upper(j.job_number) LIKE 'MB-%' THEN $_jobDateSql "
+      "ELSE j.created_at END AS job_date_at, "
+      "CASE WHEN upper(j.job_number) LIKE 'MB-%' THEN ("
+      "SELECT MIN(date(d.document_date)) FROM local_documents d "
+      "WHERE d.business_id=j.business_id AND d.job_id=j.id AND d.kind='invoice' "
+      "AND lower(coalesce(d.status, '')) NOT IN ('void','voided','cancelled','canceled')) "
+      "END AS historical_invoice_date, NULL AS last_accessed_at "
       "FROM local_jobs j WHERE j.business_id=? AND (j.customer_id=? OR EXISTS ("
       "SELECT 1 FROM local_job_identity_aliases a JOIN local_jobs remote "
       "ON remote.business_id=a.business_id AND remote.id=a.alias_id "
@@ -420,7 +426,12 @@ class LocalJobRepository {
       variables: [Variable<String>(businessId), Variable<String>(customerId),
         Variable<String>(customerId)],
     ).get();
-    return rows.map(_jobListMap).toList();
+    return rows.map((row) {
+      final job = _jobListMap(row);
+      final invoiceDate = row.readNullable<String>('historical_invoice_date');
+      if (invoiceDate != null) job['job_date'] = invoiceDate;
+      return job;
+    }).toList();
   }
 
   Future<String?> jobNumberForJob(String businessId, String jobId) async {
