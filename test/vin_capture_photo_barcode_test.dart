@@ -167,7 +167,9 @@ void main() {
     final screen=File('lib/screens/customers/vin_scanner_screen.dart')
         .readAsStringSync();
     expect(screen, contains('VinCaptureParser.fromBarcodeValues('));
-    expect(screen, contains('VinCaptureParser.fromTextLines(lines)'));
+    expect(screen, contains('VinCaptureParser.fromTextLines(['));
+    expect(screen, contains('for (final line in block.lines) line.text'));
+    expect(screen, contains('await _readSidewaysVin(recognizer, image)'));
     expect(screen, contains('TextRecognizer(script: TextRecognitionScript.latin)'));
     expect(screen, contains('Navigator.of(context).pop(candidate)'));
     expect(screen, isNot(contains('cleaned.substring(0, 17)')));
