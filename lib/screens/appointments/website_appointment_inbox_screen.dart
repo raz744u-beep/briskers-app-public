@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
+import '../../core/briskers_colors.dart';
 import '../../core/briskers_i18n.dart';
 import '../../services/appointment_sync_service.dart';
 import '../../services/website_appointment_alerts.dart';
@@ -142,8 +143,10 @@ class _WebsiteAppointmentInboxScreenState
     final colors = Theme.of(context).colorScheme;
     return Scaffold(
       appBar: AppBar(
-        backgroundColor: colors.primary,
-        foregroundColor: colors.onPrimary,
+        foregroundColor: Colors.white,
+        flexibleSpace: const DecoratedBox(
+          decoration: BoxDecoration(gradient: BriskersColors.blueHeader),
+        ),
         title: Text(tr('websiteRequests')),
         actions: [
           if (_enabled)
