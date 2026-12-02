@@ -17,11 +17,23 @@ enum _NextCustomerAction { job, invoice, estimate }
 
 class NewCustomerScreen extends StatefulWidget {
   const NewCustomerScreen({
-    super.key, required this.businessId, this.roleCode = 'office',
+    super.key,
+    required this.businessId,
+    this.roleCode = 'office',
+    this.initialName = '',
+    this.initialPhone = '',
+    this.initialEmail = '',
+    this.initialVehicle,
+    this.returnCustomerId = false,
   });
 
   final String businessId;
   final String roleCode;
+  final String initialName;
+  final String initialPhone;
+  final String initialEmail;
+  final Map<String, dynamic>? initialVehicle;
+  final bool returnCustomerId;
 
   @override
   State<NewCustomerScreen> createState() => _NewCustomerScreenState();
@@ -42,6 +54,17 @@ class _NewCustomerScreenState extends State<NewCustomerScreen> {
   String? _error;
   bool _busy = false;
   bool _createOnlineAccount = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _name.text = widget.initialName;
+    final digits = digitsOnly(widget.initialPhone);
+    _phone.text = digits.length == 11 && digits.startsWith('1')
+        ? formatUsPhone(digits.substring(1))
+        : widget.initialPhone;
+    _email.text = widget.initialEmail;
+  }
 
   @override
   void dispose() {
@@ -165,13 +188,14 @@ class _NewCustomerScreenState extends State<NewCustomerScreen> {
             businessId: widget.businessId,
             customerId: customerId,
             onSaved: (vehicle) => savedVehicle = vehicle,
+            initialVehicle: widget.initialVehicle,
           ),
         ),
       );
 
       if (!mounted) return;
       final vehicle = savedVehicle;
-      if (vehicleSaved == true && vehicle != null) {
+      if (!widget.returnCustomerId && vehicleSaved == true && vehicle != null) {
         try {
           await _offerNextAction(customerId, name, vehicle);
         } catch (_) {
@@ -182,7 +206,7 @@ class _NewCustomerScreenState extends State<NewCustomerScreen> {
           }
         }
       }
-      if (mounted) Navigator.pop(context, true);
+      if (mounted) Navigator.pop(context, widget.returnCustomerId ? customerId : true);
     } catch (error) {
       if (mounted) setState(() => _error = error.toString());
     } finally {

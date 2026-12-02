@@ -15,12 +15,14 @@ class NewVehicleScreen extends StatefulWidget {
     required this.customerId,
     this.vehicle,
     this.onSaved,
+    this.initialVehicle,
   });
 
   final String businessId;
   final String customerId;
   final Map<String, dynamic>? vehicle;
   final ValueChanged<Map<String, dynamic>>? onSaved;
+  final Map<String, dynamic>? initialVehicle;
 
   bool get isEditing => vehicle != null;
 
@@ -48,7 +50,7 @@ class _NewVehicleScreenState extends State<NewVehicleScreen> {
   @override
   void initState() {
     super.initState();
-    final vehicle = widget.vehicle;
+    final vehicle = widget.vehicle ?? widget.initialVehicle;
     if (vehicle != null) {
       _year.text = vehicle['year']?.toString() ?? '';
       _model.text = vehicle['model']?.toString() ?? '';

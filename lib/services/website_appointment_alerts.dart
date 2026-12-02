@@ -1,0 +1,108 @@
+import 'dart:math';
+
+import 'package:firebase_core/firebase_core.dart';
+import 'package:firebase_messaging/firebase_messaging.dart';
+import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../core/supabase_config.dart';
+
+class WebsiteAppointmentAlerts {
+  WebsiteAppointmentAlerts(this.businessId, this.userId);
+
+  final String businessId;
+  final String userId;
+  static Future<bool>? _initialization;
+  static const _table = 'briskers_website_appointment_alert_devices';
+  String get _key => 'website_appointment_alert_device_${businessId}_$userId';
+
+  static Future<bool> available() => _initialization ??= _initialize();
+
+  static Future<bool> _initialize() async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return false;
+    try {
+      await Firebase.initializeApp();
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  bool matches(RemoteMessage message) =>
+      message.data['route'] == 'website_appointments' &&
+      message.data['business_id'] == businessId;
+
+  Future<bool> isEnabled() async =>
+      (await SharedPreferences.getInstance()).containsKey(_key);
+
+  Future<void> _register(String deviceId, String token) async {
+    if (supabase.auth.currentUser?.id != userId) {
+      throw StateError('The signed-in account changed.');
+    }
+    await supabase
+        .from(_table)
+        .upsert({
+          'device_id': deviceId,
+          'business_id': businessId,
+          'user_id': userId,
+          'registration_token': token,
+        })
+        .timeout(const Duration(seconds: 10));
+  }
+
+  Future<bool> enable() async {
+    if (!await available() || supabase.auth.currentUser?.id != userId) {
+      return false;
+    }
+    final messaging = FirebaseMessaging.instance;
+    final permission = await messaging.requestPermission();
+    if (permission.authorizationStatus != AuthorizationStatus.authorized) {
+      return false;
+    }
+    final token = await messaging.getToken().timeout(
+      const Duration(seconds: 15),
+    );
+    if (token == null) return false;
+    final preferences = await SharedPreferences.getInstance();
+    final deviceId = preferences.getString(_key) ?? _newDeviceId();
+    await _register(deviceId, token);
+    await preferences.setString(_key, deviceId);
+    return true;
+  }
+
+  Future<void> refreshRegistration([String? token]) async {
+    final id = (await SharedPreferences.getInstance()).getString(_key);
+    if (id == null || !await available()) return;
+    final current =
+        token ??
+        await FirebaseMessaging.instance.getToken().timeout(
+          const Duration(seconds: 15),
+        );
+    if (current != null) await _register(id, current);
+  }
+
+  Future<void> disable() async {
+    final preferences = await SharedPreferences.getInstance();
+    final device = preferences.getString(_key);
+    if (device == null) return;
+    await supabase
+        .from(_table)
+        .delete()
+        .eq('device_id', device)
+        .eq('user_id', userId)
+        .timeout(const Duration(seconds: 10));
+    await preferences.remove(_key);
+  }
+
+  static String _newDeviceId() {
+    final random = Random.secure();
+    final bytes = List<int>.generate(16, (_) => random.nextInt(256));
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    final hex = bytes
+        .map((byte) => byte.toRadixString(16).padLeft(2, '0'))
+        .join();
+    return '${hex.substring(0, 8)}-${hex.substring(8, 12)}-${hex.substring(12, 16)}-'
+        '${hex.substring(16, 20)}-${hex.substring(20)}';
+  }
+}
