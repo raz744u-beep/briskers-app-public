@@ -443,7 +443,9 @@ class WorkflowWiringTests(unittest.TestCase):
         self.assertIn("needs: candidate-prerequisites", workflow)
         self.assertIn("needs.candidate-prerequisites.result == 'success'", workflow)
         self.assertIn("${{ !cancelled() &&", workflow)
-        self.assertIn("timeout-minutes: 45", workflow)
+        self.assertIn("timeout-minutes: 80", workflow)
+        prerequisites = workflow.split("  build:")[0]
+        self.assertIn(f"--timeout-seconds {gate.MAX_WAIT_SECONDS}", prerequisites)
         self.assertIn("ref: ${{ github.sha }}", workflow)
         preflight = workflow.index("python3 tools/require_candidate_checks.py --timeout-seconds 30")
         self.assertLess(preflight, workflow.index("Install Flutter stable"))
