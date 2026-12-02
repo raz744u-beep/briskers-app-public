@@ -230,7 +230,7 @@ class _OwnerPayrollScreenState extends State<OwnerPayrollScreen> with WidgetsBin
         .authorizeSession(widget.businessId);
   }
 
-  bool _didOpenInitialTask = false;
+  ApprovedTaskDetails? _initialTaskDetails;
 
   Future<void> _openSavedOwnerView() async {
     // Debug-only injected owner fixture never bypasses release identity checks.
@@ -261,15 +261,12 @@ class _OwnerPayrollScreenState extends State<OwnerPayrollScreen> with WidgetsBin
       if (_canView) await _load();
       final initialTaskId = widget.initialTaskId;
       if (!mounted || !_canView || initialTaskId == null ||
-          _didOpenInitialTask || ModalRoute.of(context)?.isCurrent != true) {
+          _initialTaskDetails != null) {
         return;
       }
-      _didOpenInitialTask = true;
       try {
-        await _openTaskDetails({'line_id': initialTaskId}, false);
-        if (mounted && ModalRoute.of(context)?.isCurrent == true) {
-          Navigator.of(context).pop();
-        }
+        final details = await _buildTaskDetails({'line_id': initialTaskId}, false);
+        if (mounted && _canView) setState(() => _initialTaskDetails = details);
       } catch (error) {
         if (mounted) setState(() => _error = error.toString());
       }
@@ -2269,6 +2266,15 @@ class _OwnerPayrollScreenState extends State<OwnerPayrollScreen> with WidgetsBin
   }
 
   Future<void> _openTaskDetails(Map<String,dynamic> initial,bool general) async {
+    final screen = await _buildTaskDetails(initial, general);
+    if (!mounted || !_canView) return;
+    await Navigator.of(context).push<void>(MaterialPageRoute(builder: (_) => screen));
+  }
+
+  Future<ApprovedTaskDetails> _buildTaskDetails(
+    Map<String, dynamic> initial,
+    bool general,
+  ) async {
     final id=(general?initial['id']:initial['line_id']).toString();
     Future<({Map<String,dynamic> task,List<Map<String,dynamic>> allocations})> snapshot() async {
       final pending=_localRead;if(pending!=null)await pending.timeout(const Duration(seconds:8));
@@ -2303,8 +2309,8 @@ class _OwnerPayrollScreenState extends State<OwnerPayrollScreen> with WidgetsBin
       return (task:{...row,if(allocations.isNotEmpty)'status':allocations.every((r)=>r['state']=='Done')?'done':allocations.any((r)=>r['state']!='Open')?'in_progress':'planned',if(jobs.isNotEmpty)...{'job_status':jobs.first.data['status'],'job_number':jobs.first.data['job_number'],'customer_name':jobs.first.data['customer_name'],'vehicle_label':jobs.first.data['vehicle_label']}},allocations: detailed,
       );
     }
-    final data=await snapshot();if(!mounted)return;
-    await Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>ApprovedTaskDetails(
+    final data = await snapshot();
+    return ApprovedTaskDetails(
       initialTask:data.task,allocations:data.allocations,general:general,employeeName:_employeeLabel,reload:snapshot,
       sharedBottomNavigationBar: widget.sharedBottomNavigationBar,
       onEdit:()async{final current=await snapshot();if(general){await _generalEditor(current.task);}else{await _serviceEditor(current.task);}},
@@ -2319,7 +2325,7 @@ class _OwnerPayrollScreenState extends State<OwnerPayrollScreen> with WidgetsBin
       },
       onJob:data.task['job_id']==null?null:()=>_openRecordedWork(data.task['job_id'] as String,invoice:false),
       onInvoice:data.task['invoice_id']==null?null:()=>_openRecordedWork(data.task['invoice_id'] as String,invoice:true),
-    )));
+    );
   }
 
   void _openInvoiceHistory()=>Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>HistoricalInvoiceLaborReview(
@@ -2749,8 +2755,36 @@ class _OwnerPayrollScreenState extends State<OwnerPayrollScreen> with WidgetsBin
     ],),
   );
 
+  Widget _directTaskDetails() {
+    final details = _initialTaskDetails;
+    if (_canView && details != null) return details;
+    final error = _error;
+    return Scaffold(
+      appBar: AppBar(title: const Text('Task Details')),
+      body: Center(
+        child: error == null
+            ? const CircularProgressIndicator()
+            : Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(error),
+                    TextButton(
+                      onPressed: () => unawaited(_openSavedOwnerView()),
+                      child: const Text('Retry'),
+                    ),
+                  ],
+                ),
+              ),
+      ),
+    );
+  }
+
   @override
-  Widget build(BuildContext context) => widget.focusLineId != null ? _assignmentManager() : (widget.globalTasks || (_jobMode && widget.invoiceId == null)) ? _workspace() : widget.reportsOnly ? _reports() : widget.employeeId != null ? _profile() : !_jobMode ? _overview() : Scaffold(
+  Widget build(BuildContext context) => widget.initialTaskId != null
+      ? _directTaskDetails()
+      : widget.focusLineId != null ? _assignmentManager() : (widget.globalTasks || (_jobMode && widget.invoiceId == null)) ? _workspace() : widget.reportsOnly ? _reports() : widget.employeeId != null ? _profile() : !_jobMode ? _overview() : Scaffold(
         bottomNavigationBar: widget.sharedBottomNavigationBar,
         appBar: AppBar(title: Text(widget.reportsOnly
             ? 'Payroll reports'
