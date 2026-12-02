@@ -160,6 +160,10 @@ if [[ "${BRISKERS_ESTIMATE_UPGRADE_PROBE:-0}" = 1 ]]; then
   done
 fi
 adb logcat -d > "$evidence/emulator-logcat.txt"
+if [[ "${GITHUB_REF_NAME:-}" == candidate/lan-wifi-android ]]; then
+  grep -F 'Briskers website alert client initialized' "$evidence/emulator-logcat.txt" > "$evidence/website-alert-startup.txt" ||
+    { echo "The signed APK did not initialize its website alert client" >&2; exit 1; }
+fi
 if grep -E 'FATAL EXCEPTION|Fatal signal [0-9]+.*briskers' "$evidence/emulator-logcat.txt"; then
   echo "Emulator app crashed" >&2; exit 1
 fi

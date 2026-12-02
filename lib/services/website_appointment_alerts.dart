@@ -17,6 +17,12 @@ class WebsiteAppointmentAlerts {
   static String? _startupFailureCode;
   static String? get startupFailureCode => _startupFailureCode;
   static const _table = 'briskers_website_appointment_alert_devices';
+  static const _appId = String.fromEnvironment('BRISKERS_FIREBASE_APP_ID');
+  static const _apiKey = String.fromEnvironment('BRISKERS_FIREBASE_API_KEY');
+  static const _senderId = String.fromEnvironment('BRISKERS_FIREBASE_SENDER_ID');
+  static const _projectId = String.fromEnvironment('BRISKERS_FIREBASE_PROJECT_ID');
+  static const hasBundledConfiguration = _appId != '' &&
+      _apiKey != '' && _senderId != '' && _projectId != '';
   String get _key => 'website_appointment_alert_device_${businessId}_$userId';
 
   static bool get supportedPlatform =>
@@ -35,7 +41,19 @@ class WebsiteAppointmentAlerts {
   static Future<bool> _initialize() async {
     _startupFailureCode = null;
     try {
-      await Firebase.initializeApp().timeout(const Duration(seconds: 15));
+      await Firebase.initializeApp(
+        options: hasBundledConfiguration
+            ? const FirebaseOptions(
+                apiKey: _apiKey,
+                appId: _appId,
+                messagingSenderId: _senderId,
+                projectId: _projectId,
+              )
+            : null,
+      ).timeout(const Duration(seconds: 15));
+      if (hasBundledConfiguration) {
+        debugPrint('Briskers website alert client initialized');
+      }
       return true;
     } on FirebaseException catch (error) {
       _startupFailureCode = switch (error.code) {
