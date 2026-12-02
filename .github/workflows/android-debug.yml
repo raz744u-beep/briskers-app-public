@@ -765,7 +765,9 @@ jobs:
           from xml.etree.ElementTree import Element, SubElement, ElementTree
 
           config = os.environ.get("BRISKERS_FIREBASE_ANDROID_CONFIG")
-          if not config and os.environ.get("GITHUB_REF_NAME") == "feature/website-appointment-email-import":
+          if not config and os.environ.get("GITHUB_REF_NAME") in {
+              "feature/website-appointment-email-import", "candidate/lan-wifi-android",
+          }:
               raise SystemExit("The Firebase Android repository variable is missing.")
           if not config:
               print("::warning::Firebase client configuration is missing. Website request alerts will be unavailable in this APK.")
@@ -777,17 +779,26 @@ jobs:
                   if entry["client_info"]["android_client_info"]["package_name"]
                   == "com.briskers.briskers_app"
               )
-              resources = Element("resources")
-              for name, value in {
+              values = {
                   "google_app_id": client["client_info"]["mobilesdk_app_id"],
                   "gcm_defaultSenderId": project["project_number"],
                   "google_api_key": client["api_key"][0]["current_key"],
                   "project_id": project["project_id"],
-              }.items():
+              }
+              if any(not isinstance(value, str) or not value.strip() for value in values.values()):
+                  raise SystemExit("The Firebase Android client configuration is incomplete.")
+              resources = Element("resources")
+              for name, value in values.items():
                   SubElement(resources, "string", name=name, translatable="false").text = value
               destination = Path("android/app/src/main/res/values/briskers_firebase.xml")
               destination.parent.mkdir(parents=True, exist_ok=True)
               ElementTree(resources).write(destination, encoding="utf-8", xml_declaration=True)
+              Path("briskers-firebase-defines.json").write_text(json.dumps({
+                  "BRISKERS_FIREBASE_APP_ID": values["google_app_id"],
+                  "BRISKERS_FIREBASE_API_KEY": values["google_api_key"],
+                  "BRISKERS_FIREBASE_SENDER_ID": values["gcm_defaultSenderId"],
+                  "BRISKERS_FIREBASE_PROJECT_ID": values["project_id"],
+              }))
           PY
 
       - name: Configure persistent Android signing
@@ -926,6 +937,9 @@ jobs:
             PAYROLL_CANDIDATE=true
           fi
           payroll_flags=()
+          if [ -f briskers-firebase-defines.json ]; then
+            payroll_flags+=(--dart-define-from-file=briskers-firebase-defines.json)
+          fi
           if [ "$PAYROLL_CANDIDATE" = true ]; then
             payroll_flags+=(--dart-define=BRISKERS_ENABLE_OWNER_PAYROLL=true)
           fi

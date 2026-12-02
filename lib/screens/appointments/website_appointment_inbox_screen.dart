@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 
 import '../../core/briskers_colors.dart';
@@ -169,9 +170,12 @@ class _WebsiteAppointmentInboxScreenState
     final colors = Theme.of(context).colorScheme;
     return Scaffold(
       appBar: AppBar(
+        backgroundColor: const Color(0xFF174B92),
         foregroundColor: Colors.white,
+        systemOverlayStyle: SystemUiOverlayStyle.light,
         flexibleSpace: const DecoratedBox(
           decoration: BoxDecoration(gradient: BriskersColors.blueHeader),
+          child: SizedBox.expand(),
         ),
         title: Text(tr('websiteRequests')),
         actions: [
@@ -205,7 +209,13 @@ class _WebsiteAppointmentInboxScreenState
               WebsiteAppointmentAlerts.supportedPlatform)
             ListTile(
               leading: Icon(Icons.notifications_off_outlined, color: colors.error),
-              title: Text(tr('websiteAlertsInitializationFailed')),
+              title: Text(tr('websiteAlertsStartupFailed')),
+              subtitle: Text(WebsiteAppointmentAlerts.startupFailureCode ??
+                  tr('websiteAlertsUnavailable')),
+              trailing: TextButton(
+                onPressed: _loadAlertStatus,
+                child: Text(tr('websiteAlertsRetry')),
+              ),
             ),
           if (_busy) const LinearProgressIndicator(),
           if (_errorKey case final key?) ListTile(title: Text(tr(key))),

@@ -13,6 +13,7 @@ import 'core/connection_mode.dart';
 import 'core/supabase_config.dart';
 import 'local/local_database_provider.dart';
 import 'services/expenseiq_background_scheduler.dart';
+import 'services/website_appointment_alerts.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -48,7 +49,13 @@ class _BriskersBootstrapState extends State<_BriskersBootstrap> {
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _initialize());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      // Initialize the local SDK independently. Registration still requires opt-in.
+      if (WebsiteAppointmentAlerts.hasBundledConfiguration) {
+        unawaited(WebsiteAppointmentAlerts.available());
+      }
+      unawaited(_initialize());
+    });
   }
 
   Future<void> _runStep(String name, Future<void> Function() action) async {
