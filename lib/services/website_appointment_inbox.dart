@@ -104,7 +104,14 @@ class WebsiteAppointmentRequest {
   String get vehicleMake => _text('vehicleMake');
   String get vehicleModel => _text('vehicleModel');
 
+  bool get isEstimate => _text('requestType') == 'estimate';
+
   String? matchingCustomerId(List<Map<String, dynamic>> customers) {
+    final matches = matchingCustomers(customers);
+    return matches.length == 1 ? matches.single['id']?.toString() : null;
+  }
+
+  List<Map<String, dynamic>> matchingCustomers(List<Map<String, dynamic>> customers) {
     String phoneDigits(String value) {
       final digits = value.replaceAll(RegExp(r'[^0-9]'), '');
       return digits.length == 11 && digits.startsWith('1')
@@ -123,7 +130,7 @@ class WebsiteAppointmentRequest {
           customer['email']?.toString().trim().toLowerCase() == address;
       return samePhone || sameEmail;
     });
-    return matches.length == 1 ? matches.single['id']?.toString() : null;
+    return matches.toList(growable: false);
   }
 
   String get preference => [

@@ -4,6 +4,8 @@ const websiteSource = {
   subjectPrefix: 'Briskers Website – Appointment Request:',
 };
 
+const estimateSubject = 'Briskers Website – Estimate Request:';
+
 const fieldNames = new Map([
   ['name', 'name'],
   ['phone', 'phone'],
@@ -123,6 +125,7 @@ export async function importAppointmentEmails({
   subjectPrefix = websiteSource.subjectPrefix,
   afterSeconds,
   saveRequest,
+  includeEstimates = false,
   fetchMessage = fetch,
 }) {
   if (!accessToken || !/^[^\s"@]+@[^\s"@]+$/.test(sender ?? '') ||
@@ -131,7 +134,10 @@ export async function importAppointmentEmails({
     throw new TypeError('Gmail appointment import configuration is incomplete.');
   }
   const listUrl = new URL(gmailMessagesUrl);
-  listUrl.searchParams.set('q', `from:${sender} subject:"${subjectPrefix}" after:${afterSeconds}`);
+  const subjectQuery = includeEstimates
+    ? `{subject:"${subjectPrefix}" subject:"${estimateSubject}"}`
+    : `subject:"${subjectPrefix}"`;
+  listUrl.searchParams.set('q', `from:${sender} ${subjectQuery} after:${afterSeconds}`);
   listUrl.searchParams.set('maxResults', '100');
 
   let pageToken;
@@ -143,7 +149,11 @@ export async function importAppointmentEmails({
       messageUrl.searchParams.set('format', 'full');
       const message = await gmailGet(messageUrl, accessToken, fetchMessage);
       const request = readAppointmentEmail(message, { sender, subjectPrefix });
+      const estimate = !request && includeEstimates
+        ? readAppointmentEmail(message, { sender, subjectPrefix: estimateSubject })
+        : null;
       if (request) await saveRequest(request);
+      if (estimate) await saveRequest({ ...estimate, requestType: 'estimate' });
     }
     pageToken = page.nextPageToken;
   } while (pageToken);

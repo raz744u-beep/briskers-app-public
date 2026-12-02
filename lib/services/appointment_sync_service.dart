@@ -292,6 +292,14 @@ class AppointmentSyncService {
     )
   ''');
 
+  Future<void> recordWebsiteBooking(String businessId, String operationId) async {
+    await _ensureWebsiteBookings();
+    await _database.customStatement(
+      'INSERT INTO local_website_bookings (business_id, operation_id) VALUES (?, ?)',
+      [businessId, operationId],
+    );
+  }
+
   Future<bool> hasWebsiteBooking(String businessId, String operationId) async {
     await _ensureWebsiteBookings();
     final row = await _database.customSelect(

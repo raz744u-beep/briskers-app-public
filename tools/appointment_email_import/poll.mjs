@@ -72,6 +72,7 @@ export async function pollWebsiteAppointments(config, { fetchRequest = fetch, no
   const afterSeconds = Math.max(firstImportSeconds, (state?.through_seconds ?? 0) - overlapSeconds);
   await importAppointmentEmails({
     accessToken,
+    includeEstimates: true,
     afterSeconds,
     fetchMessage: fetchRequest,
     async saveRequest({ gmailMessageId, receivedAt, submissionId, ...request }) {

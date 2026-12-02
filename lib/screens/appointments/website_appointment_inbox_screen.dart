@@ -5,7 +5,10 @@ import '../../core/briskers_i18n.dart';
 import '../../services/appointment_sync_service.dart';
 import '../../services/website_appointment_alerts.dart';
 import '../../services/website_appointment_inbox.dart';
+import '../../services/offline_document_draft_service.dart';
+import '../../services/website_request_save.dart';
 import 'appointment_manage_screen.dart';
+import 'website_request_customer_dialog.dart';
 
 class WebsiteAppointmentInboxScreen extends StatefulWidget {
   const WebsiteAppointmentInboxScreen({
@@ -101,6 +104,25 @@ class _WebsiteAppointmentInboxScreenState
   Future<void> _book(WebsiteAppointmentRequest request) async {
     final operationId = request.bookingOperationId;
     if (operationId == null || _booked.contains(operationId)) return;
+    if (request.isEstimate) {
+      try {
+        final saved = await confirmWebsiteRequestCustomer(context,
+          WebsiteRequestSave(widget.inbox.businessId, request),
+          action: 'Save draft estimate',
+          write: (customer, name, vehicle, label) async {
+            await _appointmentSync.recordWebsiteBooking(widget.inbox.businessId, operationId);
+            await OfflineDocumentDraftService().createStandaloneEstimate(
+              widget.inbox.businessId, customerId: customer, customerName: name,
+              vehicleId: vehicle, vehicleLabel: label, initialMemo: request.serviceNeeded,
+            );
+          },
+        );
+        if (mounted && saved) setState(() => _booked.add(operationId));
+      } catch (_) {
+        if (mounted) setState(() => _errorKey = 'websiteRequestsUnavailable');
+      }
+      return;
+    }
     final saved = await Navigator.of(context).push<bool>(
       MaterialPageRoute(
         builder: (_) => AppointmentManageScreen(
@@ -173,11 +195,11 @@ class _WebsiteAppointmentInboxScreenState
                     title: Text(tr('websiteRequestNeedsReview')),
                   ),
                 if (_booked.contains(request.bookingOperationId))
-                  ListTile(title: Text(tr('websiteRequestBooked')))
+                  ListTile(title: Text(request.isEstimate ? 'Draft estimate saved' : tr('websiteRequestBooked')))
                 else if (request.bookingOperationId != null)
                   ListTile(
                     leading: const Icon(Icons.event_available_outlined),
-                    title: Text(tr('bookWebsiteRequest')),
+                    title: Text(request.isEstimate ? 'Save draft estimate' : tr('bookWebsiteRequest')),
                     onTap: () => _book(request),
                   ),
                 for (final (label, value) in [

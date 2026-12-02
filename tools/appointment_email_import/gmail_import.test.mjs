@@ -132,3 +132,33 @@ test('imports every page and uses the same message identity on retry', async () 
   await scan();
   assert.deepEqual([...delivered.keys()], ['first', 'second']);
 });
+
+test('the website request scan includes estimate messages with their own type', async () => {
+  const saved = [];
+  await importAppointmentEmails({
+    accessToken: 'synthetic',
+    afterSeconds: 100,
+    includeEstimates: true,
+    saveRequest: async request => saved.push(request),
+    fetchMessage: async url => {
+      if (url.pathname.endsWith('/messages')) {
+        assert.match(url.searchParams.get('q'), /subject:".*Estimate Request:/);
+        return Response.json({ messages: [{ id: 'estimate' }] });
+      }
+      return Response.json({
+        id: 'estimate',
+        internalDate: '100000',
+        payload: {
+          mimeType: 'text/plain',
+          headers: [
+            { name: 'From', value: 'noreply@briskers.com' },
+            { name: 'Subject', value: 'Briskers Website – Estimate Request: Test' },
+          ],
+          body: { data: Buffer.from('Name: Test\nEmail: test@example.com').toString('base64url') },
+        },
+      });
+    },
+  });
+  assert.equal(saved.length, 1);
+  assert.equal(saved[0].requestType, 'estimate');
+});

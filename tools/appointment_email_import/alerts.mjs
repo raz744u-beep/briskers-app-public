@@ -64,7 +64,7 @@ export async function sendWebsiteAppointmentAlerts({
         token: alert.registration_token,
         notification: {
           title: 'Briskers',
-          body: 'New website appointment request',
+          body: 'New website request',
         },
         data: { route: 'website_appointments', business_id: businessId },
         android: {

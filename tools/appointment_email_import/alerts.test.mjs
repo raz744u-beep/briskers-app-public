@@ -34,7 +34,7 @@ test('sends generic notifications, retires unregistered tokens and keeps failed 
       if (endpoint.hostname === 'fcm.googleapis.com') {
         assert.equal(init.headers.Authorization, 'Bearer test-access');
         assert.deepEqual(body.message.data, { route: 'website_appointments', business_id: 'test-business' });
-        assert.equal(body.message.notification.body, 'New website appointment request');
+        assert.equal(body.message.notification.body, 'New website request');
         if (body.message.token === 'unregistered') {
           return Response.json({ error: { details: [{
             '@type': 'type.googleapis.com/google.firebase.fcm.v1.FcmError',

@@ -15,7 +15,8 @@ import '../../services/offline_job_admin_service.dart';
 import '../../services/employee_nickname_store.dart';
 import '../../core/employee_role_style.dart';
 import '../../services/website_appointment_inbox.dart';
-import '../customers/new_customer_screen.dart';
+import '../../services/website_request_save.dart';
+import 'website_request_customer_dialog.dart';
 
 class AppointmentManageScreen extends StatefulWidget {
   const AppointmentManageScreen({
@@ -105,25 +106,6 @@ class _AppointmentManageScreenState extends State<AppointmentManageScreen> {
       _description.text = request.serviceNeeded;
     }
     _load();
-    final request = widget.websiteRequest;
-    if (request != null) unawaited(_matchWebsiteCustomer(request));
-  }
-
-  Future<void> _matchWebsiteCustomer(WebsiteAppointmentRequest request) async {
-    final epoch = _customerSearchEpoch;
-    try {
-      final lookup = request.phone.trim().isNotEmpty ? request.phone : request.email;
-      if (lookup.trim().isEmpty) return;
-      final matches = await _localCustomers.customers(
-        widget.businessId, search: lookup, limit: 40,
-      );
-      if (!mounted || epoch != _customerSearchEpoch || _customerId != null) return;
-      final id = request.matchingCustomerId(matches);
-      final customer = matches.where((row) => row['id']?.toString() == id).firstOrNull;
-      if (customer != null) _selectCustomer(customer);
-    } catch (_) {
-      // The customer remains available through the normal search field.
-    }
   }
 
   @override
@@ -339,27 +321,6 @@ class _AppointmentManageScreenState extends State<AppointmentManageScreen> {
     });
   }
 
-  Future<void> _createWebsiteCustomer(WebsiteAppointmentRequest request) async {
-    final id = await Navigator.of(context).push<String>(
-      MaterialPageRoute(
-        builder: (_) => NewCustomerScreen(
-          businessId: widget.businessId,
-          initialName: request.name,
-          initialPhone: request.phone,
-          initialEmail: request.email,
-          initialVehicle: {
-            'year': request.vehicleYear,
-            'make': request.vehicleMake,
-            'model': request.vehicleModel,
-          },
-          returnCustomerId: true,
-        ),
-      ),
-    );
-    if (!mounted || id == null) return;
-    _selectCustomer({'id': id, 'display_name': request.name});
-  }
-
   Future<void> _save() async {
     if (_saving) return;
     if (widget.websiteRequest != null &&
@@ -379,7 +340,7 @@ class _AppointmentManageScreenState extends State<AppointmentManageScreen> {
     }
     final customerId = _customerId;
     final title = _title.text.trim();
-    if (customerId == null) {
+    if (customerId == null && widget.websiteRequest == null) {
       setState(() => _error = 'Customer is required.');
       return;
     }
@@ -395,9 +356,23 @@ class _AppointmentManageScreenState extends State<AppointmentManageScreen> {
 
     try {
       final endsAt = _startsAt.add(Duration(minutes: _durationMinutes));
-      if (!_editing) {
+      if (widget.websiteRequest case final request?) {
+        final saved = await confirmWebsiteRequestCustomer(context,
+          WebsiteRequestSave(widget.businessId, request),
+          action: 'Book appointment',
+          write: (customer, name, vehicle, label) async {
+            await _sync.queueCreate(widget.businessId,
+              customerId: customer, vehicleId: vehicle, title: title,
+              description: _description.text.trim(),
+              startsAt: _startsAt, endsAt: endsAt, employeeId: _employeeId,
+              websiteBookingOperationId: request.bookingOperationId,
+            );
+          },
+        );
+        if (!saved) return;
+      } else if (!_editing) {
         await _sync.queueCreate(widget.businessId,
-          customerId: customerId,vehicleId: _vehicleId,
+          customerId: customerId!,vehicleId: _vehicleId,
           title: title,
           description: _description.text.trim().isEmpty
               ? null : _description.text.trim(),
@@ -409,7 +384,7 @@ class _AppointmentManageScreenState extends State<AppointmentManageScreen> {
             _vehicleId != widget.appointment!['vehicle_id']?.toString())) {
           await _sync.reassignPendingCreate(widget.businessId,
             widget.appointment!['id'].toString(),
-            customerId: customerId,vehicleId: _vehicleId);
+            customerId: customerId!,vehicleId: _vehicleId);
         }
         await _sync.queueEdit(
           widget.businessId, widget.appointment!['id'].toString(),
@@ -425,7 +400,7 @@ class _AppointmentManageScreenState extends State<AppointmentManageScreen> {
         await _api.updateAppointment(
           widget.businessId,
           widget.appointment!['id'].toString(),
-          customerId: customerId,
+          customerId: customerId!,
           vehicleId: _vehicleId,
           title: title,
           description:
@@ -453,7 +428,9 @@ class _AppointmentManageScreenState extends State<AppointmentManageScreen> {
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          if (_editing && widget.appointment?['job_id'] != null)
+          if (widget.websiteRequest case final request?)
+            ListTile(title: Text(request.name), subtitle: Text(request.vehicle))
+          else if (_editing && widget.appointment?['job_id'] != null)
             ListTile(
               leading: const Icon(Icons.person_outline),
               title: Text(_customerSearch.text.isEmpty
@@ -508,6 +485,7 @@ class _AppointmentManageScreenState extends State<AppointmentManageScreen> {
               ),
           ],
           const SizedBox(height: 12),
+          if (widget.websiteRequest == null) ...[
           if (_loadingVehicles) const LinearProgressIndicator(),
           DropdownButtonFormField<String?>(
             key: ValueKey('vehicle-$_customerId-$_vehicleId'),
@@ -541,6 +519,7 @@ class _AppointmentManageScreenState extends State<AppointmentManageScreen> {
                 ? null : (value) => setState(() => _vehicleId = value),
           ),
           const SizedBox(height: 12),
+          ],
           TextField(
             inputFormatters: const [FirstLetterCapitalizationFormatter()],
             controller: _title,
@@ -572,11 +551,6 @@ class _AppointmentManageScreenState extends State<AppointmentManageScreen> {
                 title: Text(tr('websiteRequestPreferredTime')),
                 subtitle: Text(request.preference),
               ),
-            TextButton.icon(
-              onPressed: _saving ? null : () => _createWebsiteCustomer(request),
-              icon: const Icon(Icons.person_add_outlined),
-              label: Text(tr('websiteRequestNewCustomer')),
-            ),
           ],
           const SizedBox(height: 16),
           Row(
