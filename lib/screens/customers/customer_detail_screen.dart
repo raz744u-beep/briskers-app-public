@@ -41,6 +41,7 @@ import '../jobs/blank_invoice_setup_screen.dart';
 import 'customer_quick_actions.dart';
 import 'customer_problem_flag_card.dart';
 import 'customer_account_section.dart';
+import 'local_customer_delete_action.dart';
 import 'customer_notes_section.dart';
 import 'customer_service_history_section.dart';
 import 'customer_vehicles_section.dart';
@@ -88,6 +89,7 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen>
   String get _customerId => _resolvedCustomerId ?? widget.customerId;
   bool _onlineReady = false;
   bool _showingLocal = false;
+  bool _deletingLocalCustomer = false;
 
   bool get _canEditLocal => _data != null && _canManageQuickActions;
   bool get _canManageQuickActions => canManageCustomerActions(widget.roleCode);
@@ -841,6 +843,40 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen>
     }
   }
 
+  Future<void> _deleteUnsentCustomer(String customerName) async {
+    if (_deletingLocalCustomer) return;
+    setState(() => _deletingLocalCustomer = true);
+    try {
+      final removedProfile = await showLocalCustomerDelete(
+        context,
+        businessId: widget.businessId,
+        customerId: _customerId,
+        customerName: customerName,
+      );
+      if (!mounted || removedProfile == null) return;
+      if (removedProfile) {
+        Navigator.pop(context, true);
+      } else {
+        setState(() => _activityRevision++);
+        await _load();
+      }
+    } on StateError catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(error.message.toString())),
+        );
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Customer deletion could not be completed.')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _deletingLocalCustomer = false);
+    }
+  }
+
   Future<void> _load() async {
     final visibility = _jobVisibility;
     final generation = visibility.beginLoad();
@@ -872,7 +908,9 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen>
         // The current SQLite relationships take precedence over an older
         // full preference snapshot, which may still contain temporary IDs.
         final cachedCustomer = cached?['customer'];
-        final local = indexed == null ? cached : <String,dynamic>{
+        final local = indexed == null
+            ? (_customerId.startsWith('local-customer-') ? null : cached)
+            : <String,dynamic>{
           ...?cached, ...indexed,
           'customer': {
             if (cachedCustomer is Map) ...Map<String,dynamic>.from(cachedCustomer),
@@ -1636,6 +1674,21 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen>
                     canAdd: _canManageQuickActions,
                   ),
                   if (_customerTab == 0) ...[
+                    if (widget.roleCode == 'owner' &&
+                        _customerId.startsWith('local-customer-')) ...[
+                      const SizedBox(height: 18),
+                      OutlinedButton.icon(
+                        onPressed: _deletingLocalCustomer
+                            ? null : () => _deleteUnsentCustomer(
+                                customer['display_name']?.toString() ?? 'Customer',
+                              ),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: Theme.of(context).colorScheme.error,
+                        ),
+                        icon: const Icon(Icons.delete_outline),
+                        label: const Text('Delete customer'),
+                      ),
+                    ],
                     if (_onlineReady && widget.roleCode == 'owner') ...[
                       const SizedBox(height: 18),
                       CustomerAccountSection(

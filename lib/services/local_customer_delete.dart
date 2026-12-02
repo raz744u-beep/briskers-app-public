@@ -1,0 +1,247 @@
+import 'dart:convert';
+
+import 'package:drift/drift.dart';
+
+import '../local/briskers_local_database.dart';
+import 'appointment_sync_service.dart';
+import 'local_customer_vehicle_identity.dart';
+import 'local_owner_authorization.dart';
+import 'sync_replay_fence.dart';
+
+enum LocalCustomerDeleteGroup {
+  profile('Customer profile'),
+  vehicles('Vehicles'),
+  appointments('Appointments');
+
+  const LocalCustomerDeleteGroup(this.label);
+  final String label;
+}
+
+class LocalCustomerDeletePreview {
+  LocalCustomerDeletePreview._(
+    this.customerId,
+    this._vehicles,
+    this._appointments,
+    this._queue,
+    this._snapshot,
+  );
+
+  final String customerId;
+  final List<QueryRow> _vehicles;
+  final List<QueryRow> _appointments;
+  final List<QueryRow> _queue;
+  final String _snapshot;
+
+  Map<LocalCustomerDeleteGroup, int> get counts => {
+    LocalCustomerDeleteGroup.profile: 1,
+    if (_vehicles.isNotEmpty) LocalCustomerDeleteGroup.vehicles: _vehicles.length,
+    if (_appointments.isNotEmpty)
+      LocalCustomerDeleteGroup.appointments: _appointments.length,
+  };
+
+  String? selectionError(Set<LocalCustomerDeleteGroup> selection) {
+    if (selection.isEmpty) return 'Select at least one group.';
+    if (!counts.keys.toSet().containsAll(selection)) {
+      return 'A selected group is no longer available.';
+    }
+    if (selection.contains(LocalCustomerDeleteGroup.profile) &&
+        !selection.containsAll(counts.keys)) {
+      return 'Select the linked vehicles and appointments to delete the customer profile.';
+    }
+    if (selection.contains(LocalCustomerDeleteGroup.vehicles) &&
+        !selection.contains(LocalCustomerDeleteGroup.appointments) &&
+        _appointments.any((row) => row.data['vehicle_id'] != null)) {
+      return 'Select Appointments too. A saved appointment uses one of these vehicles.';
+    }
+    return null;
+  }
+}
+
+/// Cancels an unsent customer and related creates before they reach the server.
+/// A removed outbox row cannot be claimed by the existing sync replay fence.
+class LocalCustomerDelete {
+  const LocalCustomerDelete(this._db, this._grant);
+  final BriskersLocalDatabase _db;
+  final LocalOwnerGrant _grant;
+
+  Future<LocalCustomerDeletePreview> preview(String businessId, String customerId) =>
+      _db.transaction(() => _read(businessId, customerId));
+
+  Future<void> confirm(
+    String businessId,
+    LocalCustomerDeletePreview reviewed,
+    Set<LocalCustomerDeleteGroup> selection,
+  ) {
+    final selected = Set<LocalCustomerDeleteGroup>.of(selection);
+    return _db.transaction(() async {
+      final current = await _read(businessId, reviewed.customerId);
+      if (current._snapshot != reviewed._snapshot) {
+        throw StateError('The customer records changed. Review them again.');
+      }
+      final error = current.selectionError(selected);
+      if (error != null) throw StateError(error);
+
+      final removeIds = <String>{};
+      if (selected.contains(LocalCustomerDeleteGroup.appointments)) {
+        for (final row in current._appointments) {
+          await AppointmentSyncService(database: _db).deletePendingCreate(
+            businessId, row.read<String>('id'), isOwner: true,
+          );
+        }
+      }
+      if (selected.contains(LocalCustomerDeleteGroup.vehicles)) {
+        for (final row in current._vehicles) {
+          final id = row.read<String>('id');
+          removeIds.add(id);
+          await _db.customStatement(
+            'DELETE FROM local_customer_vehicles WHERE business_id=? AND customer_id=? AND vehicle_id=?',
+            [businessId, current.customerId, id],
+          );
+          await _db.customStatement(
+            'DELETE FROM local_vehicles WHERE business_id=? AND id=?',
+            [businessId, id],
+          );
+        }
+      }
+      if (selected.contains(LocalCustomerDeleteGroup.profile)) {
+        removeIds.add(current.customerId);
+        await _db.customStatement(
+          'DELETE FROM local_customers WHERE business_id=? AND id=?',
+          [businessId, current.customerId],
+        );
+      }
+      for (final row in current._queue) {
+        if (removeIds.contains(row.data['entity_id'])) {
+          await _db.customStatement(
+            'DELETE FROM sync_outbox WHERE business_id=? AND id=?',
+            [businessId, row.read<int>('id')],
+          );
+        }
+      }
+      _grant.assertValid(businessId, _grant.actorId);
+    });
+  }
+
+  Future<List<QueryRow>> _query(String sql, List<String> parameters) =>
+      _db.customSelect(sql, variables: parameters.map(Variable<String>.new).toList()).get();
+
+  Future<LocalCustomerDeletePreview> _read(String businessId, String customerId) async {
+    _grant.assertValid(businessId, _grant.actorId);
+    final identity = LocalCustomerVehicleIdentity(_db);
+    final customers = await _query(
+      'SELECT * FROM local_customers WHERE business_id=? AND id=?',
+      [businessId, customerId],
+    );
+    if (!customerId.startsWith('local-customer-') ||
+        await identity.resolve(businessId, customerId) != customerId ||
+        customers.singleOrNull?.data['sync_state'] != 'pending') {
+      throw StateError('This customer needs server-side deletion.');
+    }
+
+    final vehicles = await _query(
+      'SELECT v.* FROM local_customer_vehicles l LEFT JOIN local_vehicles v '
+      'ON v.business_id=l.business_id AND v.id=l.vehicle_id '
+      'WHERE l.business_id=? AND l.customer_id=? ORDER BY l.vehicle_id',
+      [businessId, customerId],
+    );
+    final vehicleIds = <String>{};
+    for (final vehicle in vehicles) {
+      final id = vehicle.readNullable<String>('id');
+      if (id == null || !id.startsWith('local-vehicle-') ||
+          vehicle.data['sync_state'] != 'pending' ||
+          await identity.resolve(businessId, id) != id ||
+          (await _query(
+            'SELECT 1 FROM local_customer_vehicles '
+            'WHERE business_id=? AND vehicle_id=? AND customer_id<>? LIMIT 1',
+            [businessId, id, customerId],
+          )).isNotEmpty) {
+        throw StateError('A vehicle is shared or has already synchronized.');
+      }
+      vehicleIds.add(id);
+    }
+
+    final vehicleFilter = vehicleIds.isEmpty
+        ? '' : " OR vehicle_id IN (${List.filled(vehicleIds.length, '?').join(',')})";
+    final relatedIds = [businessId, customerId, ...vehicleIds];
+    final jobs = await _query(
+      'SELECT 1 FROM local_jobs WHERE business_id=? AND (customer_id=?$vehicleFilter) LIMIT 1',
+      relatedIds,
+    );
+    final documents = await _query(
+      'SELECT 1 FROM local_documents WHERE business_id=? AND customer_id=? LIMIT 1',
+      [businessId, customerId],
+    );
+    if (documents.isNotEmpty || jobs.isNotEmpty) {
+      throw StateError('Linked jobs or documents require customer deletion with history.');
+    }
+
+    final appointments = await _query(
+      'SELECT * FROM local_appointments WHERE business_id=? AND (customer_id=?$vehicleFilter) ORDER BY id',
+      relatedIds,
+    );
+    final expected = <String, String>{
+      customerId: 'customer_create',
+      for (final id in vehicleIds) id: 'vehicle_create',
+    };
+    for (final appointment in appointments) {
+      final id = appointment.read<String>('id');
+      if (!id.startsWith('local-appointment-') ||
+          appointment.data['customer_id'] != customerId ||
+          appointment.data['sync_state'] != 'pending' ||
+          appointment.data['job_id'] != null) {
+        throw StateError('An appointment is shared, linked to a job, or already synchronized.');
+      }
+      expected[id] = 'appointment_create';
+    }
+
+    await SyncReplayFence(_db).ensureSchema();
+    final queue = await _query(
+      'SELECT q.* FROM sync_outbox q WHERE q.business_id=? ORDER BY q.id',
+      [businessId],
+    );
+    final receiptsInstalled = (await _query(
+      "SELECT 1 FROM sqlite_master WHERE type='table' AND name='local_job_recovery_receipts'",
+      const [],
+    )).isNotEmpty;
+    final related = <QueryRow>[];
+    final ids = expected.keys.toSet();
+    final found = <String>{};
+    for (final row in queue) {
+      final id = row.read<String>('entity_id');
+      final payload = jsonDecode(row.read<String>('payload_json'));
+      if (!expected.containsKey(id) && !_references(payload, ids)) continue;
+      final queueId = row.read<int>('id');
+      final fences = await _query(
+        'SELECT 1 FROM sync_replay_fences_v1 WHERE business_id=? AND replay_key=? LIMIT 1',
+        [businessId, 'outbox:$queueId'],
+      );
+      final hasReceipt = receiptsInstalled && (await _db.customSelect(
+        'SELECT 1 FROM local_job_recovery_receipts WHERE business_id=? AND outbox_id=? LIMIT 1',
+        variables: [Variable(businessId), Variable(queueId)],
+      ).get()).isNotEmpty;
+      if (expected[id] != row.data['entity_type'] || !found.add(id) ||
+          row.data['operation'] != (expected[id] == 'vehicle_create' ? 'update' : 'create') || row.data['state'] != 'pending' ||
+          row.data['attempt_count'] != 0 || row.data['last_attempt_at'] != null ||
+          fences.isNotEmpty || hasReceipt) {
+        throw StateError('A linked operation has been edited, sent, or needs sync review.');
+      }
+      related.add(row);
+    }
+    if (found.length != expected.length) {
+      throw StateError('A linked record no longer has an unsent creation.');
+    }
+    _grant.assertValid(businessId, _grant.actorId);
+    return LocalCustomerDeletePreview._(
+      customerId, vehicles, appointments, related,
+      jsonEncode([customers, vehicles, appointments, related]
+        .map((rows) => rows.map((row) => row.data).toList()).toList()),
+    );
+  }
+
+  bool _references(Object? value, Set<String> ids) => switch (value) {
+    String value => ids.contains(value),
+    List values => values.any((value) => _references(value, ids)),
+    Map values => values.values.any((value) => _references(value, ids)),
+    _ => false,
+  };
+}

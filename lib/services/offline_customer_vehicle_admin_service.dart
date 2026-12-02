@@ -416,6 +416,12 @@ class OfflineCustomerVehicleAdminService {
     });
   }
 
+  Future<void> _markCreateSent(String businessId, int outboxId) =>
+      _database.customStatement(
+        'UPDATE sync_outbox SET last_attempt_at=? WHERE business_id=? AND id=?',
+        [DateTime.now().toUtc().millisecondsSinceEpoch ~/ 1000, businessId, outboxId],
+      );
+
   Future<void> _flushInternal(String businessId) async {
     final rows = await _database.customSelect(
       '''
@@ -461,15 +467,19 @@ class OfflineCustomerVehicleAdminService {
       try {
         if (type == 'customer_create') {
           final serverId=await SyncReplayFence(_database).run(businessId, 'outbox:$outboxId',
-            () => _api.createCustomerOfflineIdempotent(
-            businessId,
-            operationId:payload['operation_id'].toString(),
-            name:payload['name'].toString(),
-            phone:payload['phone']?.toString(),
-            email:payload['email']?.toString(),
-            billingAddress:Map<String,dynamic>.from(
-              payload['billing_address'] as Map? ?? const {}),
-          ), outboxId: outboxId);
+            () async {
+              await _markCreateSent(businessId, outboxId);
+              return _api.createCustomerOfflineIdempotent(
+                businessId,
+                operationId: payload['operation_id'].toString(),
+                name: payload['name'].toString(),
+                phone: payload['phone']?.toString(),
+                email: payload['email']?.toString(),
+                billingAddress: Map<String,dynamic>.from(
+                  payload['billing_address'] as Map? ?? const {},
+                ),
+              );
+            }, outboxId: outboxId);
           await reconcileCreatedCustomerId(
             businessId,entityId,serverId,outboxId,
           );
@@ -525,21 +535,24 @@ class OfflineCustomerVehicleAdminService {
             continue;
           }
           final serverId = await SyncReplayFence(_database).run(businessId, 'outbox:$outboxId',
-            () => _api.createVehicleOfflineIdempotent(
-            businessId,
-            payload['customer_id']?.toString() ?? '',
-            operationId: 'vehicle-create-$entityId',
-            localVehicleId: entityId,
-            make: payload['make']?.toString() ?? '',
-            model: payload['model']?.toString() ?? '',
-            year: int.tryParse(payload['year']?.toString() ?? ''),
-            vin: payload['vin']?.toString(),
-            licensePlate: payload['license_plate']?.toString(),
-            licenseState: payload['license_state']?.toString(),
-            mileage: num.tryParse(payload['mileage']?.toString() ?? ''),
-            color: payload['color']?.toString(),
-            keyPassword: payload['key_password']?.toString(),
-          ), outboxId: outboxId);
+            () async {
+              await _markCreateSent(businessId, outboxId);
+              return _api.createVehicleOfflineIdempotent(
+                businessId,
+                payload['customer_id']?.toString() ?? '',
+                operationId: 'vehicle-create-$entityId',
+                localVehicleId: entityId,
+                make: payload['make']?.toString() ?? '',
+                model: payload['model']?.toString() ?? '',
+                year: int.tryParse(payload['year']?.toString() ?? ''),
+                vin: payload['vin']?.toString(),
+                licensePlate: payload['license_plate']?.toString(),
+                licenseState: payload['license_state']?.toString(),
+                mileage: num.tryParse(payload['mileage']?.toString() ?? ''),
+                color: payload['color']?.toString(),
+                keyPassword: payload['key_password']?.toString(),
+              );
+            }, outboxId: outboxId);
           await reconcileCreatedVehicleId(businessId,entityId,serverId,outboxId);
           continue;
         }

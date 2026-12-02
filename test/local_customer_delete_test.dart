@@ -1,0 +1,129 @@
+import 'dart:io';
+
+import 'package:briskers_app/local/briskers_local_database.dart';
+import 'package:briskers_app/services/appointment_sync_service.dart';
+import 'package:briskers_app/services/local_customer_delete.dart';
+import 'package:briskers_app/services/local_owner_authorization.dart';
+import 'package:briskers_app/services/offline_customer_vehicle_admin_service.dart';
+import 'package:briskers_app/services/sync_replay_fence.dart';
+import 'package:drift/native.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+const _business = 'synthetic-shop';
+const _request = 'synthetic-web-request';
+
+class _Enrollment implements OwnerEnrollmentStore {
+  @override
+  Future<String?> read() async => null;
+  @override
+  Future<void> write(String value) async {}
+  @override
+  Future<void> clear() async {}
+}
+
+LocalOwnerAuthorization _authority() {
+  const identity = OwnerSessionIdentity('synthetic-owner', 'synthetic-session');
+  return LocalOwnerAuthorization(
+    store: _Enrollment(),
+    currentIdentity: () => identity,
+    verifyOwner: (business) async => VerifiedOwnerEnrollment(identity, business),
+    verifyLocalOwner: (business) async => VerifiedOwnerEnrollment(identity, business),
+    authenticateDevice: () async => true,
+  );
+}
+
+Future<String> _seed(BriskersLocalDatabase db) async {
+  final admin = OfflineCustomerVehicleAdminService(database: db);
+  final customer = await admin.queueCustomerCreate(_business, name: 'Synthetic customer');
+  final vehicle = await admin.queueVehicle(_business, customer, make: 'Audi', model: 'Q5');
+  final starts = DateTime.utc(2026, 12, 3, 15);
+  await AppointmentSyncService(database: db).queueCreate(
+    _business,
+    customerId: customer,
+    vehicleId: vehicle,
+    title: 'Synthetic website appointment',
+    startsAt: starts,
+    endsAt: starts.add(const Duration(hours: 1)),
+    websiteBookingOperationId: _request,
+  );
+  return customer;
+}
+
+void main() {
+  test('select all cancels an unsent website booking and survives restart', () async {
+    final directory = await Directory.systemTemp.createTemp('briskers-customer-delete-');
+    final file = File('${directory.path}/test.sqlite');
+    var db = BriskersLocalDatabase(NativeDatabase(file));
+    try {
+      final customer = await _seed(db);
+      final unrelated = await OfflineCustomerVehicleAdminService(database: db)
+          .queueCustomerCreate(_business, name: 'Unrelated synthetic customer');
+      final service = LocalCustomerDelete(db, await _authority().authorizeLocal(_business));
+      final preview = await service.preview(_business, customer);
+      expect(preview.counts, {
+        LocalCustomerDeleteGroup.profile: 1,
+        LocalCustomerDeleteGroup.vehicles: 1,
+        LocalCustomerDeleteGroup.appointments: 1,
+      });
+      expect(await AppointmentSyncService(database: db).hasWebsiteBooking(_business, _request), isTrue);
+      await expectLater(
+        service.confirm(_business, preview, {LocalCustomerDeleteGroup.vehicles}),
+        throwsStateError,
+      );
+
+      final staleQueue = await db.customSelect(
+        "SELECT id FROM sync_outbox WHERE entity_type='appointment_create'",
+      ).getSingle();
+      await service.confirm(_business, preview, preview.counts.keys.toSet());
+      await db.close();
+      db = BriskersLocalDatabase(NativeDatabase(file));
+      for (final table in ['local_vehicles', 'local_appointments', 'local_customer_vehicles']) {
+        expect(await db.customSelect('SELECT * FROM $table').get(), isEmpty);
+      }
+      final customers = await db.customSelect('SELECT id FROM local_customers').getSingle();
+      expect(customers.read<String>('id'), unrelated);
+      final queue = await db.customSelect('SELECT entity_id FROM sync_outbox').getSingle();
+      expect(queue.read<String>('entity_id'), unrelated);
+      expect(await AppointmentSyncService(database: db).hasWebsiteBooking(_business, _request), isFalse);
+
+      // Simulate a worker that already selected the outbox row before deletion.
+      final fence = SyncReplayFence(db, networkAllowed: () => true);
+      final queueId = staleQueue.read<int>('id');
+      var transmitted = false;
+      await expectLater(fence.run(
+        _business, 'outbox:$queueId', () async => transmitted = true, outboxId: queueId,
+      ), throwsA(isA<SyncReplayDeferred>()));
+      expect(transmitted, isFalse);
+    } finally {
+      await db.close();
+      await directory.delete(recursive: true);
+    }
+  });
+
+  test('changed preview and attempted upload preserve the entire local graph', () async {
+    final db = BriskersLocalDatabase(NativeDatabase.memory());
+    try {
+      final customer = await _seed(db);
+      final service = LocalCustomerDelete(db, await _authority().authorizeLocal(_business));
+      final preview = await service.preview(_business, customer);
+      await db.customStatement(
+        "UPDATE local_customers SET display_name='Edited synthetic name' WHERE id=?",
+        [customer],
+      );
+      await expectLater(
+        service.confirm(_business, preview, preview.counts.keys.toSet()),
+        throwsStateError,
+      );
+      await db.customStatement(
+        "UPDATE sync_outbox SET last_attempt_at=1 WHERE entity_id=?",
+        [customer],
+      );
+      await expectLater(service.preview(_business, customer), throwsStateError);
+      expect(await db.customSelect('SELECT id FROM local_customers').get(), hasLength(1));
+      expect(await db.customSelect('SELECT id FROM local_appointments').get(), hasLength(1));
+      expect(await db.customSelect('SELECT id FROM sync_outbox').get(), hasLength(3));
+    } finally {
+      await db.close();
+    }
+  });
+}
