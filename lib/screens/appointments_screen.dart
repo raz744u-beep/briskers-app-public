@@ -87,8 +87,17 @@ class _AppointmentsScreenState extends State<AppointmentsScreen> {
   bool get _canCheckIn =>
       _canManage || widget.roleCode == 'kiosk';
 
+  String? get _websiteRequestsUserId {
+    try {
+      return supabase.auth.currentUser?.id;
+    } catch (_) {
+      // Saved appointments can open before the client is initialized.
+      return null;
+    }
+  }
+
   void _openWebsiteRequests() {
-    final userId = supabase.auth.currentUser?.id;
+    final userId = _websiteRequestsUserId;
     if (userId == null) return;
     Navigator.of(context).push(MaterialPageRoute<void>(
       builder: (_) => WebsiteAppointmentInboxScreen(
@@ -1273,7 +1282,7 @@ class _AppointmentsScreenState extends State<AppointmentsScreen> {
                       }),
                     ),
                   ),
-                if (_canManage && supabase.auth.currentUser != null)
+                if (_canManage && _websiteRequestsUserId != null)
                   ListTile(
                     leading: const Icon(Icons.inbox_outlined),
                     title: Text(tr('websiteRequests')),

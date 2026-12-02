@@ -160,7 +160,9 @@ class _ShellScreenState extends State<ShellScreen> with WidgetsBindingObserver {
 
     Future<void> openInbox() async {
       if (!await inbox.isEnabled() || !await alerts.isEnabled() ||
-          _websiteInboxOpen || !mounted || supabase.auth.currentUser?.id != userId) return;
+          _websiteInboxOpen || !mounted || supabase.auth.currentUser?.id != userId) {
+        return;
+      }
       _websiteInboxOpen = true;
       try {
         await Navigator.of(context).push(MaterialPageRoute<void>(
@@ -189,7 +191,9 @@ class _ShellScreenState extends State<ShellScreen> with WidgetsBindingObserver {
       }),
       FirebaseMessaging.onMessage.listen((message) async {
         if (!alerts.matches(message) || !await alerts.isEnabled() || !mounted ||
-            supabase.auth.currentUser?.id != userId) return;
+            supabase.auth.currentUser?.id != userId) {
+          return;
+        }
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
           content: Text(tr('websiteAppointmentAlertNew')),
           action: SnackBarAction(label: tr('websiteRequests'), onPressed: openInbox),

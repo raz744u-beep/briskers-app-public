@@ -51,9 +51,6 @@ class _AppointmentManageScreenState extends State<AppointmentManageScreen> {
           ?.toString().startsWith('local-appointment-') == true;
   // Existing appointments are always edited locally first in Auto mode too.
   bool get _offlineEditing => _editing;
-  bool get _useLocalCustomers => _offlineEditing ||
-      widget.websiteRequest != null ||
-      BriskersConnectionModeController.instance.forceOffline;
 
   final _title = TextEditingController(text: 'Service appointment');
   final _description = TextEditingController();
