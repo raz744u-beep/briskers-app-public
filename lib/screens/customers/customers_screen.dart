@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../core/formatters.dart';
 import '../../core/briskers_i18n.dart';
@@ -71,6 +72,11 @@ class _CustomersScreenState extends State<CustomersScreen> {
     _searchFocus.dispose();
     _search.dispose();
     super.dispose();
+  }
+
+  Future<void> _dismissSearchKeyboard() async {
+    _searchFocus.unfocus();
+    await SystemChannels.textInput.invokeMethod<void>('TextInput.hide');
   }
 
   Future<void> _load({bool refreshOnline = true}) async {
@@ -362,7 +368,7 @@ class _CustomersScreenState extends State<CustomersScreen> {
                         IconButton(
                           tooltip: 'Dismiss keyboard',
                           icon: const Icon(Icons.keyboard_hide_outlined),
-                          onPressed: _searchFocus.unfocus,
+                          onPressed: _dismissSearchKeyboard,
                         ),
                     ],
                     onChanged: _onSearchChanged,
