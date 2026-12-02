@@ -213,6 +213,26 @@ void main() {
     expect(find.byTooltip('Delete receipt photo'), findsNothing);
   }
 
+  test('recurring badge requires occurrence evidence in the transaction row', () {
+    expect(LocalFinancialCache.isRecurringOccurrence(_summary()), isFalse);
+    expect(LocalFinancialCache.isRecurringOccurrence({
+      ..._summary(),
+      'recurring_rule_id': 'synthetic-schedule',
+    }), isFalse);
+    expect(LocalFinancialCache.isRecurringOccurrence({
+      ..._summary(),
+      'recurring_rule_id': 'synthetic-schedule',
+      'recurring_occurrence_date': '2026-10-20',
+    }), isTrue);
+    expect(LocalFinancialCache.isRecurringOccurrence(
+      _summary(id: 'local-recurring-synthetic'),
+    ), isTrue);
+    expect(LocalFinancialCache.isRecurringOccurrence({
+      ..._summary(),
+      'recurring_engine_owned': true,
+    }), isTrue);
+  });
+
   testWidgets('generated occurrence remains recurring after detail refresh omits its rule', (tester) async {
     await open(tester, summary: {
       ..._summary(),
