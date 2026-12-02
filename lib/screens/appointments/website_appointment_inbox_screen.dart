@@ -139,8 +139,11 @@ class _WebsiteAppointmentInboxScreenState
 
   @override
   Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
     return Scaffold(
       appBar: AppBar(
+        backgroundColor: colors.primary,
+        foregroundColor: colors.onPrimary,
         title: Text(tr('websiteRequests')),
         actions: [
           if (_enabled)
@@ -153,8 +156,11 @@ class _WebsiteAppointmentInboxScreenState
         ],
       ),
       body: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
         children: [
           SwitchListTile(
+            tileColor: colors.primaryContainer,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
             title: Text(tr('receiveWebsiteRequests')),
             subtitle: Text(tr('receiveWebsiteRequestsDescription')),
             value: _enabled,
@@ -168,53 +174,86 @@ class _WebsiteAppointmentInboxScreenState
             )
           else if (_enabled && !_busy && WebsiteAppointmentAlerts.supportedPlatform)
             ListTile(
+              leading: Icon(Icons.notifications_off_outlined, color: colors.error),
               title: Text(tr('websiteAlertsInitializationFailed')),
             ),
           if (_busy) const LinearProgressIndicator(),
           if (_errorKey case final key?) ListTile(title: Text(tr(key))),
           if (_enabled && !_busy && _requests.isEmpty && _errorKey == null)
             ListTile(title: Text(tr('noWebsiteRequests'))),
-          for (final request in _requests)
-            ExpansionTile(
-              key: ValueKey(request.id),
-              title: Text(
-                request.name.isEmpty ? tr('websiteRequest') : request.name,
-              ),
-              subtitle: Text(
-                [
-                  request.vehicle,
-                  DateFormat.yMMMd(BriskersLanguageController.instance.code)
-                      .add_jm()
-                      .format(request.receivedAt.toLocal()),
-                ].where((value) => value.isNotEmpty).join(' · '),
-              ),
-              children: [
-                if (request.needsReview)
-                  ListTile(
-                    leading: const Icon(Icons.info_outline),
-                    title: Text(tr('websiteRequestNeedsReview')),
-                  ),
-                if (_booked.contains(request.bookingOperationId))
-                  ListTile(title: Text(request.isEstimate ? 'Draft estimate saved' : tr('websiteRequestBooked')))
-                else if (request.bookingOperationId != null)
-                  ListTile(
-                    leading: const Icon(Icons.event_available_outlined),
-                    title: Text(request.isEstimate ? 'Save draft estimate' : tr('bookWebsiteRequest')),
-                    onTap: () => _book(request),
-                  ),
-                for (final (label, value) in [
-                  ('websiteRequestPhone', request.phone),
-                  ('websiteRequestEmail', request.email),
-                  ('websiteRequestPreferredTime', request.preference),
-                  ('websiteRequestService', request.serviceNeeded),
-                ])
-                  if (value.isNotEmpty)
-                    ListTile(
-                      title: Text(tr(label)),
-                      subtitle: SelectableText(value),
-                    ),
-              ],
+          for (final request in _requests) _requestCard(context, request),
+        ],
+      ),
+    );
+  }
+
+  Widget _requestCard(BuildContext context, WebsiteAppointmentRequest request) {
+    final colors = Theme.of(context).colorScheme;
+    final operationId = request.bookingOperationId;
+    final booked = _booked.contains(operationId);
+    return Card(
+      margin: const EdgeInsets.only(top: 12),
+      color: colors.surface,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          ExpansionTile(
+            key: ValueKey(request.id),
+            title: Text(
+              request.name.isEmpty ? tr('websiteRequest') : request.name,
+              style: const TextStyle(fontWeight: FontWeight.w700),
             ),
+            subtitle: Text(
+              [
+                request.vehicle,
+                DateFormat.yMMMd(BriskersLanguageController.instance.code)
+                    .add_jm()
+                    .format(request.receivedAt.toLocal()),
+              ].where((value) => value.isNotEmpty).join(' · '),
+            ),
+            children: [
+              if (request.needsReview)
+                ListTile(
+                  leading: const Icon(Icons.info_outline),
+                  title: Text(tr('websiteRequestNeedsReview')),
+                ),
+              for (final (label, value) in [
+                ('websiteRequestPhone', request.phone),
+                ('websiteRequestEmail', request.email),
+                ('websiteRequestPreferredTime', request.preference),
+                ('websiteRequestService', request.serviceNeeded),
+              ])
+                if (value.isNotEmpty)
+                  ListTile(
+                    title: Text(tr(label)),
+                    subtitle: SelectableText(value),
+                  ),
+            ],
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+            child: booked
+                ? Text(
+                    request.isEstimate
+                        ? 'Draft estimate saved'
+                        : tr('websiteRequestBooked'),
+                    style: TextStyle(color: colors.primary),
+                  )
+                : operationId == null
+                    ? Text(
+                        tr('websiteRequestActionUnavailable'),
+                        style: TextStyle(color: colors.error),
+                      )
+                    : FilledButton.icon(
+                        onPressed: _busy ? null : () => _book(request),
+                        icon: Icon(request.isEstimate
+                            ? Icons.description_outlined
+                            : Icons.event_available_outlined),
+                        label: Text(request.isEstimate
+                            ? 'Save draft estimate'
+                            : tr('bookWebsiteRequest')),
+                      ),
+          ),
         ],
       ),
     );
