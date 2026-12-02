@@ -100,6 +100,32 @@ void main() {
         reason: 'Never borrow another shop\'s saved Job');
   });
 
+  test('Job Details fills in a missing VIN from its linked vehicle offline',
+      () async {
+    await addJob('linked');
+    await addJob('unlinked');
+    await addJob('different-shop-vehicle');
+    await db.customStatement(
+      "INSERT INTO local_vehicles (id, business_id, vin) VALUES "
+      "('shop-vehicle', 'shop', '1M8GDM9AXKP042788'), "
+      "('other-vehicle', 'other-shop', '1HGBH41JXMN109186')",
+    );
+    await db.customStatement(
+      "UPDATE local_jobs SET vehicle_id = 'shop-vehicle', vehicle_vin = ' ' "
+      "WHERE id = 'linked'",
+    );
+    await db.customStatement(
+      "UPDATE local_jobs SET vehicle_id = 'other-vehicle' "
+      "WHERE id = 'different-shop-vehicle'",
+    );
+    for (final coreOnly in [true, false]) {
+      final detail = await repository.jobDetail('shop', 'linked', coreOnly: coreOnly);
+      expect(detail?.job['vehicle_vin'], '1M8GDM9AXKP042788');
+    }
+    expect((await repository.jobDetail('shop', 'unlinked'))?.job['vehicle_vin'], isNull);
+    expect((await repository.jobDetail('shop', 'different-shop-vehicle'))?.job['vehicle_vin'], isNull);
+  });
+
   test(
     'synthetic J-6 completed today stays in first All page and Completed',
     () async {
