@@ -4,6 +4,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'core/briskers_i18n.dart';
 
 import 'screens/auth_gate.dart';
+import 'widgets/website_request_banner.dart';
 
 class BriskersApp extends StatelessWidget {
   const BriskersApp({super.key});
@@ -57,7 +58,7 @@ class BriskersApp extends StatelessWidget {
         final media = MediaQuery.of(context);
         return MediaQuery(
           data: media.copyWith(textScaler: TextScaler.noScaling),
-          child: child ?? const SizedBox.shrink(),
+          child: WebsiteRequestBanner(child: child ?? const SizedBox.shrink()),
         );
       },
       theme: applicationTheme,
