@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 
 import '../../core/briskers_colors.dart';
+import '../../core/module_modal_theme.dart';
 import '../../core/briskers_i18n.dart';
 import '../../services/appointment_sync_service.dart';
 import '../../services/website_appointment_alerts.dart';
@@ -19,12 +20,14 @@ class WebsiteAppointmentInboxScreen extends StatefulWidget {
     super.key,
     required this.inbox,
     required this.onBooked,
+    this.requestId,
   });
 
   static int _openCount = 0;
   static bool get isOpen => _openCount > 0;
 
   final WebsiteAppointmentInbox inbox;
+  final String? requestId;
   final Future<void> Function() onBooked;
 
   @override
@@ -184,9 +187,44 @@ class _WebsiteAppointmentInboxScreenState
     }
   }
 
+  Future<void> _remove(WebsiteAppointmentRequest request) async {
+    final confirmed = await showModuleDialog<bool>(
+      context: context,
+      accent: BriskersColors.appointments,
+      builder: (context) => AlertDialog(
+        title: const Text('Remove website request?'),
+        content: const Text('This removes the request from this device’s inbox.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: BriskersColors.destructive),
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Remove request'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    try {
+      await widget.inbox.removeRequest(request.id);
+      if (mounted) {
+        setState(() => _requests = _requests.where((row) => row.id != request.id).toList());
+      }
+    } catch (_) {
+      if (mounted) setState(() => _errorKey = 'websiteRequestRemoveFailed');
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
+    final visibleRequests = _requests.where(
+      (request) => !_booked.contains(request.bookingOperationId) &&
+          (widget.requestId == null || widget.requestId == request.id),
+    );
     return Scaffold(
       appBar: AppBar(
         backgroundColor: const Color(0xFF174B92),
@@ -238,9 +276,9 @@ class _WebsiteAppointmentInboxScreenState
             ),
           if (_busy) const LinearProgressIndicator(),
           if (_errorKey case final key?) ListTile(title: Text(tr(key))),
-          if (_enabled && !_busy && _requests.isEmpty && _errorKey == null)
+          if (_enabled && !_busy && visibleRequests.isEmpty && _errorKey == null)
             ListTile(title: Text(tr('noWebsiteRequests'))),
-          for (final request in _requests) _requestCard(context, request),
+          for (final request in visibleRequests) _requestCard(context, request),
         ],
       ),
     );
@@ -249,7 +287,6 @@ class _WebsiteAppointmentInboxScreenState
   Widget _requestCard(BuildContext context, WebsiteAppointmentRequest request) {
     final colors = Theme.of(context).colorScheme;
     final operationId = request.bookingOperationId;
-    final booked = _booked.contains(operationId);
     return Card(
       margin: const EdgeInsets.only(top: 12),
       color: colors.surface,
@@ -257,6 +294,7 @@ class _WebsiteAppointmentInboxScreenState
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           ExpansionTile(
+            initiallyExpanded: widget.requestId == request.id,
             key: ValueKey(request.id),
             title: Text(
               request.name.isEmpty ? tr('websiteRequest') : request.name,
@@ -287,18 +325,16 @@ class _WebsiteAppointmentInboxScreenState
                     title: Text(tr(label)),
                     subtitle: SelectableText(value),
                   ),
+              ListTile(
+                leading: const Icon(Icons.delete_outline, color: BriskersColors.destructive),
+                title: const Text('Remove request'),
+                onTap: _busy ? null : () => _remove(request),
+              ),
             ],
           ),
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-            child: booked
-                ? Text(
-                    request.isEstimate
-                        ? 'Draft estimate saved'
-                        : tr('websiteRequestBooked'),
-                    style: TextStyle(color: colors.primary),
-                  )
-                : operationId == null
+            child: operationId == null
                     ? Text(
                         tr('websiteRequestActionUnavailable'),
                         style: TextStyle(color: colors.error),

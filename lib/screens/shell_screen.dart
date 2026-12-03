@@ -164,7 +164,7 @@ class _ShellScreenState extends State<ShellScreen> with WidgetsBindingObserver {
     final bannerKey = 'website_request_banner_seen_${inbox.businessId}_$userId';
 
     var openingWebsiteInbox = false;
-    Future<void> openInbox() async {
+    Future<void> openInbox({String? requestId}) async {
       if (!await inbox.isEnabled() || !await alerts.isEnabled() ||
           !mounted || supabase.auth.currentUser?.id != userId) {
         return;
@@ -179,12 +179,14 @@ class _ShellScreenState extends State<ShellScreen> with WidgetsBindingObserver {
           MaterialPageRoute<void>(
             builder: (_) => WebsiteAppointmentInboxScreen(
               inbox: inbox,
+              requestId: requestId,
               onBooked: () async {},
             ),
           ),
         );
       } finally {
         openingWebsiteInbox = false;
+        if (mounted) unawaited(_checkWebsiteRequests?.call() ?? Future.value());
       }
     }
 
@@ -196,7 +198,6 @@ class _ShellScreenState extends State<ShellScreen> with WidgetsBindingObserver {
       }
     }
 
-    _websiteBannerAction = () => unawaited(openInbox());
     var checkingWebsiteRequests = false;
     _checkWebsiteRequests = () async {
       if (!mounted || !_foreground || checkingWebsiteRequests) return;
@@ -213,20 +214,32 @@ class _ShellScreenState extends State<ShellScreen> with WidgetsBindingObserver {
             .timeout(const Duration(seconds: 5));
         final preferences = await SharedPreferences.getInstance();
         final lastSeen = preferences.getInt(bannerKey) ?? 0;
-        final latest = requests.where((request) {
+        final shownKey = '${bannerKey}_request_ids';
+        final shown = preferences.getStringList(shownKey)?.toSet() ?? <String>{};
+        final next = requests.reversed.where((request) {
           final operationId = request.bookingOperationId;
           return operationId != null && !booked.contains(operationId) &&
-              request.receivedAt.millisecondsSinceEpoch > lastSeen;
+              request.receivedAt.millisecondsSinceEpoch > lastSeen &&
+              !shown.contains(request.id);
         }).firstOrNull;
-        if (latest == null || !mounted || !_foreground ||
+        if (next == null || !mounted || !_foreground ||
+            openingWebsiteInbox || WebsiteAppointmentInboxScreen.isOpen ||
+            WebsiteRequestBanner.action.value != null ||
             widget.businessId != inbox.businessId ||
             supabase.auth.currentUser?.id != userId) {
           return;
         }
+        _websiteBannerAction = () => unawaited(openInbox(requestId: next.id));
+        WebsiteRequestBanner.titleKey = next.isEstimate
+            ? 'websiteAlertEstimate'
+            : 'websiteAlertAppointment';
+        WebsiteRequestBanner.onDismiss = () => unawaited(_checkWebsiteRequests!());
         WebsiteRequestBanner.action.value = _websiteBannerAction;
-        await preferences.setInt(
-          bannerKey, latest.receivedAt.millisecondsSinceEpoch,
-        );
+        shown.add(next.id);
+        await preferences.setStringList(shownKey, [
+          for (final request in requests)
+            if (shown.contains(request.id)) request.id,
+        ]);
       } catch (_) {
         // The next foreground check can retry.
       } finally {
@@ -567,6 +580,7 @@ class _ShellScreenState extends State<ShellScreen> with WidgetsBindingObserver {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (identical(WebsiteRequestBanner.action.value, bannerAction)) {
           WebsiteRequestBanner.action.value = null;
+          WebsiteRequestBanner.onDismiss = null;
         }
       });
     }
