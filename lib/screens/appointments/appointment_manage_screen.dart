@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
+import '../../core/module_modal_theme.dart';
+
 import '../../core/formatters.dart';
 import '../../core/briskers_colors.dart';
 import '../../core/appointment_action_policy.dart';
@@ -369,7 +371,22 @@ class _AppointmentManageScreenState extends State<AppointmentManageScreen> {
             );
           },
         );
-        if (!saved) return;
+        if (!saved || !mounted) return;
+        final bookedTime = DateFormat.yMMMMEEEEd().add_jm().format(_startsAt);
+        await showModuleDialog<void>(
+          context: context,
+          accent: BriskersColors.appointments,
+          builder: (dialogContext) => AlertDialog(
+            title: const Text('Appointment booked'),
+            content: Text(bookedTime),
+            actions: [
+              FilledButton(
+                onPressed: () => Navigator.pop(dialogContext),
+                child: const Text('Done'),
+              ),
+            ],
+          ),
+        );
       } else if (!_editing) {
         await _sync.queueCreate(widget.businessId,
           customerId: customerId!,vehicleId: _vehicleId,
