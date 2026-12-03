@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 
 import '../../core/briskers_colors.dart';
+import '../../core/module_modal_theme.dart';
 import '../../core/briskers_i18n.dart';
 import '../../services/appointment_sync_service.dart';
 import '../../services/website_appointment_alerts.dart';
@@ -186,11 +187,43 @@ class _WebsiteAppointmentInboxScreenState
     }
   }
 
+  Future<void> _remove(WebsiteAppointmentRequest request) async {
+    final confirmed = await showModuleDialog<bool>(
+      context: context,
+      accent: BriskersColors.appointments,
+      builder: (context) => AlertDialog(
+        title: const Text('Remove website request?'),
+        content: const Text('This removes the request from this device’s inbox.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: BriskersColors.destructive),
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Remove request'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    try {
+      await widget.inbox.removeRequest(request.id);
+      if (mounted) {
+        setState(() => _requests = _requests.where((row) => row.id != request.id).toList());
+      }
+    } catch (_) {
+      if (mounted) setState(() => _errorKey = 'websiteRequestRemoveFailed');
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final visibleRequests = _requests.where(
-      (request) => widget.requestId == null || widget.requestId == request.id,
+      (request) => !_booked.contains(request.bookingOperationId) &&
+          (widget.requestId == null || widget.requestId == request.id),
     );
     return Scaffold(
       appBar: AppBar(
@@ -254,7 +287,6 @@ class _WebsiteAppointmentInboxScreenState
   Widget _requestCard(BuildContext context, WebsiteAppointmentRequest request) {
     final colors = Theme.of(context).colorScheme;
     final operationId = request.bookingOperationId;
-    final booked = _booked.contains(operationId);
     return Card(
       margin: const EdgeInsets.only(top: 12),
       color: colors.surface,
@@ -293,18 +325,16 @@ class _WebsiteAppointmentInboxScreenState
                     title: Text(tr(label)),
                     subtitle: SelectableText(value),
                   ),
+              ListTile(
+                leading: const Icon(Icons.delete_outline, color: BriskersColors.destructive),
+                title: const Text('Remove request'),
+                onTap: _busy ? null : () => _remove(request),
+              ),
             ],
           ),
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-            child: booked
-                ? Text(
-                    request.isEstimate
-                        ? 'Draft estimate saved'
-                        : tr('websiteRequestBooked'),
-                    style: TextStyle(color: colors.primary),
-                  )
-                : operationId == null
+            child: operationId == null
                     ? Text(
                         tr('websiteRequestActionUnavailable'),
                         style: TextStyle(color: colors.error),

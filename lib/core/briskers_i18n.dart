@@ -167,6 +167,7 @@ const Map<String, Map<String, String>> _translations = {
     'receiveWebsiteRequests': 'Receive website requests',
     'receiveWebsiteRequestsDescription': 'Use this device’s internet connection for website requests.',
     'noWebsiteRequests': 'No website appointment requests yet.',
+    'websiteRequestRemoveFailed': 'Couldn’t remove this request. Try again.',
     'websiteRequestsUnavailable': 'Couldn’t refresh website requests. Try again when connected.',
     'websiteRequest': 'Appointment request',
     'websiteRequestActionUnavailable': 'Booking or estimate saving is unavailable for this request. Open its details to review it.',

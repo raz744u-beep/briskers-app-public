@@ -80,6 +80,12 @@ void main() {
       await owner.refresh(),
       isEmpty,
     ); // No authenticated Supabase session.
+    final preferences = await SharedPreferences.getInstance();
+    const cacheKey = 'website_appointment_inbox_shop_owner_requests';
+    final cached = preferences.getString(cacheKey)!;
+    await owner.removeRequest('test-message');
+    await preferences.setString(cacheKey, cached);
+    expect(await inbox('shop', 'owner').cachedRequests(), isEmpty);
     await owner.setEnabled(false);
     await owner.setEnabled(true);
     expect(await owner.cachedRequests(), isEmpty);
