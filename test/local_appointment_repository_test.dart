@@ -51,6 +51,19 @@ void main() {
     expect(rows.single['can_check_in'], true);
     expect(rows.single['sync_state'], 'pending');
 
+    await database.customStatement(
+      "INSERT INTO local_customers (id,business_id,display_name) VALUES ('customer-1','business-1','Jane Customer')",
+    );
+    await database.customStatement(
+      "INSERT INTO local_vehicles (id,business_id,year,make,model) VALUES ('vehicle-1','business-1',2020,'BMW','X5')",
+    );
+    await database.customStatement(
+      "UPDATE local_appointments SET customer_name=NULL, vehicle_year=NULL, vehicle_make=NULL, vehicle_model=NULL WHERE id='appt-1'",
+    );
+    final offlineRows = await repository.appointments('business-1', search: 'jane');
+    expect(offlineRows.single['customer'], 'Jane Customer');
+    expect(offlineRows.single['vehicle_model'], 'X5');
+
     final one = await repository.appointment(
       'business-1',
       'appt-1',
