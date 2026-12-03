@@ -957,6 +957,8 @@ class _AppointmentsScreenState extends State<AppointmentsScreen> {
               ),
               subtitle: Text(
                 <String>[
+                  if (DateTime.tryParse(item['starts_at']?.toString() ?? '') case final start?)
+                    DateFormat.MMMd().add_jm().format(start.toLocal()),
                   item['title']?.toString() ?? '',
                   item['vehicle']?.toString() ?? '',
                 ].where((value) => value.isNotEmpty).join(' • '),
@@ -1418,7 +1420,7 @@ class _AppointmentsScreenState extends State<AppointmentsScreen> {
                                                     Text(
                                                       start == null
                                                                 ? '--'
-                                                                : DateFormat('h:mm a').format(start),
+                                                                : DateFormat.jm().format(start),
                                                       style: const TextStyle(
                                                         fontSize: 16,
                                                         fontWeight: FontWeight.w900,
@@ -1440,6 +1442,8 @@ class _AppointmentsScreenState extends State<AppointmentsScreen> {
                                                     ),
                                                   ],
                                                 ),
+                                                if (start != null)
+                                                  Text(DateFormat.yMMMEd().format(start)),
                                                 if (vehicle.isNotEmpty) ...[
                                                   const SizedBox(height: 3),
                                                   Text(

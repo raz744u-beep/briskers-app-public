@@ -20,6 +20,17 @@ class WebsiteAppointmentInbox {
   String get _preferenceKey =>
       'website_appointment_inbox_${businessId}_$userId';
   String get _cacheKey => '${_preferenceKey}_requests';
+  String get _removedKey => '${_preferenceKey}_removed';
+
+  Future<void> removeRequest(String id) async {
+    final preferences = await SharedPreferences.getInstance();
+    final removed = preferences.getStringList(_removedKey)?.toSet() ?? <String>{};
+    if (!await preferences.setStringList(_removedKey, [...removed, id])) {
+      throw StateError('Could not remove the website request.');
+    }
+    _refreshes.add((_cacheKey, await cachedRequests()));
+  }
+
 
   static final _refreshes = StreamController<
       (String, List<WebsiteAppointmentRequest>)>.broadcast();
@@ -47,7 +58,7 @@ class WebsiteAppointmentInbox {
     final cached = preferences.getString(_cacheKey);
     if (cached == null) return [];
     try {
-      return _requests(jsonDecode(cached) as List<dynamic>);
+      return _requests(jsonDecode(cached) as List<dynamic>, preferences);
     } on FormatException {
       return [];
     } on TypeError {
@@ -76,19 +87,21 @@ class WebsiteAppointmentInbox {
     if (_client.auth.currentUser?.id != userId || !await isEnabled()) {
       return [];
     }
-    final requests = _requests(rows);
     final preferences = await SharedPreferences.getInstance();
+    final requests = _requests(rows, preferences);
     await preferences.setString(_cacheKey, jsonEncode(rows));
     _refreshes.add((_cacheKey, requests));
     return requests;
   }
 
-  List<WebsiteAppointmentRequest> _requests(List<dynamic> rows) {
+  List<WebsiteAppointmentRequest> _requests(List<dynamic> rows, SharedPreferences preferences) {
+    final removed = preferences.getStringList(_removedKey)?.toSet() ?? <String>{};
     return rows
         .map(
           (row) =>
               WebsiteAppointmentRequest.fromRow(row as Map<String, dynamic>),
         )
+        .where((request) => !removed.contains(request.id))
         .toList(growable: false);
   }
 }
@@ -106,7 +119,15 @@ class WebsiteAppointmentRequest {
   final Map<String, dynamic> _fields;
 
   String get name => _text('name');
-  String get phone => _text('phone');
+  String get requestedDate => _text('requestedDate');
+  String get requestedTime => _text('requestedTime');
+  String get phone {
+    final raw = _text('phone');
+    var digits = raw.replaceAll(RegExp(r'\D'), '');
+    if (digits.length == 11 && digits.startsWith('1')) digits = digits.substring(1);
+    if (digits.length != 10) return raw;
+    return '${digits.substring(0, 3)}-${digits.substring(3, 6)}-${digits.substring(6)}';
+  }
   String get email => _text('email');
   String get serviceNeeded => _text('serviceNeeded');
   String get vehicleYear => _text('vehicleYear');

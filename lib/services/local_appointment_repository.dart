@@ -25,6 +25,17 @@ class LocalAppointmentRepository {
         rows.first.read<int>('bootstrapped') == 1;
   }
 
+  static const _scheduleProjection = '''
+    SELECT a.*, c.display_name AS linked_customer_name,
+           v.year AS linked_vehicle_year, v.make AS linked_vehicle_make,
+           v.model AS linked_vehicle_model
+    FROM local_appointments a
+    LEFT JOIN local_customers c ON c.business_id = a.business_id
+      AND c.id = a.customer_id
+    LEFT JOIN local_vehicles v ON v.business_id = a.business_id
+      AND v.id = a.vehicle_id
+  ''';
+
   Future<List<Map<String, dynamic>>> appointments(
     String businessId, {
     String filter = 'all',
@@ -53,11 +64,11 @@ class LocalAppointmentRepository {
     final query = search?.trim().toLowerCase() ?? '';
     if (query.isNotEmpty) {
       where.add('''
-        (lower(COALESCE(a.customer_name, '')) LIKE ?
+        (lower(COALESCE(NULLIF(a.customer_name, ''), c.display_name, '')) LIKE ?
          OR lower(COALESCE(a.customer_phone_norm, '')) LIKE ?
          OR lower(COALESCE(a.vehicle_label, '')) LIKE ?
-         OR lower(COALESCE(a.vehicle_make, '')) LIKE ?
-         OR lower(COALESCE(a.vehicle_model, '')) LIKE ?
+         OR lower(COALESCE(NULLIF(a.vehicle_make, ''), v.make, '')) LIKE ?
+         OR lower(COALESCE(NULLIF(a.vehicle_model, ''), v.model, '')) LIKE ?
          OR lower(COALESCE(a.title, '')) LIKE ?
          OR lower(COALESCE(a.description, '')) LIKE ?
          OR EXISTS (
@@ -79,8 +90,7 @@ class LocalAppointmentRepository {
 
     final rows = await _database.customSelect(
       '''
-      SELECT a.*
-      FROM local_appointments a
+      $_scheduleProjection
       WHERE ${where.join(' AND ')}
       ORDER BY $order
       $limit
@@ -175,9 +185,8 @@ class LocalAppointmentRepository {
   ) async {
     final rows = await _database.customSelect(
       '''
-      SELECT *
-      FROM local_appointments
-      WHERE business_id = ? AND id = ?
+      $_scheduleProjection
+      WHERE a.business_id = ? AND a.id = ?
       LIMIT 1
       ''',
       variables: [
@@ -202,10 +211,10 @@ class LocalAppointmentRepository {
       'status': row.read<String>('status'),
       'title': row.read<String>('title'),
       'description': row.readNullable<String>('description'),
-      'customer': row.readNullable<String>('customer_name'),
-      'vehicle_year': row.readNullable<int>('vehicle_year'),
-      'vehicle_make': row.readNullable<String>('vehicle_make'),
-      'vehicle_model': row.readNullable<String>('vehicle_model'),
+      'customer': _nonblank(row.data['customer_name']) ?? row.data['linked_customer_name'],
+      'vehicle_year': row.data['vehicle_year'] ?? row.data['linked_vehicle_year'],
+      'vehicle_make': _nonblank(row.data['vehicle_make']) ?? row.data['linked_vehicle_make'],
+      'vehicle_model': _nonblank(row.data['vehicle_model']) ?? row.data['linked_vehicle_model'],
       'vehicle': row.readNullable<String>('vehicle_label'),
       'mechanic': row.readNullable<String>('mechanic_name'),
       'can_check_in': row.read<int>('can_check_in') == 1,
@@ -216,6 +225,9 @@ class LocalAppointmentRepository {
       '_local_snapshot': true,
     };
   }
+
+  String? _nonblank(Object? value) =>
+      value is String && value.trim().isNotEmpty ? value : null;
 
   String? _isoFromDb(Object? value) {
     if (value == null) return null;
