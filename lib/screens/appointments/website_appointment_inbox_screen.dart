@@ -19,12 +19,14 @@ class WebsiteAppointmentInboxScreen extends StatefulWidget {
     super.key,
     required this.inbox,
     required this.onBooked,
+    this.requestId,
   });
 
   static int _openCount = 0;
   static bool get isOpen => _openCount > 0;
 
   final WebsiteAppointmentInbox inbox;
+  final String? requestId;
   final Future<void> Function() onBooked;
 
   @override
@@ -187,6 +189,9 @@ class _WebsiteAppointmentInboxScreenState
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
+    final visibleRequests = _requests.where(
+      (request) => widget.requestId == null || widget.requestId == request.id,
+    );
     return Scaffold(
       appBar: AppBar(
         backgroundColor: const Color(0xFF174B92),
@@ -238,9 +243,9 @@ class _WebsiteAppointmentInboxScreenState
             ),
           if (_busy) const LinearProgressIndicator(),
           if (_errorKey case final key?) ListTile(title: Text(tr(key))),
-          if (_enabled && !_busy && _requests.isEmpty && _errorKey == null)
+          if (_enabled && !_busy && visibleRequests.isEmpty && _errorKey == null)
             ListTile(title: Text(tr('noWebsiteRequests'))),
-          for (final request in _requests) _requestCard(context, request),
+          for (final request in visibleRequests) _requestCard(context, request),
         ],
       ),
     );
@@ -257,6 +262,7 @@ class _WebsiteAppointmentInboxScreenState
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           ExpansionTile(
+            initiallyExpanded: widget.requestId == request.id,
             key: ValueKey(request.id),
             title: Text(
               request.name.isEmpty ? tr('websiteRequest') : request.name,

@@ -6,6 +6,8 @@ class WebsiteRequestBanner extends StatelessWidget {
   const WebsiteRequestBanner({super.key, required this.child});
 
   static final action = ValueNotifier<VoidCallback?>(null);
+  static String titleKey = 'websiteAppointmentAlertNew';
+  static VoidCallback? onDismiss;
   final Widget child;
 
   @override
@@ -52,7 +54,7 @@ class WebsiteRequestBanner extends StatelessWidget {
                           child: Semantics(
                             liveRegion: true,
                             child: Text(
-                              tr('websiteAppointmentAlertNew'),
+                              tr(titleKey),
                               style: const TextStyle(
                                 fontSize: 19,
                                 fontWeight: FontWeight.w800,
@@ -76,7 +78,10 @@ class WebsiteRequestBanner extends StatelessWidget {
                             context,
                           ).closeButtonTooltip,
                           child: IconButton(
-                            onPressed: () => action.value = null,
+                            onPressed: () {
+                              action.value = null;
+                              onDismiss?.call();
+                            },
                             icon: const Icon(Icons.close, color: ink),
                           ),
                         ),
