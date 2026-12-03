@@ -206,7 +206,9 @@ class _ShellScreenState extends State<ShellScreen> with WidgetsBindingObserver {
         final requests = await inbox.refresh();
         if (!mounted || _websiteInboxOpen || !_foreground ||
             widget.businessId != inbox.businessId ||
-            supabase.auth.currentUser?.id != userId) return;
+            supabase.auth.currentUser?.id != userId) {
+          return;
+        }
         final latest = requests.where((request) =>
             request.bookingOperationId == null).firstOrNull;
         final receivedAt = latest?.receivedAt.millisecondsSinceEpoch;

@@ -60,10 +60,12 @@ class WebsiteRequestBanner extends StatelessWidget {
                           onPressed: open,
                           child: Text(tr('websiteAppointmentAlertView')),
                         ),
-                        IconButton(
-                          tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
-                          onPressed: () => action.value = null,
-                          icon: const Icon(Icons.close),
+                        Semantics(
+                          label: MaterialLocalizations.of(context).closeButtonTooltip,
+                          child: IconButton(
+                            onPressed: () => action.value = null,
+                            icon: const Icon(Icons.close),
+                          ),
                         ),
                       ],
                     ),

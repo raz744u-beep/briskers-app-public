@@ -22,7 +22,7 @@ void main() {
     expect(find.text('Invoice screen'), findsOneWidget);
     await tester.tap(find.text('View request'));
     expect(opened, isTrue);
-    await tester.tap(find.byTooltip('Close'));
+    await tester.tap(find.byIcon(Icons.close));
     await tester.pumpAndSettle();
     expect(find.text('New website request'), findsNothing);
   });
