@@ -826,7 +826,7 @@ class _JobDetailScreenState extends State<JobDetailScreen>
     }
 
     try {
-      final job = await LocalJobCoreProjection.merge(localDatabase, widget.businessId,
+      final job = await LocalJobCoreProjection.forDetail(localDatabase, widget.businessId,
         await _api.jobDetail(widget.businessId, _jobId));
       if (!_currentLoad(epoch)) return;
       final statuses = await _api.jobStatuses(widget.businessId);
