@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:shared_preferences/shared_preferences.dart';
@@ -19,6 +20,13 @@ class WebsiteAppointmentInbox {
   String get _preferenceKey =>
       'website_appointment_inbox_${businessId}_$userId';
   String get _cacheKey => '${_preferenceKey}_requests';
+
+  static final _refreshes = StreamController<
+      (String, List<WebsiteAppointmentRequest>)>.broadcast();
+
+  Stream<List<WebsiteAppointmentRequest>> get updates => _refreshes.stream
+      .where((refresh) => refresh.$1 == _cacheKey)
+      .map((refresh) => refresh.$2);
 
   Future<bool> isEnabled() async {
     final preferences = await SharedPreferences.getInstance();
@@ -71,6 +79,7 @@ class WebsiteAppointmentInbox {
     final requests = _requests(rows);
     final preferences = await SharedPreferences.getInstance();
     await preferences.setString(_cacheKey, jsonEncode(rows));
+    _refreshes.add((_cacheKey, requests));
     return requests;
   }
 

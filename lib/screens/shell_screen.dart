@@ -150,37 +150,41 @@ class _ShellScreenState extends State<ShellScreen> with WidgetsBindingObserver {
   StreamSubscription<VerifiedInvoiceClosed>? _invoiceClosures;
   StreamSubscription<String>? _homeDocumentsSyncSubscription;
   final List<StreamSubscription<dynamic>> _websiteAlertSubscriptions = [];
-  bool _websiteInboxOpen = false;
+  Timer? _websiteRequestTimer;
   VoidCallback? _websiteBannerAction;
   Future<void> Function()? _checkWebsiteRequests;
 
   Future<void> _startWebsiteAlerts() async {
     if (!{'owner', 'manager', 'office'}.contains(widget.roleCode)) return;
-    if (!await WebsiteAppointmentAlerts.available() || !mounted) return;
     final userId = supabase.auth.currentUser?.id;
     if (userId == null) return;
     final alerts = WebsiteAppointmentAlerts(widget.businessId, userId);
+    final appointmentSync = AppointmentSyncService();
     final inbox = WebsiteAppointmentInbox(businessId: widget.businessId, userId: userId);
     final bannerKey = 'website_request_banner_seen_${inbox.businessId}_$userId';
 
+    var openingWebsiteInbox = false;
     Future<void> openInbox() async {
       if (!await inbox.isEnabled() || !await alerts.isEnabled() ||
-          _websiteInboxOpen || !mounted || supabase.auth.currentUser?.id != userId) {
+          !mounted || supabase.auth.currentUser?.id != userId) {
         return;
       }
       if (identical(WebsiteRequestBanner.action.value, _websiteBannerAction)) {
         WebsiteRequestBanner.action.value = null;
       }
-      _websiteInboxOpen = true;
+      if (openingWebsiteInbox || WebsiteAppointmentInboxScreen.isOpen) return;
+      openingWebsiteInbox = true;
       try {
-        await Navigator.of(context, rootNavigator: true).push(MaterialPageRoute<void>(
-          builder: (_) => WebsiteAppointmentInboxScreen(
-            inbox: inbox,
-            onBooked: () async {},
+        await Navigator.of(context, rootNavigator: true).push(
+          MaterialPageRoute<void>(
+            builder: (_) => WebsiteAppointmentInboxScreen(
+              inbox: inbox,
+              onBooked: () async {},
+            ),
           ),
-        ));
+        );
       } finally {
-        _websiteInboxOpen = false;
+        openingWebsiteInbox = false;
       }
     }
 
@@ -193,59 +197,53 @@ class _ShellScreenState extends State<ShellScreen> with WidgetsBindingObserver {
     }
 
     _websiteBannerAction = () => unawaited(openInbox());
+    var checkingWebsiteRequests = false;
     _checkWebsiteRequests = () async {
-      if (_websiteInboxOpen) return;
+      if (!mounted || !_foreground || checkingWebsiteRequests) return;
+      checkingWebsiteRequests = true;
       try {
-        if (!await alerts.isEnabled() || !await inbox.isEnabled()) return;
-        final preferences = await SharedPreferences.getInstance();
-        final lastSeen = preferences.getInt(bannerKey);
-        if (lastSeen == null) {
-          await preferences.setInt(bannerKey, DateTime.now().millisecondsSinceEpoch);
-          return;
-        }
+        if (!await inbox.isEnabled()) return;
         final requests = await inbox.refresh();
-        if (!mounted || _websiteInboxOpen || !_foreground ||
+        if (!await alerts.isEnabled() || !mounted || !_foreground ||
             widget.businessId != inbox.businessId ||
             supabase.auth.currentUser?.id != userId) {
           return;
         }
-        final latest = requests.where((request) =>
-            request.bookingOperationId == null).firstOrNull;
-        final receivedAt = latest?.receivedAt.millisecondsSinceEpoch;
-        if (receivedAt == null || receivedAt <= (preferences.getInt(bannerKey) ?? 0)) {
-          return;
-        }
-        await preferences.setInt(bannerKey, receivedAt);
-        if (mounted && _foreground && !_websiteInboxOpen &&
-            widget.businessId == inbox.businessId &&
-            supabase.auth.currentUser?.id == userId) {
-          WebsiteRequestBanner.action.value = _websiteBannerAction;
-        }
+        final booked = await appointmentSync.websiteBookings(inbox.businessId)
+            .timeout(const Duration(seconds: 5));
+        final preferences = await SharedPreferences.getInstance();
+        final lastSeen = preferences.getInt(bannerKey) ?? 0;
+        final latest = requests.where((request) {
+          final operationId = request.bookingOperationId;
+          return operationId != null && !booked.contains(operationId) &&
+              request.receivedAt.millisecondsSinceEpoch > lastSeen;
+        }).firstOrNull;
+        if (latest == null || !mounted || !_foreground ||
+            widget.businessId != inbox.businessId ||
+            supabase.auth.currentUser?.id != userId) return;
+        WebsiteRequestBanner.action.value = _websiteBannerAction;
+        await preferences.setInt(
+          bannerKey, latest.receivedAt.millisecondsSinceEpoch,
+        );
       } catch (_) {
-        // Background catch-up can retry on the next resume.
+        // The next foreground check can retry.
+      } finally {
+        checkingWebsiteRequests = false;
       }
     };
+    _websiteRequestTimer = Timer.periodic(const Duration(minutes: 1), (_) {
+      unawaited(_checkWebsiteRequests!());
+    });
+    unawaited(_checkWebsiteRequests!());
+
+    if (!await WebsiteAppointmentAlerts.available() || !mounted) return;
     _websiteAlertSubscriptions.addAll([
       FirebaseMessaging.instance.onTokenRefresh.listen(refresh),
       FirebaseMessaging.onMessageOpenedApp.listen((message) {
         if (alerts.matches(message)) unawaited(openInbox());
       }),
-      FirebaseMessaging.onMessage.listen((message) async {
-        if (!alerts.matches(message) || !await alerts.isEnabled() ||
-            !await inbox.isEnabled() || !mounted || _websiteInboxOpen ||
-            supabase.auth.currentUser?.id != userId) {
-          return;
-        }
-        WebsiteRequestBanner.action.value = _websiteBannerAction;
-        try {
-          final preferences = await SharedPreferences.getInstance();
-          final sentAt = message.sentTime?.millisecondsSinceEpoch;
-          if (sentAt != null && sentAt > (preferences.getInt(bannerKey) ?? 0)) {
-            await preferences.setInt(bannerKey, sentAt);
-          }
-        } catch (_) {
-          // The displayed banner remains actionable if storage is unavailable.
-        }
+      FirebaseMessaging.onMessage.listen((message) {
+        if (alerts.matches(message)) unawaited(_checkWebsiteRequests!());
       }),
     ]);
     try {
@@ -255,7 +253,6 @@ class _ShellScreenState extends State<ShellScreen> with WidgetsBindingObserver {
       // Existing app navigation is available when Firebase is unavailable.
     }
     unawaited(refresh());
-    unawaited(_checkWebsiteRequests!());
   }
 
   @override
@@ -560,6 +557,7 @@ class _ShellScreenState extends State<ShellScreen> with WidgetsBindingObserver {
     _tasksCountSubscription?.cancel();
     _activeTasksCount.dispose();
     _retirementRetry?.cancel();
+    _websiteRequestTimer?.cancel();
     _retirementChanges?.cancel();
     _customerReviewsSubscription?.cancel();
     final bannerAction = _websiteBannerAction;

@@ -59,29 +59,38 @@ class TasksWorkspace extends StatefulWidget {
   State<TasksWorkspace> createState() => _TasksWorkspaceState();
 }
 
+class _TaskFilters {
+  final search = TextEditingController();
+  String employee = '';
+  String status = 'Active';
+  String kind = 'All Types';
+  String category = 'All Categories';
+  String job = 'All Jobs';
+  String date = 'Any';
+  String servicePeriod = 'Any time';
+  String sort = 'Newest First';
+}
+
 class _TasksWorkspaceState extends State<TasksWorkspace> {
   late bool _general;
-  final _search = TextEditingController();
-  String _employee = '';
-  String _status = 'Active';
-  String _kind = 'All Types';
-  String _category = 'All Categories';
-  String _job = 'All Jobs';
-  String _date = 'Any';
-  String _servicePeriod = 'Any time';
-  String _sort = 'Newest First';
+  final _serviceFilters = _TaskFilters();
+  final _generalFilters = _TaskFilters();
+  _TaskFilters get _currentFilters =>
+      _general ? _generalFilters : _serviceFilters;
+  TextEditingController get _search => _currentFilters.search;
 
   @override
   void initState() {
     super.initState();
     _general = widget.initialGeneral;
-    _search.addListener(_onSearch);
+    _serviceFilters.search.addListener(_onSearch);
+    _generalFilters.search.addListener(_onSearch);
   }
 
   @override
   void dispose() {
-    _search.removeListener(_onSearch);
-    _search.dispose();
+    _serviceFilters.search.dispose();
+    _generalFilters.search.dispose();
     super.dispose();
   }
 
@@ -100,59 +109,63 @@ class _TasksWorkspaceState extends State<TasksWorkspace> {
     }
   }
 
-  bool _matchesStatus(Map<String, dynamic> row) {
+  bool _matchesStatus(Map<String, dynamic> row, String statusFilter) {
     final status = _statusName(row['status']);
     // Historical invoice labor is visible under All / Paid / Done,
     // but never masquerades as a new active or payable task.
     final historical = row['archived_labor'] == 1;
-    if (historical && (_status == 'Active' || _status == 'Unpaid'))
+    if (historical && (statusFilter == 'Active' || statusFilter == 'Unpaid'))
       return false;
-    if (_status == 'Unpaid') {
+    if (statusFilter == 'Unpaid') {
       return status == 'Done' && (row['remaining_minutes'] as int? ?? 0) > 0;
     }
-    if (_status == 'Paid') {
+    if (statusFilter == 'Paid') {
       return status == 'Done' && row['paid'] == 1;
     }
-    return _status == 'All' ||
-        (_status == 'Active' && status != 'Done') ||
-        (_status == 'Completed' && status == 'Done') ||
-        status == _status;
+    return statusFilter == 'All' ||
+        (statusFilter == 'Active' && status != 'Done') ||
+        (statusFilter == 'Completed' && status == 'Done') ||
+        status == statusFilter;
   }
 
-  bool _matchesEmployee(Map<String, dynamic> row, {required bool general}) {
-    if (_employee.isEmpty) return true;
-    if (general) return row['employee_id']?.toString() == _employee;
+  bool _matchesEmployee(
+    Map<String, dynamic> row,
+    String employee, {
+    required bool general,
+  }) {
+    if (employee.isEmpty) return true;
+    if (general) return row['employee_id']?.toString() == employee;
     final line = row['line_id']?.toString() ?? '';
     final allocations = widget.allocationsByLine[line] ?? const [];
     if (allocations.isNotEmpty) {
-      return allocations.any((a) => a['employee_id']?.toString() == _employee);
+      return allocations.any((a) => a['employee_id']?.toString() == employee);
     }
-    return row['employee_id']?.toString() == _employee;
+    return row['employee_id']?.toString() == employee;
   }
 
-  bool _matchesDate(Map<String, dynamic> row) {
-    if (_date == 'Any') return true;
+  bool _matchesDate(Map<String, dynamic> row, String dateFilter) {
+    if (dateFilter == 'Any') return true;
     final raw = row['due_at'];
     if (raw is! int) return false;
     final due = DateTime.fromMillisecondsSinceEpoch(raw);
     final now = DateTime.now();
     final day = DateTime(now.year, now.month, now.day);
     final date = DateTime(due.year, due.month, due.day);
-    if (_date == 'Today') return date == day;
-    if (_date == 'This Week') {
+    if (dateFilter == 'Today') return date == day;
+    if (dateFilter == 'This Week') {
       final monday = day.subtract(Duration(days: day.weekday - 1));
       return !date.isBefore(monday) &&
           date.isBefore(monday.add(const Duration(days: 7)));
     }
-    if (_date == 'Overdue') return date.isBefore(day);
+    if (dateFilter == 'Overdue') return date.isBefore(day);
     return true;
   }
 
   // Service periods use actual saved Job/invoice/completion dates—not
   // list position or invoice number. Unknown dates stay visible only when
   // the Owner chooses All time; this prevents fabricated recent activity.
-  bool _matchesServicePeriod(Map<String, dynamic> row) {
-    if (_servicePeriod == 'Any time') return true;
+  bool _matchesServicePeriod(Map<String, dynamic> row, String period) {
+    if (period == 'Any time') return true;
     final isDone = _statusName(row['status']) == 'Done';
     final completed = isDone
         ? ServiceTaskOrder.timestamp(row['completed_date'])
@@ -171,7 +184,7 @@ class _TasksWorkspaceState extends State<TasksWorkspace> {
     final now = DateTime.now();
     final day = DateTime(now.year, now.month, now.day);
     final weekStart = day.subtract(Duration(days: day.weekday - 1));
-    switch (_servicePeriod) {
+    switch (period) {
       case 'This week':
         return !date.isBefore(weekStart) &&
             date.isBefore(weekStart.add(const Duration(days: 7)));
@@ -192,10 +205,9 @@ class _TasksWorkspaceState extends State<TasksWorkspace> {
     }
   }
 
-  List<Map<String, dynamic>> get _service => _serviceRows();
-
-  List<Map<String, dynamic>> _serviceRows({bool includeCompleted = false}) {
-    final q = _search.text.toLowerCase().trim();
+  List<Map<String, dynamic>> _serviceRows({required bool sort}) {
+    final filters = _serviceFilters;
+    final q = filters.search.text.toLowerCase().trim();
     final rows = widget.serviceTasks.where((task) {
       if (widget.scopedJob != null && task['job_id'] != widget.scopedJob)
         return false;
@@ -210,18 +222,14 @@ class _TasksWorkspaceState extends State<TasksWorkspace> {
       final isInvoice =
           sourceKind == 'invoice' ||
           (sourceKind == null && task['document_id'] != null);
-      if (_kind == 'Invoice Labor' && !isInvoice) return false;
-      if (_kind == 'Rechecks' && sourceKind != 'recheck') return false;
-      if (_job != 'All Jobs' && task['job_id']?.toString() != _job)
+      if (filters.kind == 'Invoice Labor' && !isInvoice) return false;
+      if (filters.kind == 'Rechecks' && sourceKind != 'recheck') return false;
+      if (filters.job != 'All Jobs' && task['job_id']?.toString() != filters.job)
         return false;
       return task['source_missing'] != 1 &&
-          (_matchesStatus(task) ||
-              (includeCompleted &&
-                  _status == 'Active' &&
-                  task['status'] == 'done' &&
-                  task['archived_labor'] != 1)) &&
-          _matchesEmployee(task, general: false) &&
-          _matchesServicePeriod(task) &&
+          _matchesStatus(task, filters.status) &&
+          _matchesEmployee(task, filters.employee, general: false) &&
+          _matchesServicePeriod(task, filters.servicePeriod) &&
           (q.isEmpty ||
               desc.contains(q) ||
               ['customer_name', 'vehicle_label', 'description'].any(
@@ -240,24 +248,30 @@ class _TasksWorkspaceState extends State<TasksWorkspace> {
                   .toLowerCase()
                   .contains(q));
     }).toList();
-    rows.sort(
-      (a,b){final jobOrder=ServiceTaskOrder.compareJobs(a,b,newest:_sort!='Oldest First');return jobOrder!=0?jobOrder:ServiceTaskOrder.compareLines(a,b,newest:_sort!='Oldest First');},
-    );
+    if (!sort) return rows;
+    final newest = filters.sort != 'Oldest First';
+    rows.sort((a, b) {
+      final jobOrder = ServiceTaskOrder.compareJobs(a, b, newest: newest);
+      return jobOrder != 0
+          ? jobOrder
+          : ServiceTaskOrder.compareLines(a, b, newest: newest);
+    });
     return rows;
   }
 
-  List<Map<String, dynamic>> get _internal {
-    final q = _search.text.toLowerCase().trim();
+  List<Map<String, dynamic>> _generalRows({required bool sort}) {
+    final filters = _generalFilters;
+    final q = filters.search.text.toLowerCase().trim();
     final rows = widget.generalTasks.where((task) {
       if (widget.scopedJob != null && task['job_id'] != widget.scopedJob)
         return false;
       final description = task['description']?.toString().toLowerCase() ?? '';
-      return (_job == 'All Jobs' || task['job_id'] == _job) &&
-          _matchesStatus(task) &&
-          _matchesEmployee(task, general: true) &&
-          (_category == 'All Categories' ||
-              task['category']?.toString() == _category) &&
-          _matchesDate(task) &&
+      return (filters.job == 'All Jobs' || task['job_id'] == filters.job) &&
+          _matchesStatus(task, filters.status) &&
+          _matchesEmployee(task, filters.employee, general: true) &&
+          (filters.category == 'All Categories' ||
+              task['category']?.toString() == filters.category) &&
+          _matchesDate(task, filters.date) &&
           (q.isEmpty ||
               description.contains(q) ||
               ['job_number', 'customer_name', 'vehicle_label'].any(
@@ -268,30 +282,18 @@ class _TasksWorkspaceState extends State<TasksWorkspace> {
                   .toLowerCase()
                   .contains(q));
     }).toList();
+    if (!sort) return rows;
     rows.sort((a, b) {
-      if (_sort == 'Due Date') {
+      if (filters.sort == 'Due Date') {
         final left = a['due_at'] as int? ?? 9223372036854775807;
         final right = b['due_at'] as int? ?? 9223372036854775807;
         return left.compareTo(right);
       }
       final d = ((b['id'] as int?) ?? 0).compareTo((a['id'] as int?) ?? 0);
-      return _sort == 'Oldest First' ? -d : d;
+      return filters.sort == 'Oldest First' ? -d : d;
     });
     return rows;
   }
-
-  // Category totals describe all tasks in the current workspace scope,
-  // independent of search and status filters (including Done tasks).
-  int get _serviceCategoryCount => widget.serviceTasks.where((task) =>
-      (widget.scopedJob == null || task['job_id'] == widget.scopedJob) &&
-      (_job == 'All Jobs' || task['job_id'] == _job) &&
-      _matchesEmployee(task, general: false) &&
-      _matchesServicePeriod(task)).length;
-  int get _generalCategoryCount => widget.generalTasks.where((task) =>
-      (widget.scopedJob == null || task['job_id'] == widget.scopedJob) &&
-      (_job == 'All Jobs' || task['job_id'] == _job) &&
-      _matchesEmployee(task, general: true) &&
-      _matchesDate(task)).length;
 
   List<String> get _employeeChoices => [
     'All Employees',
@@ -315,9 +317,9 @@ class _TasksWorkspaceState extends State<TasksWorkspace> {
   }
 
   Future<void> _filters() async {
-    var employee = _employee;
-    var status = _status, type = _kind, category = _category;
-    var job = _job, date = _date, sort = _sort, period = _servicePeriod;
+    var employee = _currentFilters.employee;
+    var status = _currentFilters.status, type = _currentFilters.kind, category = _currentFilters.category;
+    var job = _currentFilters.job, date = _currentFilters.date, sort = _currentFilters.sort, period = _currentFilters.servicePeriod;
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -513,14 +515,14 @@ class _TasksWorkspaceState extends State<TasksWorkspace> {
                       ),
                       onPressed: () {
                         setState(() {
-                          _employee = employee;
-                          _status = status;
-                          _kind = type;
-                          _category = category;
-                          _job = job;
-                          _date = date;
-                          _sort = sort;
-                          _servicePeriod = period;
+                          _currentFilters.employee = employee;
+                          _currentFilters.status = status;
+                          _currentFilters.kind = type;
+                          _currentFilters.category = category;
+                          _currentFilters.job = job;
+                          _currentFilters.date = date;
+                          _currentFilters.sort = sort;
+                          _currentFilters.servicePeriod = period;
                         });
                         Navigator.pop(context);
                       },
@@ -536,9 +538,6 @@ class _TasksWorkspaceState extends State<TasksWorkspace> {
     );
   }
 
-  Widget _serviceView() => _flatList(_service, false);
-  Widget _generalView() => _flatList(_internal, true);
-
   Widget _flatList(List<Map<String, dynamic>> rows, bool general) => ListView(
     key: Key(general ? 'general-tasks-list' : 'service-tasks-list'),
     padding: const EdgeInsets.fromLTRB(12, 4, 12, 24),
@@ -547,7 +546,7 @@ class _TasksWorkspaceState extends State<TasksWorkspace> {
         children: [
           Expanded(
             child: Text(
-              'Tasks · ${rows.length} ($_status)',
+              'Tasks · ${rows.length} (${_currentFilters.status})',
               style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
             ),
           ),
@@ -575,9 +574,9 @@ class _TasksWorkspaceState extends State<TasksWorkspace> {
             tapTargetSize: MaterialTapTargetSize.shrinkWrap,
           ),
           onPressed: () => setState(() {
-            _status = _status == 'Completed' ? 'Active' : 'Completed';
+            _currentFilters.status = _currentFilters.status == 'Completed' ? 'Active' : 'Completed';
           }),
-          child: Text(_status == 'Completed'
+          child: Text(_currentFilters.status == 'Completed'
               ? 'Show active tasks'
               : 'Show completed tasks'),
         ),
@@ -595,10 +594,10 @@ class _TasksWorkspaceState extends State<TasksWorkspace> {
                     : 'No service tasks match these filters. Your saved work may be completed, paid, or historical.',
               ),
               if ((general ? widget.generalTasks : widget.serviceTasks).isNotEmpty &&
-                  _status != 'All')
+                  _currentFilters.status != 'All')
                 TextButton(
                   key: const Key('show-all-service-task-statuses'),
-                  onPressed: () => setState(() => _status = 'All'),
+                  onPressed: () => setState(() => _currentFilters.status = 'All'),
                   child: const Text('Show all task statuses'),
                 ),
             ],
@@ -723,159 +722,157 @@ class _TasksWorkspaceState extends State<TasksWorkspace> {
   }
 
   @override
-  Widget build(BuildContext context) => Column(
-    children: [
-      Padding(
-        padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
-        child: Column(
-          children: [
-            if (widget.scopedJob != null)
+  Widget build(BuildContext context) {
+    final serviceRows = _serviceRows(sort: !_general);
+    final generalRows = _generalRows(sort: _general);
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+          child: Column(
+            children: [
+              if (widget.scopedJob != null)
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextButton.icon(
+                        onPressed: widget.onAddService,
+                        icon: const Icon(Icons.add),
+                        label: const Text('Labor Task'),
+                      ),
+                    ),
+                    Expanded(
+                      child: TextButton.icon(
+                        onPressed: widget.onAddGeneral,
+                        icon: const Icon(Icons.add),
+                        label: const Text('General Task'),
+                      ),
+                    ),
+                  ],
+                ),
+              Container(
+                decoration: BoxDecoration(
+                  color: const Color(0xFFE3E7EF),
+                  borderRadius: BorderRadius.circular(22),
+                ),
+                child: Row(
+                  children: [
+                    for (final option in [false, true])
+                      Expanded(
+                        child: InkWell(
+                          key: ValueKey(
+                            option ? 'general-tasks-tab' : 'service-tasks-tab',
+                          ),
+                          onTap: () {
+                            FocusManager.instance.primaryFocus?.unfocus();
+                            if (_general != option) {
+                              setState(() => _general = option);
+                            }
+                          },
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(vertical: 11),
+                            decoration: BoxDecoration(
+                              color: _general == option
+                                  ? const Color(0xFF007E77)
+                                  : null,
+                              borderRadius: BorderRadius.circular(22),
+                            ),
+                            child: Row(
+                              children: [
+                                const SizedBox(width: 8),
+                                Expanded(child: Text(
+                                  option ? 'General Tasks' : 'Service Tasks',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                    color: _general == option
+                                        ? Colors.white
+                                        : const Color(0xFF344054),
+                                  ),
+                                )),
+                                Padding(
+                                  padding: const EdgeInsets.only(right: 10),
+                                  child: Text(
+                                    '${option ? generalRows.length : serviceRows.length}',
+                                    key: ValueKey(option ? 'general-tasks-count' : 'service-tasks-count'),
+                                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700,
+                                      color: _general == option ? Colors.white : const Color(0xFF344054)),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 14),
               Row(
                 children: [
                   Expanded(
-                    child: TextButton.icon(
-                      onPressed: widget.onAddService,
-                      icon: const Icon(Icons.add),
-                      label: const Text('Labor Task'),
-                    ),
-                  ),
-                  Expanded(
-                    child: TextButton.icon(
-                      onPressed: widget.onAddGeneral,
-                      icon: const Icon(Icons.add),
-                      label: const Text('General Task'),
-                    ),
-                  ),
-                ],
-              ),
-            Container(
-              decoration: BoxDecoration(
-                color: const Color(0xFFE3E7EF),
-                borderRadius: BorderRadius.circular(22),
-              ),
-              child: Row(
-                children: [
-                  for (final option in [false, true])
-                    Expanded(
-                      child: InkWell(
-                        key: ValueKey(
-                          option ? 'general-tasks-tab' : 'service-tasks-tab',
+                    child: TextField(
+                      controller: _search,
+                      onTapOutside: (_) =>
+                          FocusManager.instance.primaryFocus?.unfocus(),
+                      decoration: InputDecoration(
+                        filled: true,
+                        fillColor: Colors.white,
+                        isDense: true,
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 10,
                         ),
-                        onTap: () {
-                          FocusManager.instance.primaryFocus?.unfocus();
-                          setState(() {
-                            _general = option;
-                            _status = 'Active';
-                            _employee = '';
-                            _sort = 'Newest First';
-                            _servicePeriod = 'Any time';
-                            _job = 'All Jobs';
-                            _search.clear();
-                          });
-                        },
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(vertical: 11),
-                          decoration: BoxDecoration(
-                            color: _general == option
-                                ? const Color(0xFF007E77)
-                                : null,
-                            borderRadius: BorderRadius.circular(22),
-                          ),
-                          child: Row(
-                            children: [
-                              const SizedBox(width: 8),
-                              Expanded(child: Text(
-                                option ? 'General Tasks' : 'Service Tasks',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                textAlign: TextAlign.center,
-                                style: TextStyle(
-                                  fontWeight: FontWeight.w700,
-                                  color: _general == option
-                                      ? Colors.white
-                                      : const Color(0xFF344054),
-                                ),
-                              )),
-                              Padding(
-                                padding: const EdgeInsets.only(right: 10),
-                                child: Text(
-                                  '${option ? _generalCategoryCount : _serviceCategoryCount}',
-                                  key: ValueKey(option ? 'general-tasks-count' : 'service-tasks-count'),
-                                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700,
-                                    color: _general == option ? Colors.white : const Color(0xFF344054)),
-                                ),
+                        hintText: _general
+                            ? 'Search general tasks, jobs, customers...'
+                            : 'Search service tasks, jobs, customers...',
+                        prefixIcon: const Icon(Icons.search, size: 21),
+                        suffixIcon: _search.text.isEmpty
+                            ? null
+                            : IconButton(
+                                icon: const Icon(Icons.close, size: 19),
+                                onPressed: _search.clear,
                               ),
-                            ],
-                          ),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(22),
                         ),
                       ),
                     ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.only(left: 8),
+                    child: Material(
+                      color: Colors.white,
+                      elevation: 2,
+                      shadowColor: const Color(0x33051D35),
+                      borderRadius: BorderRadius.circular(12),
+                      child: IconButton(
+                        key: const Key('toggle-task-filters'),
+                        onPressed: _filters,
+                        tooltip: 'Task filters · ${_currentFilters.status}',
+                        icon: Badge(
+                          isLabelVisible:
+                              _currentFilters.status != 'All' ||
+                              _currentFilters.employee.isNotEmpty ||
+                              _currentFilters.job != 'All Jobs',
+                          backgroundColor: taskBlue,
+                          child: const Icon(Icons.tune),
+                        ),
+                        color: taskNavy,
+                      ),
+                    ),
+                  ),
                 ],
               ),
-            ),
-            const SizedBox(height: 14),
-            Row(
-              children: [
-                Expanded(
-                  child: TextField(
-                    controller: _search,
-                    onTapOutside: (_) =>
-                        FocusManager.instance.primaryFocus?.unfocus(),
-                    decoration: InputDecoration(
-                      filled: true,
-                      fillColor: Colors.white,
-                      isDense: true,
-                      contentPadding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 10,
-                      ),
-                      hintText: _general
-                          ? 'Search general tasks, jobs, customers...'
-                          : 'Search service tasks, jobs, customers...',
-                      prefixIcon: const Icon(Icons.search, size: 21),
-                      suffixIcon: _search.text.isEmpty
-                          ? null
-                          : IconButton(
-                              icon: const Icon(Icons.close, size: 19),
-                              onPressed: _search.clear,
-                            ),
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(22),
-                      ),
-                    ),
-                  ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.only(left: 8),
-                  child: Material(
-                    color: Colors.white,
-                    elevation: 2,
-                    shadowColor: const Color(0x33051D35),
-                    borderRadius: BorderRadius.circular(12),
-                    child: IconButton(
-                      key: const Key('toggle-task-filters'),
-                      onPressed: _filters,
-                      tooltip: 'Task filters · $_status',
-                      icon: Badge(
-                        isLabelVisible:
-                            _status != 'All' ||
-                            _employee.isNotEmpty ||
-                            _job != 'All Jobs',
-                        backgroundColor: taskBlue,
-                        child: const Icon(Icons.tune),
-                      ),
-                      color: taskNavy,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ],
+            ],
+          ),
         ),
-      ),
-      Expanded(
-        child: ClipRect(child: _general ? _generalView() : _serviceView()),
-      ),
-    ],
-  );
+        Expanded(
+          child: ClipRect(child: _flatList(_general ? generalRows : serviceRows, _general)),
+        ),
+      ],
+    );
+  }
 }

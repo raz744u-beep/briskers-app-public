@@ -80,7 +80,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('Task category counts include Done and ignore search/status filters',
+  testWidgets('Tasks retain separate tab filters and count matching rows',
       (tester) async {
     phone(tester);
     final service = [
@@ -108,16 +108,32 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('service-tasks-count')), findsOneWidget);
     expect(find.byKey(const ValueKey('general-tasks-count')), findsOneWidget);
-    expect(find.text('3'), findsOneWidget);
-    expect(find.text('1'), findsOneWidget);
+    String count(String tab) =>
+        tester.widget<Text>(find.byKey(ValueKey('$tab-tasks-count'))).data!;
+    expect(count('service'), '1');
+    expect(count('general'), '1');
+
+    await tester.tap(find.text('Show completed tasks'));
+    await tester.pumpAndSettle();
+    expect(count('service'), '2');
+
     await tester.tap(find.byKey(const ValueKey('general-tasks-tab')));
     await tester.pumpAndSettle();
-    expect(find.text('3'), findsOneWidget);
-    expect(find.text('1'), findsOneWidget);
     await tester.enterText(find.byType(TextField).first, 'nothing matches');
     await tester.pumpAndSettle();
-    expect(find.text('3'), findsOneWidget);
-    expect(find.text('1'), findsOneWidget);
+    expect(count('service'), '2');
+    expect(count('general'), '0');
+
+    await tester.tap(find.byKey(const ValueKey('service-tasks-tab')));
+    await tester.pumpAndSettle();
+    expect(find.text('Tasks · 2 (Completed)'), findsOneWidget);
+    expect(tester.widget<TextField>(find.byType(TextField)).controller!.text, '');
+
+    await tester.tap(find.byKey(const ValueKey('general-tasks-tab')));
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(find.byType(TextField)).controller!.text,
+        'nothing matches');
+    expect(find.text('Tasks · 0 (Active)'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

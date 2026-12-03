@@ -21,6 +21,9 @@ class WebsiteAppointmentInboxScreen extends StatefulWidget {
     required this.onBooked,
   });
 
+  static int _openCount = 0;
+  static bool get isOpen => _openCount > 0;
+
   final WebsiteAppointmentInbox inbox;
   final Future<void> Function() onBooked;
 
@@ -32,6 +35,7 @@ class WebsiteAppointmentInboxScreen extends StatefulWidget {
 class _WebsiteAppointmentInboxScreenState
     extends State<WebsiteAppointmentInboxScreen> {
   List<WebsiteAppointmentRequest> _requests = [];
+  late final StreamSubscription<List<WebsiteAppointmentRequest>> _updates;
   final _appointmentSync = AppointmentSyncService();
   Set<String> _booked = {};
   bool _enabled = false;
@@ -49,7 +53,22 @@ class _WebsiteAppointmentInboxScreenState
   @override
   void initState() {
     super.initState();
+    WebsiteAppointmentInboxScreen._openCount++;
+    _updates = widget.inbox.updates.listen((requests) {
+      if (!mounted || !_enabled) return;
+      setState(() {
+        _requests = requests;
+        if (_errorKey == 'websiteRequestsUnavailable') _errorKey = null;
+      });
+    });
     _load();
+  }
+
+  @override
+  void dispose() {
+    WebsiteAppointmentInboxScreen._openCount--;
+    unawaited(_updates.cancel());
+    super.dispose();
   }
 
   Future<void> _load({bool? enable}) async {
