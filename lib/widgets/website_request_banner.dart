@@ -18,7 +18,8 @@ class WebsiteRequestBanner extends StatelessWidget {
           valueListenable: action,
           builder: (context, open, _) {
             if (open == null) return const SizedBox.shrink();
-            final colors = Theme.of(context).colorScheme;
+            const amber = Color(0xFFFFC247);
+            const ink = Color(0xFF282013);
             return Positioned(
               top: MediaQuery.paddingOf(context).top + 8,
               left: 12,
@@ -34,37 +35,49 @@ class WebsiteRequestBanner extends StatelessWidget {
                   child: banner,
                 ),
                 child: Material(
-                  elevation: 4,
-                  borderRadius: BorderRadius.circular(14),
-                  color: colors.primaryContainer,
+                  elevation: 8,
+                  borderRadius: BorderRadius.circular(18),
+                  color: amber,
                   child: Padding(
-                    padding: const EdgeInsets.fromLTRB(12, 4, 4, 4),
+                    padding: const EdgeInsets.fromLTRB(16, 14, 8, 14),
                     child: Row(
                       children: [
-                        Icon(Icons.notifications_active_outlined,
-                            color: colors.primary),
-                        const SizedBox(width: 8),
+                        const Icon(
+                          Icons.notifications_active,
+                          color: ink,
+                          size: 30,
+                        ),
+                        const SizedBox(width: 12),
                         Expanded(
                           child: Semantics(
                             liveRegion: true,
                             child: Text(
                               tr('websiteAppointmentAlertNew'),
-                              style: TextStyle(
-                                fontWeight: FontWeight.w700,
-                                color: colors.onPrimaryContainer,
+                              style: const TextStyle(
+                                fontSize: 19,
+                                fontWeight: FontWeight.w800,
+                                color: ink,
                               ),
                             ),
                           ),
                         ),
                         FilledButton(
+                          style: FilledButton.styleFrom(
+                            backgroundColor: ink,
+                            foregroundColor: Colors.white,
+                            padding: const EdgeInsets.symmetric(horizontal: 14),
+                            minimumSize: const Size(0, 48),
+                          ),
                           onPressed: open,
                           child: Text(tr('websiteAppointmentAlertView')),
                         ),
                         Semantics(
-                          label: MaterialLocalizations.of(context).closeButtonTooltip,
+                          label: MaterialLocalizations.of(
+                            context,
+                          ).closeButtonTooltip,
                           child: IconButton(
                             onPressed: () => action.value = null,
-                            icon: const Icon(Icons.close),
+                            icon: const Icon(Icons.close, color: ink),
                           ),
                         ),
                       ],
