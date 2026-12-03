@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
 
+import '../../core/briskers_colors.dart';
 import '../../services/email_draft_templates.dart';
 
 class EmailTemplatesSettingsScreen extends StatefulWidget {
-  const EmailTemplatesSettingsScreen({super.key, required this.businessId});
+  const EmailTemplatesSettingsScreen({super.key, required this.businessId, this.appointment = false});
   final String businessId;
+  final bool appointment;
 
   @override
   State<EmailTemplatesSettingsScreen> createState() => _EmailTemplatesSettingsScreenState();
@@ -25,7 +27,7 @@ class _EmailTemplatesSettingsScreenState extends State<EmailTemplatesSettingsScr
 
   Future<void> _load() async {
     try {
-      final current = await EmailDraftTemplates.load(widget.businessId);
+      final current = await EmailDraftTemplates.load(widget.businessId, appointment: widget.appointment);
       if (!mounted) return;
       setState(() {
         _subject.text = current.subject;
@@ -47,7 +49,7 @@ class _EmailTemplatesSettingsScreenState extends State<EmailTemplatesSettingsScr
       await EmailDraftTemplates(
         subject: _subject.text.trim(),
         body: _body.text.trim(),
-      ).save(widget.businessId);
+      ).save(widget.businessId, appointment: widget.appointment);
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Email draft templates saved on this device.')),
@@ -68,13 +70,28 @@ class _EmailTemplatesSettingsScreenState extends State<EmailTemplatesSettingsScr
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Email templates')),
+    appBar: AppBar(title: Text(widget.appointment ? 'Appointment confirmation' : 'Email templates')),
     body: _loading
         ? const Center(child: CircularProgressIndicator())
         : ListView(
             padding: const EdgeInsets.all(16),
             children: [
-              const Text('Used when opening Gmail from an invoice or estimate. '
+              if (!widget.appointment)
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.event_available_outlined, color: BriskersColors.appointments),
+                  title: const Text('Appointment confirmation'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => Navigator.push<void>(context, MaterialPageRoute(
+                    builder: (_) => EmailTemplatesSettingsScreen(
+                      businessId: widget.businessId, appointment: true,
+                    ),
+                  )),
+                ),
+              if (widget.appointment)
+                const Text('Prefills the editable email after booking a website appointment.')
+              else
+                const Text('Used when opening Gmail from an invoice or estimate. '
                   'You can still edit each email in Gmail before sending.'),
               const SizedBox(height: 16),
               TextField(
@@ -98,14 +115,17 @@ class _EmailTemplatesSettingsScreenState extends State<EmailTemplatesSettingsScr
                 ),
               ),
               const SizedBox(height: 12),
-              const Text('Optional placeholders: {type} = Invoice or Estimate; '
+              if (widget.appointment)
+                const Text('{appointmentDateTime} inserts the booked date and time. Changes are saved on this device.')
+              else
+                const Text('Optional placeholders: {type} = Invoice or Estimate; '
                   '{typeLower} = invoice or estimate; {number} = document number. '
                   'Changes are saved on this device.'),
               const SizedBox(height: 12),
               TextButton(
                 onPressed: _saving ? null : () => setState(() {
-                  _subject.text = EmailDraftTemplates.defaultSubject;
-                  _body.text = EmailDraftTemplates.defaultBody;
+                  _subject.text = widget.appointment ? EmailDraftTemplates.appointmentSubject : EmailDraftTemplates.defaultSubject;
+                  _body.text = widget.appointment ? EmailDraftTemplates.appointmentBody : EmailDraftTemplates.defaultBody;
                 }),
                 child: const Text('Restore default wording'),
               ),
@@ -114,6 +134,9 @@ class _EmailTemplatesSettingsScreenState extends State<EmailTemplatesSettingsScr
                   color: Theme.of(context).colorScheme.error)),
               const SizedBox(height: 12),
               FilledButton.icon(
+                style: widget.appointment ? FilledButton.styleFrom(
+                  backgroundColor: BriskersColors.appointments, foregroundColor: Colors.white,
+                ) : null,
                 onPressed: _saving ? null : _save,
                 icon: const Icon(Icons.save_outlined),
                 label: const Text('Save email templates'),

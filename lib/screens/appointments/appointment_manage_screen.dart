@@ -21,6 +21,7 @@ import '../../services/employee_nickname_store.dart';
 import '../../core/employee_role_style.dart';
 import '../../services/website_appointment_inbox.dart';
 import '../../services/website_request_save.dart';
+import '../../services/email_draft_templates.dart';
 import 'website_request_customer_dialog.dart';
 
 class AppointmentManageScreen extends StatefulWidget {
@@ -428,17 +429,17 @@ class _AppointmentManageScreenState extends State<AppointmentManageScreen> {
 
   Future<void> _showBookingMessage(String recipient) async {
     final bookedTime = DateFormat.yMMMMEEEEd().add_jm().format(_startsAt);
-    final draft = 'Your appointment at Briskers Foreign Car Repair is scheduled '
-        'for $bookedTime Central Time.\n\n'
-        '1400 Stumpf Blvd, Gretna, LA 70053\n'
-        'Call (985) 250-0248 if you need to make a change.';
+    final template = await EmailDraftTemplates.load(widget.businessId, appointment: true);
+    if (!mounted) return;
+    String render(String text) => text.replaceAll('{appointmentDateTime}', bookedTime);
     await showModuleDialog<void>(
       context: context,
       accent: BriskersColors.appointments,
       builder: (_) => _BookingMessageDialog(
         bookedTime: bookedTime,
         recipient: recipient,
-        draft: draft,
+        subject: render(template.subject),
+        draft: render(template.body),
       ),
     );
   }
@@ -480,7 +481,7 @@ class _AppointmentManageScreenState extends State<AppointmentManageScreen> {
       final endsAt = _startsAt.add(Duration(minutes: _durationMinutes));
       if (widget.websiteRequest case final request?) {
         final saved = await confirmWebsiteRequestCustomer(context,
-          WebsiteRequestSave(widget.businessId, request),
+          WebsiteRequestSave(widget.businessId, request, saveCustomerComplaint: true),
           action: 'Book appointment',
           write: (customer, name, vehicle, label) async {
             await _sync.queueCreate(widget.businessId,
@@ -778,11 +779,13 @@ class _BookingMessageDialog extends StatefulWidget {
     required this.bookedTime,
     required this.recipient,
     required this.draft,
+    required this.subject,
   });
 
   final String bookedTime;
   final String recipient;
   final String draft;
+  final String subject;
 
   @override
   State<_BookingMessageDialog> createState() => _BookingMessageDialogState();
@@ -812,11 +815,10 @@ class _BookingMessageDialogState extends State<_BookingMessageDialog> {
       _opening = true;
       _error = null;
     });
-    const subject = 'Briskers appointment confirmation';
     final email = Uri(
       scheme: 'mailto',
       path: recipient,
-      query: 'subject=${Uri.encodeComponent(subject)}&body=${Uri.encodeComponent(_draft.text.trim())}',
+      query: 'subject=${Uri.encodeComponent(widget.subject)}&body=${Uri.encodeComponent(_draft.text.trim())}',
     );
     try {
       if (!await launchUrl(email)) throw StateError('No email app available');
