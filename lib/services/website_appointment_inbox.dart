@@ -106,7 +106,15 @@ class WebsiteAppointmentRequest {
   final Map<String, dynamic> _fields;
 
   String get name => _text('name');
-  String get phone => _text('phone');
+  String get requestedDate => _text('requestedDate');
+  String get requestedTime => _text('requestedTime');
+  String get phone {
+    final raw = _text('phone');
+    var digits = raw.replaceAll(RegExp(r'\D'), '');
+    if (digits.length == 11 && digits.startsWith('1')) digits = digits.substring(1);
+    if (digits.length != 10) return raw;
+    return '${digits.substring(0, 3)}-${digits.substring(3, 6)}-${digits.substring(6)}';
+  }
   String get email => _text('email');
   String get serviceNeeded => _text('serviceNeeded');
   String get vehicleYear => _text('vehicleYear');
