@@ -889,7 +889,7 @@ class JobSyncService {
       await _database.customStatement(
         '''
         DELETE FROM local_finding_photos
-        WHERE business_id = ?
+        WHERE business_id = ? AND upload_state <> 'local_only'
           AND finding_id IN (
             SELECT id
             FROM local_findings
@@ -900,8 +900,13 @@ class JobSyncService {
       );
       await _database.customStatement(
         '''
-        DELETE FROM local_findings
+        DELETE FROM local_findings AS f
         WHERE business_id = ? AND vehicle_id = ?
+          AND NOT EXISTS (
+            SELECT 1 FROM local_finding_photos p
+            WHERE p.business_id = f.business_id AND p.finding_id = f.id
+              AND p.upload_state = 'local_only'
+          )
         ''',
         [businessId, vehicleId],
       );
@@ -1180,7 +1185,7 @@ class JobSyncService {
            AND f.id = p.finding_id
           WHERE f.business_id = ?
             AND f.vehicle_id = ?
-            AND p.upload_state <> 'synced'
+            AND p.upload_state NOT IN ('synced', 'local_only')
         ) AS dirty
       ''',
           variables: [

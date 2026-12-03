@@ -44,6 +44,7 @@ import '../../core/job_findings_edit_policy.dart';
 import '../../services/offline_invoice_mileage_service.dart';
 import '../../widgets/job_mileage_row.dart';
 import '../../widgets/local_first_attachment_image.dart';
+import '../../widgets/finding_video_tile.dart';
 import '../../services/job_detail_first_frame.dart';
 import '../../services/local_job_access_history.dart';
 import '../../services/job_performance_metrics.dart';
@@ -3015,11 +3016,43 @@ class _JobDetailScreenState extends State<JobDetailScreen>
               onTap: () =>
                   Navigator.pop(sheetContext, 'gallery'),
             ),
+            ListTile(
+              leading: const Icon(Icons.video_library_outlined),
+              title: const Text('Choose video from Gallery'),
+              onTap: () => Navigator.pop(sheetContext, 'video'),
+            ),
           ],
         ),
       ),
     );
-    if (source == null) return;
+    if (source == null || !mounted) return;
+    if (source == 'video') {
+      setState(() {
+        _busy = true;
+        _error = null;
+      });
+      try {
+        final video = await _picker.pickVideo(source: ImageSource.gallery);
+        if (video == null || !mounted || !_canEditFindings) return;
+        await _offlineWorkFindings.saveFindingVideo(
+          widget.businessId,
+          finding['id'].toString(),
+          filename: video.name,
+          source: File(video.path),
+        );
+        await _refreshLocalWorkFindings();
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Finding video saved on this device.')),
+          );
+        }
+      } catch (error) {
+        if (mounted) setState(() => _error = error.toString());
+      } finally {
+        if (mounted) setState(() => _busy = false);
+      }
+      return;
+    }
 
     final photos = <XFile>[];
     if (source == 'camera') {
@@ -4063,6 +4096,9 @@ class _JobDetailScreenState extends State<JobDetailScreen>
     Map<String, dynamic> finding,
     Map<String, dynamic> attachment,
   ) {
+    if (FindingVideoTile.isVideo(attachment)) {
+      return FindingVideoTile(attachment: attachment, size: 82);
+    }
     final bucket = attachment['bucket']?.toString() ?? '';
     final key = attachment['key']?.toString() ?? '';
     final localPath =

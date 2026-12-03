@@ -193,6 +193,50 @@ class _FakeApi extends BriskersApi {
 }
 
 void main() {
+  test('finding video keeps an offline copy after refresh without uploading', () async {
+    final database = BriskersLocalDatabase(NativeDatabase.memory());
+    addTearDown(database.close);
+    final temp = await Directory.systemTemp.createTemp('briskers-video-test');
+    addTearDown(() => temp.delete(recursive: true));
+    final api = _FakeApi();
+    final service = OfflineWorkFindingsService(
+      api: api,
+      database: database,
+      mediaDirectoryProvider: () async => temp,
+    );
+    final finding = {
+      'id': 'finding-1',
+      'found_job_id': 'job-1',
+      'vehicle_id': 'vehicle-1',
+      'body': 'Check brakes',
+      'status': 'open',
+      'attachments': [],
+    };
+    await service.seedServerFindingsIfClean('business-1', 'vehicle-1', [finding]);
+    final source = File('${temp.path}/recording.MP4');
+    await source.writeAsBytes([1, 2, 3]);
+    await service.saveFindingVideo(
+      'business-1',
+      'finding-1',
+      filename: 'recording.MP4',
+      source: source,
+    );
+    await source.delete();
+
+    await service.seedServerFindingsIfClean('business-1', 'vehicle-1', [
+      {...finding, 'body': 'Check rear brakes'},
+    ]);
+    final results = await service.loadLocalFindings('business-1', 'vehicle-1');
+    expect(results.single['body'], 'Check rear brakes');
+    final videos = results.single['attachments'] as List;
+    final video = videos.single as Map;
+    expect(video['mime_type'], 'video/mp4');
+    expect(video['upload_state'], 'local_only');
+    expect(await File(video['local_file_path'] as String).readAsBytes(), [1, 2, 3]);
+    expect(await database.customSelect('SELECT id FROM sync_outbox').get(), isEmpty);
+    expect(api.uploadedPhotos, 0);
+  });
+
   test('JOB-005 first genuine work save creates and syncs missing visit', () async {
     final database=BriskersLocalDatabase(NativeDatabase.memory());
     final service=OfflineWorkFindingsService(

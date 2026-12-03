@@ -761,6 +761,56 @@ void main() {
     }
   });
 
+  test('job bundles refresh finding details while retaining offline video', () async {
+    const business = '00000000-0000-4000-8000-000000000001';
+    final db = BriskersLocalDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+    final api = _FakeBriskersApi()..revokedIds = [];
+    final sync = JobSyncService(
+      retirementGateway: const EmptyRetirementGateway(),
+      api: api,
+      database: db,
+      cleanupGateway: _CleanupGateway(),
+    );
+    await sync.pull(business);
+    await db.customStatement(
+      "INSERT INTO local_findings (id,business_id,vehicle_id,found_job_id,body,status,sync_state) "
+      "VALUES ('finding-1',?,'vehicle-1','job-1','Original','open','synced')",
+      [business],
+    );
+    await db.customStatement(
+      "INSERT INTO local_finding_photos (id,business_id,finding_id,attachment_id,mime_type,upload_state) "
+      "VALUES ('video-1',?,'finding-1','video-1','video/mp4','local_only')",
+      [business],
+    );
+    api.bundles = [
+      {
+        'job': {
+          'id': 'job-1',
+          'title': 'Brakes',
+          'status': 'open',
+          'vehicle_id': 'vehicle-1',
+          'capabilities': {'manage_job': true},
+          'assignments': [],
+          'visits': [],
+        },
+        'findings': [
+          {
+            'id': 'finding-1',
+            'found_job_id': 'job-1',
+            'body': 'Updated',
+            'status': 'open',
+          },
+        ],
+      },
+    ];
+    await sync.pull(business);
+    final finding = await db.customSelect('SELECT body FROM local_findings').getSingle();
+    final attachment = await db.customSelect('SELECT id FROM local_finding_photos').getSingle();
+    expect(finding.read<String>('body'), 'Updated');
+    expect(attachment.read<String>('id'), 'video-1');
+  });
+
   test('shared vehicle finding from revoked Job cannot abort authorized Job bundle', () async {
     final db = BriskersLocalDatabase(NativeDatabase.memory());
     final api = _FakeBriskersApi();
