@@ -220,7 +220,9 @@ class _ShellScreenState extends State<ShellScreen> with WidgetsBindingObserver {
         }).firstOrNull;
         if (latest == null || !mounted || !_foreground ||
             widget.businessId != inbox.businessId ||
-            supabase.auth.currentUser?.id != userId) return;
+            supabase.auth.currentUser?.id != userId) {
+          return;
+        }
         WebsiteRequestBanner.action.value = _websiteBannerAction;
         await preferences.setInt(
           bannerKey, latest.receivedAt.millisecondsSinceEpoch,
