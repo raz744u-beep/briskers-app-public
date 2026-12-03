@@ -2,12 +2,14 @@ import '../local/local_database_provider.dart';
 import 'local_customer_repository.dart';
 import 'offline_customer_vehicle_admin_service.dart';
 import 'website_appointment_inbox.dart';
+import 'offline_customer_detail_write_service.dart';
 
 class WebsiteRequestSave {
-  const WebsiteRequestSave(this.businessId, this.request);
+  const WebsiteRequestSave(this.businessId, this.request, {this.saveCustomerComplaint = false});
 
   final String businessId;
   final WebsiteAppointmentRequest request;
+  final bool saveCustomerComplaint;
 
   Future<List<Map<String, dynamic>>> matches() async =>
       request.matchingCustomers(await LocalCustomerRepository().customers(businessId));
@@ -55,6 +57,13 @@ class WebsiteRequestSave {
         email: email.trim().isEmpty ? null : email.trim());
     final vehicleId = await admin.queueVehicle(businessId, id,
         year: vehicleYear, make: make.trim(), model: model.trim());
-    return write(id, name.trim(), vehicleId, '$vehicleYear ${make.trim()} ${model.trim()}');
+    final result = await write(id, name.trim(), vehicleId, '$vehicleYear ${make.trim()} ${model.trim()}');
+    final complaint = request.serviceNeeded.trim();
+    if (saveCustomerComplaint && complaint.isNotEmpty) {
+      await OfflineCustomerDetailWriteService().createCustomerNote(
+        businessId, id, body: 'Customer complaint (website appointment)\n$complaint', photos: const [],
+      );
+    }
+    return result;
   });
 }

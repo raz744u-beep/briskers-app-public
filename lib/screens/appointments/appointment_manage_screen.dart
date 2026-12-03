@@ -2,6 +2,11 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
+import 'package:timezone/data/latest.dart' as tzdata;
+import 'package:timezone/timezone.dart' as tz;
+import 'package:url_launcher/url_launcher.dart';
+
+import '../../core/module_modal_theme.dart';
 
 import '../../core/formatters.dart';
 import '../../core/briskers_colors.dart';
@@ -16,6 +21,7 @@ import '../../services/employee_nickname_store.dart';
 import '../../core/employee_role_style.dart';
 import '../../services/website_appointment_inbox.dart';
 import '../../services/website_request_save.dart';
+import '../../services/email_draft_templates.dart';
 import 'website_request_customer_dialog.dart';
 
 class AppointmentManageScreen extends StatefulWidget {
@@ -75,6 +81,34 @@ class _AppointmentManageScreenState extends State<AppointmentManageScreen> {
   bool _timeChosen = false;
   String? _error;
 
+  static final _shopZone = (() {
+    tzdata.initializeTimeZones();
+    return tz.getLocation('America/Chicago');
+  })();
+
+  tz.TZDateTime _shopTime(DateTime date, [int minute = 0]) =>
+      tz.TZDateTime(_shopZone, date.year, date.month, date.day, minute ~/ 60, minute % 60);
+
+  DateTime get _shopNow => tz.TZDateTime.now(_shopZone);
+
+  bool _validWebsiteSlot(DateTime start, DateTime now) {
+    final minute = start.hour * 60 + start.minute;
+    return start.weekday <= DateTime.friday && start.isAfter(now) &&
+        minute >= 8 * 60 + 30 && minute + _durationMinutes <= 17 * 60;
+  }
+
+  DateTime _firstWebsiteSlot(DateTime date) {
+    final now = _shopNow;
+    var day = _shopTime(date);
+    while (true) {
+      for (var minute = 8 * 60 + 30; minute + _durationMinutes <= 17 * 60; minute += 15) {
+        final slot = _shopTime(day, minute);
+        if (_validWebsiteSlot(slot, now)) return slot;
+      }
+      day = tz.TZDateTime(_shopZone, day.year, day.month, day.day + 1);
+    }
+  }
+
   bool get _editing => widget.appointment != null;
 
   @override
@@ -104,6 +138,31 @@ class _AppointmentManageScreenState extends State<AppointmentManageScreen> {
           appointment['customer_name']?.toString() ?? '';
     } else if (widget.websiteRequest case final request?) {
       _description.text = request.serviceNeeded;
+      final preferredDate = DateTime.tryParse(request.requestedDate);
+      final preferredTime = RegExp(r'^(\d{1,2}):(\d{2})\s*([ap]m)?$', caseSensitive: false)
+          .firstMatch(request.requestedTime.trim());
+      final now = _shopNow;
+      var date = preferredDate ?? now;
+      if (_shopTime(date).isBefore(_shopTime(now))) date = now;
+      _startsAt = _firstWebsiteSlot(date);
+      var preferredAccepted = false;
+      if (preferredDate != null && preferredTime != null) {
+        final rawHour = int.parse(preferredTime[1]!);
+        final minute = int.parse(preferredTime[2]!);
+        final period = preferredTime[3]?.toLowerCase();
+        final hour = period == null ? rawHour : rawHour % 12 + (period == 'pm' ? 12 : 0);
+        if (minute < 60 && (period == null ? rawHour < 24 : rawHour >= 1 && rawHour <= 12)) {
+          final preferred = _shopTime(preferredDate, hour * 60 + minute);
+          if (_validWebsiteSlot(preferred, now)) {
+            _startsAt = preferred;
+            preferredAccepted = true;
+          }
+        }
+      }
+      _dateChosen = _timeChosen = true;
+      if (request.requestedTime.isNotEmpty && !preferredAccepted) {
+        _error = 'Review the suggested time. It may differ from the customer’s request.';
+      }
     }
     _load();
   }
@@ -281,11 +340,19 @@ class _AppointmentManageScreenState extends State<AppointmentManageScreen> {
   Future<void> _pickDate({
     DatePickerEntryMode entryMode = DatePickerEntryMode.calendar,
   }) async {
-    final today = DateUtils.dateOnly(DateTime.now());
+    final website = widget.websiteRequest != null;
+    final today = DateUtils.dateOnly(website ? _shopNow : DateTime.now());
+    bool selectable(DateTime day) => _validWebsiteSlot(
+      _shopTime(day, 17 * 60 - _durationMinutes), _shopNow,
+    );
+    final initial = website && !selectable(_startsAt)
+        ? _firstWebsiteSlot(today)
+        : _startsAt;
     final date = await showDatePicker(
       context: context,
-      initialDate: DateUtils.dateOnly(_startsAt),
-      firstDate: DateUtils.dateOnly(today.subtract(const Duration(days: 3650))),
+      initialDate: DateUtils.dateOnly(initial),
+      firstDate: website ? today : DateUtils.dateOnly(today.subtract(const Duration(days: 3650))),
+      selectableDayPredicate: website ? selectable : null,
       lastDate: DateUtils.dateOnly(today.add(const Duration(days: 3650))),
       initialEntryMode: entryMode,
       helpText: 'Select appointment date',
@@ -293,6 +360,11 @@ class _AppointmentManageScreenState extends State<AppointmentManageScreen> {
     if (date == null || !mounted) return;
     setState(() {
       _dateChosen = true;
+      if (website) {
+        final slot = _shopTime(date, _startsAt.hour * 60 + _startsAt.minute);
+        _startsAt = _validWebsiteSlot(slot, _shopNow) ? slot : _firstWebsiteSlot(date);
+        return;
+      }
       _startsAt = DateTime(
         date.year,
         date.month,
@@ -304,6 +376,40 @@ class _AppointmentManageScreenState extends State<AppointmentManageScreen> {
   }
 
   Future<void> _pickTime() async {
+    if (widget.websiteRequest != null) {
+      final now = _shopNow;
+      final slots = [
+        for (var minute = 8 * 60 + 30; minute + _durationMinutes <= 17 * 60; minute += 15)
+          if (_validWebsiteSlot(_shopTime(_startsAt, minute), now)) _shopTime(_startsAt, minute),
+      ];
+      final slot = await showModuleDialog<DateTime>(
+        context: context,
+        accent: BriskersColors.appointments,
+        builder: (context) => SimpleDialog(
+          title: const Text('Select appointment time'),
+          children: [
+            for (final slot in slots)
+              SimpleDialogOption(
+                onPressed: () => Navigator.pop(context, slot),
+                child: Text(DateFormat.jm().format(slot)),
+              ),
+            if (slots.isEmpty)
+              const Padding(
+                padding: EdgeInsets.all(16),
+                child: Text('Choose another date for available working hours.'),
+              ),
+          ],
+        ),
+      );
+      if (slot != null && mounted) {
+        setState(() {
+          _startsAt = slot;
+          _timeChosen = true;
+        });
+      }
+      return;
+    }
+
     final time = await showTimePicker(
       context: context,
       initialTime: TimeOfDay.fromDateTime(_startsAt),
@@ -321,11 +427,28 @@ class _AppointmentManageScreenState extends State<AppointmentManageScreen> {
     });
   }
 
+  Future<void> _showBookingMessage(String recipient) async {
+    final bookedTime = DateFormat.yMMMMEEEEd().add_jm().format(_startsAt);
+    final template = await EmailDraftTemplates.load(widget.businessId, appointment: true);
+    if (!mounted) return;
+    String render(String text) => text.replaceAll('{appointmentDateTime}', bookedTime);
+    await showModuleDialog<void>(
+      context: context,
+      accent: BriskersColors.appointments,
+      builder: (_) => _BookingMessageDialog(
+        bookedTime: bookedTime,
+        recipient: recipient,
+        subject: render(template.subject),
+        draft: render(template.body),
+      ),
+    );
+  }
+
   Future<void> _save() async {
     if (_saving) return;
     if (widget.websiteRequest != null &&
-        (!_dateChosen || !_timeChosen || !_startsAt.isAfter(DateTime.now()))) {
-      setState(() => _error = tr('chooseWebsiteAppointmentTime'));
+        (!_dateChosen || !_timeChosen || !_validWebsiteSlot(_startsAt, _shopNow))) {
+      setState(() => _error = 'Choose a future time Monday–Friday, 8:30 AM–5:00 PM. The appointment must end by 5:00 PM.');
       return;
     }
     if (_editing && !AppointmentActionPolicy.canEdit(
@@ -358,7 +481,7 @@ class _AppointmentManageScreenState extends State<AppointmentManageScreen> {
       final endsAt = _startsAt.add(Duration(minutes: _durationMinutes));
       if (widget.websiteRequest case final request?) {
         final saved = await confirmWebsiteRequestCustomer(context,
-          WebsiteRequestSave(widget.businessId, request),
+          WebsiteRequestSave(widget.businessId, request, saveCustomerComplaint: true),
           action: 'Book appointment',
           write: (customer, name, vehicle, label) async {
             await _sync.queueCreate(widget.businessId,
@@ -369,7 +492,8 @@ class _AppointmentManageScreenState extends State<AppointmentManageScreen> {
             );
           },
         );
-        if (!saved) return;
+        if (!saved || !mounted) return;
+        await _showBookingMessage(request.email);
       } else if (!_editing) {
         await _sync.queueCreate(widget.businessId,
           customerId: customerId!,vehicleId: _vehicleId,
@@ -648,4 +772,99 @@ class _AppointmentManageScreenState extends State<AppointmentManageScreen> {
       ),
     );
   }
+}
+
+class _BookingMessageDialog extends StatefulWidget {
+  const _BookingMessageDialog({
+    required this.bookedTime,
+    required this.recipient,
+    required this.draft,
+    required this.subject,
+  });
+
+  final String bookedTime;
+  final String recipient;
+  final String draft;
+  final String subject;
+
+  @override
+  State<_BookingMessageDialog> createState() => _BookingMessageDialogState();
+}
+
+class _BookingMessageDialogState extends State<_BookingMessageDialog> {
+  late final _recipient = TextEditingController(text: widget.recipient);
+  late final _draft = TextEditingController(text: widget.draft);
+  String? _error;
+  bool _opening = false;
+
+  @override
+  void dispose() {
+    _recipient.dispose();
+    _draft.dispose();
+    super.dispose();
+  }
+
+  Future<void> _openEmail() async {
+    final recipient = _recipient.text.trim();
+    if (!RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$').hasMatch(recipient) ||
+        _draft.text.trim().isEmpty) {
+      setState(() => _error = 'Enter a valid email address and a message.');
+      return;
+    }
+    setState(() {
+      _opening = true;
+      _error = null;
+    });
+    final email = Uri(
+      scheme: 'mailto',
+      path: recipient,
+      query: 'subject=${Uri.encodeComponent(widget.subject)}&body=${Uri.encodeComponent(_draft.text.trim())}',
+    );
+    try {
+      if (!await launchUrl(email)) throw StateError('No email app available');
+      if (mounted) Navigator.pop(context);
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _opening = false;
+          _error = 'Couldn’t open your email app. The appointment is booked.';
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    clipBehavior: Clip.antiAlias,
+    titlePadding: EdgeInsets.zero,
+    title: Container(
+      decoration: const BoxDecoration(gradient: BriskersColors.blueHeader),
+      padding: const EdgeInsets.all(20),
+      child: const Text('Appointment booked',
+        style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700)),
+    ),
+    scrollable: true,
+    content: Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('${widget.bookedTime} Central Time'),
+        const SizedBox(height: 16),
+        TextField(controller: _recipient, keyboardType: TextInputType.emailAddress,
+          decoration: const InputDecoration(labelText: 'Customer email')),
+        const SizedBox(height: 12),
+        TextField(controller: _draft, minLines: 4, maxLines: 8,
+          decoration: const InputDecoration(labelText: 'Confirmation message')),
+        if (_error case final error?)
+          Padding(padding: const EdgeInsets.only(top: 8),
+            child: Text(error, style: TextStyle(color: Theme.of(context).colorScheme.error))),
+      ],
+    ),
+    actions: [
+      TextButton(onPressed: _opening ? null : () => Navigator.pop(context),
+        child: const Text('Done')),
+      FilledButton(onPressed: _opening ? null : _openEmail,
+        child: const Text('Open email draft')),
+    ],
+  );
 }
