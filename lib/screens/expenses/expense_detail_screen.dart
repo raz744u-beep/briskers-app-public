@@ -1660,9 +1660,7 @@ class _ExpenseDetailScreenState extends State<ExpenseDetailScreen>
     bool hasOccurrence(Map<String, dynamic>? row) =>
         row != null &&
         LocalFinancialCache.matchesTransaction(row, widget.businessId, widget.transactionId) &&
-        (row['recurring_engine_owned'] == true ||
-            ((row['recurring_rule_id']?.toString().isNotEmpty ?? false) &&
-                (row['recurring_occurrence_date']?.toString().isNotEmpty ?? false)));
+        LocalFinancialCache.isRecurringOccurrence(row);
 
     return widget.transactionId.startsWith('local-recurring-') ||
         hasOccurrence(detail) ||

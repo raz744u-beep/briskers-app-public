@@ -1,3 +1,4 @@
+import 'package:briskers_app/services/local_job_core_projection.dart';
 import 'dart:io';
 
 import 'package:briskers_app/core/job_list_options.dart';
@@ -124,6 +125,28 @@ void main() {
     }
     expect((await repository.jobDetail('shop', 'unlinked'))?.job['vehicle_vin'], isNull);
     expect((await repository.jobDetail('shop', 'different-shop-vehicle'))?.job['vehicle_vin'], isNull);
+  });
+
+  test('online completed Job Details preserves the exact linked VIN fallback',
+      () async {
+    await db.customStatement(
+      "INSERT INTO local_vehicles (id, business_id, vin) VALUES "
+      "('linked', 'shop', '1M8GDM9AXKP042788'), "
+      "('elsewhere', 'other-shop', '1HGBH41JXMN109186')",
+    );
+    final completed = <String, dynamic>{
+      'id': 'synthetic-completed',
+      'status': 'completed',
+      'vehicle_id': 'linked',
+      'vehicle_vin': ' ',
+    };
+    Future<Object?> detailVin(Map<String, dynamic> remote) async =>
+        (await LocalJobCoreProjection.forDetail(db, 'shop', remote))['vehicle_vin'];
+
+    expect(await detailVin(completed), '1M8GDM9AXKP042788');
+    expect(await detailVin({...completed, 'vehicle_id': 'elsewhere'}), ' ');
+    expect(await detailVin({...completed, 'vehicle_vin': '1HGBH41JXMN109186'}),
+        '1HGBH41JXMN109186');
   });
 
   test(

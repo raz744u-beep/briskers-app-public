@@ -2773,6 +2773,16 @@ class _ExpensesScreenState extends State<ExpensesScreen>
                                         ),
                                       ),
                                       if (!invoiceReceipt) ...[
+                                        if (LocalFinancialCache.isRecurringOccurrence(transaction))
+                                          Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              const Icon(Icons.event_repeat_outlined, size: 15),
+                                              const SizedBox(width: 4),
+                                              Text(tr('recurringTransactionBadge'),
+                                                style: const TextStyle(fontSize: 12.5)),
+                                            ],
+                                          ),
                                         // Always show the actual saved date,
                                         // even when imported remarks exist.
                                         Text(

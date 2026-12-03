@@ -26,6 +26,12 @@ class LocalFinancialCache {
       (detail['business_id'] == null ||
        detail['business_id']?.toString() == businessId);
 
+  static bool isRecurringOccurrence(Map<String, dynamic> row) =>
+      (row['id']?.toString().startsWith('local-recurring-') ?? false) ||
+      row['recurring_engine_owned'] == true ||
+      ((row['recurring_rule_id']?.toString().trim().isNotEmpty ?? false) &&
+          (row['recurring_occurrence_date']?.toString().trim().isNotEmpty ?? false));
+
   /// A read-only provenance fingerprint for server-returned transaction rows.
   /// An edited local amount/date/direction cannot reuse an old green cloud.
   static String serverTransactionSignature(Map<String, dynamic> row) =>

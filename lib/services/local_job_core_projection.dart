@@ -9,6 +9,25 @@ import '../local/briskers_local_database.dart';
 /// A read/refresh is not an Owner edit. Pending or conflicted local core
 /// corrections remain authoritative until their own outbox operation settles.
 class LocalJobCoreProjection {
+  static Future<Map<String, dynamic>> forDetail(
+    BriskersLocalDatabase db,
+    String business,
+    Map<String, dynamic> remote,
+  ) async {
+    final job = await merge(db, business, remote);
+    final vin = job['vehicle_vin']?.toString().trim() ?? '';
+    final vehicleId = job['vehicle_id']?.toString().trim() ?? '';
+    if (vin.isNotEmpty || vehicleId.isEmpty) return job;
+
+    final vehicle = await db.customSelect(
+      "SELECT NULLIF(TRIM(vin), '') AS vin FROM local_vehicles "
+      'WHERE business_id=? AND id=?',
+      variables: [Variable(business), Variable(vehicleId)],
+    ).getSingleOrNull();
+    final linkedVin = vehicle?.readNullable<String>('vin');
+    return linkedVin == null ? job : {...job, 'vehicle_vin': linkedVin};
+  }
+
   static Future<Map<String, dynamic>> merge(
     BriskersLocalDatabase db,
     String business,
