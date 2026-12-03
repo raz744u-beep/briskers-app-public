@@ -191,7 +191,7 @@ class EmployeeWorkReview extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text([if (employeeName case final name?) name, weekLabel(week)].join(' · ')),
+              Text([?employeeName, weekLabel(week)].join(' · ')),
               const SizedBox(height: 8),
               if (tasks.isEmpty) const Text('No tasks in this section for this week.'),
               for (final task in tasks)
