@@ -630,6 +630,95 @@ class OfflineWorkFindingsService {
     };
   }
 
+  Future<Map<String, dynamic>> saveFindingVideo(
+    String businessId,
+    String findingId, {
+    required String filename,
+    required File source,
+  }) async {
+    final extension = filename.contains('.')
+        ? filename.substring(filename.lastIndexOf('.')).toLowerCase()
+        : '';
+    final mimeType = const {
+      '.mp4': 'video/mp4',
+      '.mov': 'video/quicktime',
+      '.m4v': 'video/mp4',
+      '.3gp': 'video/3gpp',
+      '.webm': 'video/webm',
+    }[extension];
+    if (mimeType == null) {
+      throw StateError('Choose an MP4, MOV, M4V, 3GP, or WebM video.');
+    }
+
+    findingId = _canonicalFindingId(businessId, findingId);
+    if (await _findingRow(businessId, findingId) == null) {
+      throw StateError('Finding is not available on this device.');
+    }
+
+    final id = _operationId('local-finding-video');
+    final root = await _mediaDirectoryProvider();
+    final folder = Directory(
+      '${root.path}/briskers_media/$businessId/findings/videos',
+    );
+    await folder.create(recursive: true);
+    final path = '${folder.path}/$id$extension';
+    final file = File(path);
+
+    try {
+      // Copy directly so long recordings never fill Dart memory.
+      await source.copy(path);
+      final size = await file.length();
+      if (size == 0) throw StateError('The selected video is empty.');
+      await _database.transaction(() async {
+        findingId = _canonicalFindingId(businessId, findingId);
+        final finding = await _findingRow(businessId, findingId);
+        if (finding == null ||
+            await LocalJobQuarantine.isEntityBlocked(
+              _database,
+              businessId,
+              [
+                findingId,
+                finding.readNullable<String>('found_job_id'),
+                finding.readNullable<String>('repair_job_id'),
+              ],
+            )) {
+          throw StateError('Finding is no longer available for editing.');
+        }
+        await _database.customStatement(
+          '''
+          INSERT INTO local_finding_photos (
+            id, business_id, finding_id, attachment_id, local_file_path,
+            filename, mime_type, byte_size, captured_at, upload_state
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'local_only')
+          ''',
+          [
+            id,
+            businessId,
+            findingId,
+            id,
+            path,
+            filename,
+            mimeType,
+            size,
+            _unix(DateTime.now().toUtc()),
+          ],
+        );
+      });
+    } catch (_) {
+      if (await file.exists()) await file.delete();
+      rethrow;
+    }
+
+    VehicleFindingActionsService.notifyChanged(businessId);
+    return {
+      'attachment_id': id,
+      'filename': filename,
+      'mime_type': mimeType,
+      'local_file_path': path,
+      'upload_state': 'local_only',
+    };
+  }
+
   Future<void> flush(String businessId) async {
     final active = _activeFlushes[_database] ??= <String, Future<void>>{};
     final previous = active[businessId];

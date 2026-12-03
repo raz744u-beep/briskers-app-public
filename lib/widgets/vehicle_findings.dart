@@ -261,7 +261,7 @@ class VehicleFindings extends StatelessWidget {
                 TextButton.icon(
                   onPressed: enabled ? () => onAddPhotos(finding) : null,
                   icon: const Icon(Icons.add_a_photo_outlined),
-                  label: const Text('Add photos'),
+                  label: const Text('Add photos or video'),
                 ),
               if (onDelete != null &&
                   finding['can_delete'] == true &&
