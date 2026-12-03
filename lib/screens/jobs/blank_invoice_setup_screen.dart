@@ -67,6 +67,7 @@ class _BlankInvoiceSetupScreenState extends State<BlankInvoiceSetupScreen> {
   int? _nextJobNumber;
   int? _reuseInvoice;
   int? _reuseJob;
+  bool _loadingInvoiceNumbers = false;
   List<int> _availableEstimates = const [];
   int? _nextEstimateNumber;
   int? _reuseEstimate;
@@ -89,6 +90,8 @@ class _BlankInvoiceSetupScreenState extends State<BlankInvoiceSetupScreen> {
         });
         return;
       }
+      final owner = await DeviceOwnerAuthorization.instance
+          .isSavedOwner(widget.businessId);
       await VerifiedLocalConversionRepair(localDatabase).recoverReleasedNumbers(widget.businessId);
       final preview = await numbers.invoicePreview(widget.businessId);
       final invoices = preview.invoices;
@@ -105,11 +108,17 @@ class _BlankInvoiceSetupScreenState extends State<BlankInvoiceSetupScreen> {
         _nextJobNumber = nextJob;
         _availableInvoices = reusableInvoices;
         _availableJobs = reusableJobs;
-        if (!reusableInvoices.contains(_reuseInvoice)) _reuseInvoice = null;
-        if (!reusableJobs.contains(_reuseJob)) _reuseJob = null;
+        if (owner) {
+          _reuseInvoice = reusableInvoices.firstOrNull;
+          _reuseJob = reusableJobs.firstOrNull;
+        }
       });
     } catch (_) {
       // A pool lookup must not prevent ordinary invoice creation.
+    } finally {
+      if (mounted && _loadingInvoiceNumbers) {
+        setState(() => _loadingInvoiceNumbers = false);
+      }
     }
   }
 
@@ -143,7 +152,7 @@ class _BlankInvoiceSetupScreenState extends State<BlankInvoiceSetupScreen> {
               child: Text('Reuse from pool: $prefix$number'),
             ),
         ],
-        onChanged: _saving ? null : onChanged,
+        onChanged: _saving || _loadingInvoiceNumbers ? null : onChanged,
       ),
     );
   }
@@ -151,6 +160,8 @@ class _BlankInvoiceSetupScreenState extends State<BlankInvoiceSetupScreen> {
   @override
   void initState() {
     super.initState();
+    _loadingInvoiceNumbers = widget.kind == 'invoice' &&
+        BriskersConnectionModeController.instance.forceOffline;
     unawaited(_loadAvailableNumbers());
     final selected = widget.initialCustomerId;
     if (selected != null) {
@@ -551,7 +562,7 @@ class _BlankInvoiceSetupScreenState extends State<BlankInvoiceSetupScreen> {
             const Text('Invoice and job numbers',
               style: TextStyle(fontWeight: FontWeight.w700)),
             const SizedBox(height: 4),
-            const Text('Next numbers are automatic. Only older released numbers require Owner approval for reuse.'),
+            const Text('The Owner can reuse a released number or choose the next number.'),
             _numberChoice('Invoice number', _availableInvoices, _reuseInvoice,
               (value) => setState(() => _reuseInvoice = value)),
             _numberChoice('Job number', _availableJobs, _reuseJob,
@@ -564,7 +575,8 @@ class _BlankInvoiceSetupScreenState extends State<BlankInvoiceSetupScreen> {
                   ? BriskersColors.estimates : BriskersColors.invoices,
               padding: const EdgeInsets.symmetric(vertical: 14),
             ),
-            onPressed: _saving || _loadingVehicles || _customerId == null ||
+            onPressed: _saving || _loadingVehicles || _loadingInvoiceNumbers ||
+                    _customerId == null ||
                     _vehicleId == null || _vehicleId!.isEmpty
                 ? null : _create,
             icon: _saving

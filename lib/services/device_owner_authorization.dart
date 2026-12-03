@@ -66,7 +66,10 @@ class DeviceOwnerAuthorization with WidgetsBindingObserver {
 
   /// Read-only Owner view, checked against locally saved account membership.
   /// Never issues a payment/adjustment authorization grant.
-  Future<bool> canViewSavedOwnerPayroll(String business) async {
+  Future<bool> canViewSavedOwnerPayroll(String business) =>
+      isSavedOwner(business);
+
+  Future<bool> isSavedOwner(String business) async {
     try { await _verifyLocalOwner(business); return true; }
     catch (_) { return false; }
   }
