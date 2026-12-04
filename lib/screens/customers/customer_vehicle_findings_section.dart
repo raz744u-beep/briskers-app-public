@@ -1428,7 +1428,7 @@ class _CustomerVehicleFindingsSectionState
     if (statusChange case final choice?) {
       final current = {
         ...finding,
-        if (editedBody != null) 'body': editedBody,
+        'body': ?editedBody,
         'include_on_invoice': includeOnInvoice,
       };
       switch (choice.status) {
