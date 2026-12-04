@@ -12,9 +12,11 @@ import 'package:briskers_app/screens/appointments/website_appointment_inbox_scre
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+class _UnusedSupabaseClient extends Fake implements SupabaseClient {}
+
 class _TestInbox extends WebsiteAppointmentInbox {
-  _TestInbox(SupabaseClient client, this.requests)
-    : super(businessId: 'shop', userId: 'owner', client: client);
+  _TestInbox(this.requests)
+    : super(businessId: 'shop', userId: 'owner', client: _UnusedSupabaseClient());
 
   final List<WebsiteAppointmentRequest> requests;
 
@@ -41,66 +43,60 @@ void main() {
     'removing a request opened from the banner leaves the others visible',
     (tester) async {
       await tester.binding.setSurfaceSize(const Size(390, 820));
-      addTearDown(() => tester.binding.setSurfaceSize(null));
-      final client = SupabaseClient(
-        'https://example.test',
-        'test-key',
-        authOptions: const AuthClientOptions(autoRefreshToken: false),
-      );
-      addTearDown(client.dispose);
       final db = BriskersLocalDatabase(NativeDatabase.memory());
       debugUseLocalDatabase(db);
-      addTearDown(() async {
-        debugUseLocalDatabase(null);
-        await db.close();
-      });
+      try {
+        await tester.runAsync(() async {
+          await AppointmentSyncService(database: db).websiteBookings('shop');
+        });
 
-      await tester.runAsync(() async {
-        await AppointmentSyncService(database: db).websiteBookings('shop');
-      });
-
-      WebsiteAppointmentRequest request(String id, String name) =>
-          WebsiteAppointmentRequest.fromRow({
-            'gmail_message_id': id,
-            'received_at': '2026-12-01T15:00:00Z',
-            'request': {'name': name},
-          });
-      final inbox = _TestInbox(client, [
-        request('other', 'Remaining customer'),
-        request('focused', 'Banner customer'),
-      ]);
-      var removals = 0;
-      await tester.runAsync(() async {
-        await tester.pumpWidget(
-          MaterialApp(
-            localizationsDelegates: GlobalMaterialLocalizations.delegates,
-            home: WebsiteAppointmentInboxScreen(
-              inbox: inbox,
-              requestId: 'focused',
-              onBooked: () async {},
-              onRemoved: () => removals++,
+        WebsiteAppointmentRequest request(String id, String name) =>
+            WebsiteAppointmentRequest.fromRow({
+              'gmail_message_id': id,
+              'received_at': '2026-12-01T15:00:00Z',
+              'request': {'name': name},
+            });
+        final inbox = _TestInbox([
+          request('other', 'Remaining customer'),
+          request('focused', 'Banner customer'),
+        ]);
+        var removals = 0;
+        await tester.runAsync(() async {
+          await tester.pumpWidget(
+            MaterialApp(
+              localizationsDelegates: GlobalMaterialLocalizations.delegates,
+              home: WebsiteAppointmentInboxScreen(
+                inbox: inbox,
+                requestId: 'focused',
+                onBooked: () async {},
+                onRemoved: () => removals++,
+              ),
             ),
+          );
+          await Future<void>.delayed(const Duration(milliseconds: 150));
+        });
+        await tester.pumpAndSettle();
+        expect(find.text('Banner customer'), findsOneWidget);
+        expect(find.text('Remaining customer'), findsOneWidget);
+        await tester.ensureVisible(find.text('Remove request').first);
+        await tester.tap(find.text('Remove request').first);
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.descendant(
+            of: find.byType(AlertDialog),
+            matching: find.text('Remove request'),
           ),
         );
-        await Future<void>.delayed(const Duration(milliseconds: 150));
-      });
-      await tester.pumpAndSettle();
-      expect(find.text('Banner customer'), findsOneWidget);
-      expect(find.text('Remaining customer'), findsOneWidget);
-      await tester.ensureVisible(find.text('Remove request').first);
-      await tester.tap(find.text('Remove request').first);
-      await tester.pumpAndSettle();
-      await tester.tap(
-        find.descendant(
-          of: find.byType(AlertDialog),
-          matching: find.text('Remove request'),
-        ),
-      );
-      await tester.pumpAndSettle();
-      expect(removals, 1);
-      expect(find.text('Banner customer'), findsNothing);
-      expect(find.text('Remaining customer'), findsOneWidget);
-      await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pumpAndSettle();
+        expect(removals, 1);
+        expect(find.text('Banner customer'), findsNothing);
+        expect(find.text('Remaining customer'), findsOneWidget);
+      } finally {
+        await tester.pumpWidget(const SizedBox.shrink());
+        debugUseLocalDatabase(null);
+        await tester.runAsync(() => db.close().timeout(const Duration(seconds: 5)));
+        await tester.binding.setSurfaceSize(null);
+      }
     },
   );
 
