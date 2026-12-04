@@ -72,9 +72,13 @@ class VehicleFindings extends StatelessWidget {
           children: [
             DropdownButtonFormField<String>(
               initialValue: current,
+              isExpanded: true,
               decoration: const InputDecoration(labelText: 'Status'),
               items: const ['Unresolved', 'Resolved', 'Not Applicable']
-                  .map((s) => DropdownMenuItem(value: s, child: Text(s))).toList(),
+                  .map((s) => DropdownMenuItem(
+                    value: s,
+                    child: Text(s, maxLines: 1, overflow: TextOverflow.ellipsis),
+                  )).toList(),
               onChanged: (value) { if (value != null) update(() => selected = value); },
             ),
             if (selected == 'Not Applicable' && current != selected)

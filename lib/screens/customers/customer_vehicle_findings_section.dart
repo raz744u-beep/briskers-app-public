@@ -89,7 +89,10 @@ class _CustomerVehicleFindingsSectionState
     _findingsFuture = _allFindings();
     _findingChanges = VehicleFindingActionsService.changes.listen((businessId) {
       if (mounted && businessId == widget.businessId) {
-        setState(() => _findingsFuture = _allFindings(cacheOnly: true));
+        final findings = _allFindings(cacheOnly: true);
+        setState(() {
+          _findingsFuture = findings;
+        });
       }
     });
   }
@@ -102,7 +105,10 @@ class _CustomerVehicleFindingsSectionState
         _quarantineChanges.value++;
         // Reset the FutureBuilder so its retained old data cannot paint while
         // the exact archived finding identities are checked in the database.
-        setState(() => _findingsFuture = _allFindings(cacheOnly: true));
+        final findings = _allFindings(cacheOnly: true);
+        setState(() {
+          _findingsFuture = findings;
+        });
       },
     );
   }
