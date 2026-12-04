@@ -4,6 +4,7 @@ import 'package:drift/drift.dart';
 
 import '../local/briskers_local_database.dart';
 import 'invoice_labor_work_summary.dart';
+import 'local_mechanic_work_credit_repository.dart';
 import 'local_task_assignment_store.dart';
 import 'local_task_schedule.dart';
 import 'local_job_work_date.dart';
@@ -28,9 +29,7 @@ class LocalInvoiceTaskStore {
     await LocalTaskSchedule(db).prepare();
     await db.customStatement('CREATE TABLE IF NOT EXISTS regular_payroll_task_order '
       '(business_id TEXT NOT NULL,task_id TEXT NOT NULL,line_position INTEGER NOT NULL,PRIMARY KEY(business_id,task_id))');
-    await db.customStatement('CREATE TABLE IF NOT EXISTS regular_payroll_estimates '
-      '(business_id TEXT NOT NULL,task_id TEXT NOT NULL,employee_id TEXT NOT NULL,'
-      'minutes INTEGER NOT NULL CHECK(minutes>=0),PRIMARY KEY(business_id,task_id,employee_id))');
+    await LocalMechanicWorkCreditRepository.prepareEstimates(db);
     await db.customStatement('CREATE TABLE IF NOT EXISTS regular_payroll_jobs '
       '(business_id TEXT NOT NULL,id TEXT NOT NULL,label TEXT NOT NULL,PRIMARY KEY(business_id,id))');
     await db.customStatement('CREATE TABLE IF NOT EXISTS regular_payroll_tasks '

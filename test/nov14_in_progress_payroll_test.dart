@@ -240,6 +240,18 @@ void main() {
       await receipt('remaining','2026-11-16',48000);
     await replicaLedger.mergeSnapshot(await PayrollOwnerLedger(db,'shop').export(),canonical:true);
     final paid = jsonEncode(await repo.historyWithWork('chris'));
+      await repo.setEstimatedMinutes(task, 'chris', 1560);
+      await expectLater(
+        db.customStatement(
+          'UPDATE local_mechanic_work_credits_v1 '
+          'SET actual_minutes=1200,completed=1,revision=revision+1 '
+          'WHERE business_id=? AND allocation_id=?',
+          ['shop', id],
+        ),
+        throwsA(predicate<Object>(
+          (error) => error.toString().contains('Paid work is immutable'),
+        )),
+      );
       final bulk=JobTaskBulkCompletion(repo);
     final plan=await bulk.plan('job',DateTime(2026,11,20));
     expect(plan.labor,hasLength(2));
@@ -250,12 +262,13 @@ void main() {
       expect(chris['can_edit_planned_hours'], isFalse);
       await expectLater(repo.setEstimatedMinutes(task, 'chris', 1560), throwsStateError);
       expect(chris['paid_minutes'], 1200);
-      expect(chris['remaining_minutes'], 0);
+      expect(chris['actual_minutes'], 1560);
+      expect(chris['remaining_minutes'], 360);
       expect(jsonEncode(await repo.historyWithWork('chris')), paid);
     await assignment(4);
     await replicaLedger.mergeSnapshot(await PayrollOwnerLedger(db,'shop').export(),canonical:true);
     expect((await mechanic.customSelect('SELECT state FROM regular_payroll_portions').getSingle()).data['state'],'Done');
-    expect((await LocalPayrollRepository(replica,business:'shop',owner:true).work(employee:'chris')).single['remaining_minutes'],0);
+    expect((await LocalPayrollRepository(replica,business:'shop',owner:true).work(employee:'chris')).single['remaining_minutes'],360);
       await expectLater(
         repo.finishPaidProgress(id, '2026-11-20'),
         throwsStateError,
@@ -279,10 +292,10 @@ void main() {
       expect(reversed['work'], hasLength(1));
       expect((await repo.taskPaymentHistory(task)).single['amount'], 32000);
       expect((await repo.work(employee: 'chris')).single['paid_minutes'], 480);
-      expect((await repo.work(employee: 'chris')).single['remaining_minutes'], 720);
+      expect((await repo.work(employee: 'chris')).single['remaining_minutes'], 1080);
       expect(await LocalFinancialCache(database: db).loadTransactions('shop'), hasLength(1));
       await replicaLedger.mergeSnapshot(await PayrollOwnerLedger(db,'shop').export(),canonical:true);
-      expect((await LocalPayrollRepository(replica,business:'shop',owner:true).work(employee:'chris')).single['remaining_minutes'],720);
+      expect((await LocalPayrollRepository(replica,business:'shop',owner:true).work(employee:'chris')).single['remaining_minutes'],1080);
 
     },
   );

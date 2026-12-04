@@ -8,7 +8,17 @@ class LocalMechanicWorkCreditRepository {
       : _db = database ?? localDatabase;
   final BriskersLocalDatabase _db;
 
+  static Future<void> prepareEstimates(BriskersLocalDatabase db) =>
+      db.customStatement('''
+        CREATE TABLE IF NOT EXISTS regular_payroll_estimates (
+          business_id TEXT NOT NULL, task_id TEXT NOT NULL,
+          employee_id TEXT NOT NULL, minutes INTEGER NOT NULL CHECK(minutes>=0),
+          PRIMARY KEY(business_id,task_id,employee_id)
+        )
+      ''');
+
   Future<void> prepare() async {
+    await prepareEstimates(_db);
     await _db.customStatement('''
     CREATE TABLE IF NOT EXISTS local_mechanic_work_credits_v1 (
       business_id TEXT NOT NULL,
@@ -34,12 +44,12 @@ class LocalMechanicWorkCreditRepository {
         PRIMARY KEY(business_id,credit_id,operation_id)
       )
     ''');
-    // Existing coverage stays immutable. The only new exception finishes an
-    // explicitly paid In Progress assignment at its unchanged assigned hours.
-    // Install the stronger scoped guard atomically before retiring the old one.
+    // Receipt coverage stays frozen. An explicitly paid In Progress portion
+    // can finish at the current saved plan, including Owner corrections made
+    // after a receipt was recorded.
     await _db.transaction(() async {
       await _db.customStatement('''
-      CREATE TRIGGER IF NOT EXISTS payroll_covered_work_immutable_v2
+      CREATE TRIGGER IF NOT EXISTS payroll_covered_work_immutable_v3
       BEFORE UPDATE OF actual_minutes, rate_cents, completed, employee_id, job_id,
         labor_line_id, task_id, allocation_id, business_id
       ON local_mechanic_work_credits_v1
@@ -52,16 +62,19 @@ class LocalMechanicWorkCreditRepository {
         AND NEW.job_id=OLD.job_id AND NEW.labor_line_id=OLD.labor_line_id
         AND NEW.rate_cents=OLD.rate_cents AND NEW.paid_operation_id IS OLD.paid_operation_id
         AND NEW.actual_minutes>0
+        AND EXISTS(SELECT 1 FROM regular_payroll_estimates e
+          WHERE e.business_id=OLD.business_id AND e.task_id=OLD.task_id
+            AND e.employee_id=OLD.employee_id AND e.minutes=NEW.actual_minutes)
         AND NOT EXISTS(SELECT 1 FROM regular_payroll_work_coverage w
           WHERE w.business_id=OLD.business_id AND w.credit_id=OLD.allocation_id
-          AND (COALESCE(json_extract(w.snapshot,'\$.in_progress_payment'),0)!=1
-            OR COALESCE(json_extract(w.snapshot,'\$.estimated_minutes'),-1)!=NEW.actual_minutes))
+          AND COALESCE(json_extract(w.snapshot,'\$.in_progress_payment'),0)!=1)
         AND NEW.actual_minutes>=(SELECT SUM(w.minutes) FROM regular_payroll_work_coverage w
           WHERE w.business_id=OLD.business_id AND w.credit_id=OLD.allocation_id)
       )
       BEGIN SELECT RAISE(ABORT,'Paid work is immutable'); END
       ''');
       await _db.customStatement('DROP TRIGGER IF EXISTS payroll_covered_work_immutable');
+      await _db.customStatement('DROP TRIGGER IF EXISTS payroll_covered_work_immutable_v2');
     });
     await _db.customStatement('''
       CREATE TRIGGER IF NOT EXISTS payroll_covered_work_no_delete
