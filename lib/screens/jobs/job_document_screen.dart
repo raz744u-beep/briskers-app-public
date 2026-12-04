@@ -70,6 +70,7 @@ import '../../services/email_draft_templates.dart';
 import '../../services/catalog_sync_service.dart';
 import '../settings/catalog_settings_screen.dart';
 import '../../services/local_catalog_repository.dart';
+import '../../services/local_invoice_task_store.dart';
 import '../../widgets/invoice_item_picker.dart';
 import '../../services/local_item_categories_cache.dart';
 import '../../services/local_document_detail_cache.dart';
@@ -253,6 +254,7 @@ class _JobDocumentScreenState extends State<JobDocumentScreen>
       roleCode: widget.roleCode, isOwner: widget.isOwner);
   final _localCatalog = LocalCatalogRepository();
   Map<String, int> _catalogLaborDefaults = const {};
+  Set<String> _savedPayrollLines = const {};
   final LocalDocumentDetailCache _detailCache =
       const LocalDocumentDetailCache();
   final LocalDocumentRepository _localDocuments =
@@ -664,8 +666,11 @@ class _JobDocumentScreenState extends State<JobDocumentScreen>
     if (OwnerPayrollScreen.enabled && widget.isOwner) {
       try {
         final defaults = await _localCatalog.laborDefaults(widget.businessId);
+        final savedLines = await LocalInvoiceTaskStore(localDatabase)
+            .activeLines(widget.businessId, widget.documentId);
         if (!mounted || generation != _loadGeneration) return;
         _catalogLaborDefaults = defaults;
+        _savedPayrollLines = savedLines;
       } catch (error) {
         debugPrint('Could not read catalog mechanic hours: $error');
       }
@@ -6057,7 +6062,8 @@ class _JobDocumentScreenState extends State<JobDocumentScreen>
         final defaultMechanicMinutes = invoiceLabor
             ? null : _catalogLaborDefaults[line['item_id']?.toString()];
         final showAssignments = OwnerPayrollScreen.enabled && widget.isOwner &&
-            !_estimate && (invoiceLabor || defaultMechanicMinutes != null) &&
+            !_estimate && (invoiceLabor || _savedPayrollLines.contains(line['id']) ||
+                defaultMechanicMinutes != null) &&
             line['id'] is String && _detail?['job_id'] is String;
         final description =
             line['description']?.toString().trim() ?? '';
