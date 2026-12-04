@@ -179,7 +179,7 @@ class EmployeeWorkReview extends StatelessWidget {
     String state,
     List<Map<String, dynamic>> tasks,
   ) async {
-    final selected = await showModuleDialog<Map<String, dynamic>>(
+    await showModuleDialog<void>(
       context: context,
       accent: BriskersColors.tabBlue,
       builder: (dialogContext) => AlertDialog(
@@ -211,7 +211,7 @@ class EmployeeWorkReview extends StatelessWidget {
                         if (task['customer_name'] case final customer?) customer.toString(),
                       ].join(' · ')),
                       trailing: onTask == null ? null : const Icon(Icons.chevron_right),
-                      onTap: onTask == null ? null : () => Navigator.pop(dialogContext, task),
+                      onTap: onTask == null ? null : () => onTask!(task),
                     ),
                   ),
                 ),
@@ -226,7 +226,6 @@ class EmployeeWorkReview extends StatelessWidget {
         ],
       ),
     );
-    if (context.mounted && selected != null) onTask?.call(selected);
   }
 
   @override
