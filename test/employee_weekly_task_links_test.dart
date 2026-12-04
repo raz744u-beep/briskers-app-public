@@ -42,6 +42,10 @@ void main() {
     ]) {
       final tile = find.text('$label\n1.00 hrs');
       await tester.scrollUntilVisible(tile, 200);
+      final text = tester.widget<Text>(tile);
+      final labelSpan = (text.textSpan! as TextSpan).children!.first as TextSpan;
+      expect(labelSpan.style?.decoration, TextDecoration.underline);
+      expect(labelSpan.style?.decorationColor, text.style?.color);
       await tester.tap(tile);
       await tester.pumpAndSettle();
       final modal = find.byType(AlertDialog);

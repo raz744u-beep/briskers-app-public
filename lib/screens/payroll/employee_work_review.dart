@@ -528,8 +528,19 @@ class EmployeeWorkReview extends StatelessWidget {
                                     child: Column(
                                       children: [
                                         Icon(taskStatusIcon(state), color: color(state), size: 18),
-                                        Text(
-                                          '${_laborLabel(state)}\n${hrs(sum(weeklyByStatus[state]!, unpaid: state != 'Done'))} hrs',
+                                        Text.rich(
+                                          TextSpan(children: [
+                                            TextSpan(
+                                              text: _laborLabel(state),
+                                              style: TextStyle(
+                                                decoration: TextDecoration.underline,
+                                                decorationColor: color(state),
+                                              ),
+                                            ),
+                                            TextSpan(
+                                              text: '\n${hrs(sum(weeklyByStatus[state]!, unpaid: state != 'Done'))} hrs',
+                                            ),
+                                          ]),
                                           textAlign: TextAlign.center,
                                           style: TextStyle(
                                             fontWeight: FontWeight.w800,
