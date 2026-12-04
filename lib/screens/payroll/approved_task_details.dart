@@ -1,6 +1,8 @@
 import 'payroll_review_widgets.dart';
+
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
+
 import 'approved_tasks_ui.dart';
 import 'employee_work_review.dart';
 
@@ -68,6 +70,35 @@ class _ApprovedTaskDetailsState extends State<ApprovedTaskDetails> {
     } finally {
       if (mounted) setState(() => busy = false);
     }
+  }
+
+  Widget _recordLink(
+    Key key,
+    String label,
+    VoidCallback? onTap, {
+    required double fontSize,
+  }) {
+    final text = Text(
+      label,
+      style: TextStyle(
+        fontSize: fontSize,
+        fontWeight: FontWeight.w800,
+        color: onTap == null ? null : taskNavy,
+        decoration: onTap == null ? null : TextDecoration.underline,
+      ),
+    );
+    if (onTap == null) return text;
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        key: key,
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 3),
+          child: text,
+        ),
+      ),
+    );
   }
 
   Widget info(IconData icon, String label, Widget value) => Padding(
@@ -176,16 +207,14 @@ class _ApprovedTaskDetailsState extends State<ApprovedTaskDetails> {
         : start == end
         ? DateFormat('MMM d, yyyy').format(start)
         : '${DateFormat('MMM d').format(start)} – ${end == null ? 'Not recorded' : DateFormat('MMM d, yyyy').format(end)}';
+    final jobNumber = task['job_number']?.toString().trim() ?? '';
+    final jobLabel = jobNumber.isEmpty ? 'Job' : 'Job $jobNumber';
+    final customerName = task['customer_name']?.toString().trim() ?? '';
     return Scaffold(
       bottomNavigationBar: widget.sharedBottomNavigationBar,
       backgroundColor: taskCanvas,
       appBar: ApprovedTasksHeader(
-        title: task['job_id'] == null
-            ? 'Task Details'
-            : 'Job ${task['job_number'] ?? ''}',
-        subtitle: task['customer_name']?.toString(),
-        onTitleTap: widget.onJob,
-        onSubtitleTap: widget.onCustomer,
+        title: customerName.isEmpty ? 'Task Details' : customerName,
         actions: [
           PopupMenuButton<String>(
             icon: const Icon(Icons.more_vert, color: Colors.white),
@@ -232,13 +261,19 @@ class _ApprovedTaskDetailsState extends State<ApprovedTaskDetails> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(
-                            '${task['job_number'] ?? 'Job'} · ${task['customer_name'] ?? ''}',
-                            style: const TextStyle(
-                              fontSize: 19,
-                              fontWeight: FontWeight.w800,
-                            ),
+                          _recordLink(
+                            const ValueKey('task-summary-job-link'),
+                            jobLabel,
+                            widget.onJob,
+                            fontSize: 19,
                           ),
+                          if (customerName.isNotEmpty)
+                            _recordLink(
+                              const ValueKey('task-summary-customer-link'),
+                              customerName,
+                              widget.onCustomer,
+                              fontSize: 16,
+                            ),
                           Text(
                             '${task['vehicle_label'] ?? ''}',
                             style: const TextStyle(

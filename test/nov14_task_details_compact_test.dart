@@ -5,6 +5,7 @@ import 'package:briskers_app/screens/payroll/approved_task_details.dart';
 import 'package:briskers_app/screens/payroll/approved_tasks_ui.dart';
 import 'package:briskers_app/screens/payroll/payroll_review_widgets.dart';
 import 'package:briskers_app/screens/payroll/service_task_editor.dart';
+
 import 'bugs35_shared_design_test.dart' show capture;
 import 'support/handoff_qa_fonts.dart';
 
@@ -94,7 +95,13 @@ void main() {
       );
       await t.pumpAndSettle();
       expect(find.text('Job J-56'), findsOneWidget);
-      expect(find.text('Terrance Sanders'), findsOneWidget);
+      expect(find.text('Terrance Sanders'), findsNWidgets(2));
+      final pageHeader = t.widget<ApprovedTasksHeader>(
+        find.byType(ApprovedTasksHeader),
+      );
+      expect(pageHeader.title, 'Terrance Sanders');
+      expect(pageHeader.onTitleTap, isNull);
+      expect(pageHeader.onSubtitleTap, isNull);
       expect(find.text('Invoice #6376'), findsOneWidget);
       final header = t.getRect(find.byKey(const Key('task-details-header')));
       final status = t.getRect(find.byKey(const Key('task-details-status')));
@@ -145,9 +152,9 @@ void main() {
       await t.tap(find.text('Edit Task'));
       await t.pumpAndSettle();
       expect(edit, 1);
-      await t.tap(find.text('Job J-56'));
+      await t.tap(find.byKey(const ValueKey('task-summary-job-link')));
       await t.tap(find.text('Invoice #6376'));
-      await t.tap(find.text('Terrance Sanders'));
+      await t.tap(find.byKey(const ValueKey('task-summary-customer-link')));
       expect(customer, 1);
       expect(find.text('View Invoice'), findsNothing);
       expect(job, 1);
