@@ -1354,6 +1354,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         businessId: widget.businessId,
         isOwner: true,
         reports: _closeoutReports,
+        refreshToken: widget.attentionRefreshToken,
         bottomNavigationBar: widget.estimatesNavigationBar,
         onBackToDashboard: () => unawaited(_chooseDashboard(regular: true)),
       );

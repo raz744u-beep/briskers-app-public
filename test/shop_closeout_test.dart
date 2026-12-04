@@ -29,6 +29,18 @@ void main() {
         'total_amount': 100,
         'paid_amount': 100,
         'pending_payment': 0,
+        'lines': [
+          {
+            'id': 'other-line',
+            'line_kind': 'labor',
+            'description': 'Other work on the same invoice',
+          },
+          {
+            'id': 'line',
+            'line_kind': 'labor',
+            'description': 'Replace oil filter housing gasket',
+          },
+        ],
       }),
     });
     await db.customStatement(
@@ -49,7 +61,11 @@ void main() {
       "INSERT INTO regular_payroll_employees VALUES ('shop','mechanic','Mechanic Name',4000,0)",
     );
     await db.customStatement(
-      "INSERT INTO regular_payroll_tasks VALUES ('shop','task','job','line','Repair labor',180)",
+      "INSERT INTO regular_payroll_tasks VALUES ('shop','task','job','line','Replace pip filter housing gasket',180)",
+    );
+    await db.customStatement(
+      "INSERT INTO regular_task_metadata (business_id,task_id,task_name) "
+      "VALUES ('shop','task','Replace pip filter housing gasket')",
     );
     await db.customStatement(
       "INSERT INTO regular_payroll_task_sources(business_id,task_id,invoice_id,line_id,source_kind) "
@@ -75,7 +91,10 @@ void main() {
     final result = await agenda.load('shop', isOwner: true, now: now);
     expect(result.friday, DateTime(2026, 11, 27));
     expect(result.labor, hasLength(1), reason: result.verify.join('\n'));
-    expect(result.labor.single.title, contains('Mac · J-1'));
+    expect(
+      result.labor.single.title,
+      'Mac · J-1 · Replace oil filter housing gasket',
+    );
     expect(
       result.labor.single.detail,
       contains('2.00 unpaid hrs · Prior-week carryover'),

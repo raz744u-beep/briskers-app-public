@@ -1189,8 +1189,8 @@ class LocalPayrollRepository {
     return rows;
   }
 
-  /// Finishes only an explicitly partially-paid In Progress assignment using
-  /// its unchanged assigned hours. Payment allocations remain frozen.
+  /// Finishes an explicitly paid In Progress assignment at its current
+  /// saved assigned hours. Payment allocations remain frozen.
   Future<void> finishPaidProgress(String id, String date) async {
     _authorize();
     await prepare();

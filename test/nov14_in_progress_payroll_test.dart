@@ -213,33 +213,46 @@ void main() {
       );
       expect(await pay('eight-hours', request, 32000), false);
       expect(jsonEncode(await repo.historyWithWork('chris')), original);
+      await repo.setEstimatedMinutes(task, 'chris', 1560);
+      await assignment(4);
       chris = (await repo.work(employee: 'chris')).single;
       await expectLater(
         pay(
           'too-many',
           [
-            {...chris, 'allow_in_progress': true, 'pay_minutes': 721},
+            {...chris, 'allow_in_progress': true, 'pay_minutes': 1081},
           ],
-          48067,
+          72067,
           week: '2026-11-16',
         ),
         throwsStateError,
       );
       final rest = [
-        {...chris, 'allow_in_progress': true, 'pay_minutes': 720},
+        {...chris, 'allow_in_progress': true, 'pay_minutes': 1080},
       ];
-      expect(await pay('remaining', rest, 48000, week: '2026-11-16'), true);
+      expect(await pay('remaining', rest, 72000, week: '2026-11-16'), true);
       chris = (await repo.work(employee: 'chris')).single;
       expect(chris['state'], 'In Progress');
-      expect(chris['paid_minutes'], 1200);
+      expect(chris['paid_minutes'], 1560);
       expect(chris['remaining_minutes'], 0);
       expect(
         await VerifiedPaidLabor(db).allocations('shop'),
         isNot(contains(id)),
       );
-      await receipt('remaining','2026-11-16',48000);
+      await receipt('remaining','2026-11-16',72000);
     await replicaLedger.mergeSnapshot(await PayrollOwnerLedger(db,'shop').export(),canonical:true);
     final paid = jsonEncode(await repo.historyWithWork('chris'));
+      await expectLater(
+        db.customStatement(
+          'UPDATE local_mechanic_work_credits_v1 '
+          'SET actual_minutes=1620,completed=1,revision=revision+1 '
+          'WHERE business_id=? AND allocation_id=?',
+          ['shop', id],
+        ),
+        throwsA(predicate<Object>(
+          (error) => error.toString().contains('Paid work is immutable'),
+        )),
+      );
       final bulk=JobTaskBulkCompletion(repo);
     final plan=await bulk.plan('job',DateTime(2026,11,20));
     expect(plan.labor,hasLength(2));
@@ -249,10 +262,11 @@ void main() {
       expect(chris['state'], 'Done');
       expect(chris['can_edit_planned_hours'], isFalse);
       await expectLater(repo.setEstimatedMinutes(task, 'chris', 1560), throwsStateError);
-      expect(chris['paid_minutes'], 1200);
+      expect(chris['paid_minutes'], 1560);
+      expect(chris['actual_minutes'], 1560);
       expect(chris['remaining_minutes'], 0);
       expect(jsonEncode(await repo.historyWithWork('chris')), paid);
-    await assignment(4);
+    await assignment(5);
     await replicaLedger.mergeSnapshot(await PayrollOwnerLedger(db,'shop').export(),canonical:true);
     expect((await mechanic.customSelect('SELECT state FROM regular_payroll_portions').getSingle()).data['state'],'Done');
     expect((await LocalPayrollRepository(replica,business:'shop',owner:true).work(employee:'chris')).single['remaining_minutes'],0);
@@ -274,15 +288,15 @@ void main() {
       expect(await reverse('remaining'), isFalse);
       final reversed = (await repo.historyWithWork('chris'))
           .singleWhere((row) => row['operation_id'] == 'remaining');
-      expect(reversed['net'], 48000);
+      expect(reversed['net'], 72000);
       expect(reversed['reversal_reason'], 'Duplicate recording fixture');
       expect(reversed['work'], hasLength(1));
       expect((await repo.taskPaymentHistory(task)).single['amount'], 32000);
       expect((await repo.work(employee: 'chris')).single['paid_minutes'], 480);
-      expect((await repo.work(employee: 'chris')).single['remaining_minutes'], 720);
+      expect((await repo.work(employee: 'chris')).single['remaining_minutes'], 1080);
       expect(await LocalFinancialCache(database: db).loadTransactions('shop'), hasLength(1));
       await replicaLedger.mergeSnapshot(await PayrollOwnerLedger(db,'shop').export(),canonical:true);
-      expect((await LocalPayrollRepository(replica,business:'shop',owner:true).work(employee:'chris')).single['remaining_minutes'],720);
+      expect((await LocalPayrollRepository(replica,business:'shop',owner:true).work(employee:'chris')).single['remaining_minutes'],1080);
 
     },
   );
