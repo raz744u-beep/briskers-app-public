@@ -45,6 +45,13 @@ class ReportPeriodEntry {
   final int? gross, tax, retained;
   final int? amountDue, paid;
   final bool review;
+  String? get paymentReviewReason {
+    if (reportDate(row['transaction_date']) == null) return 'Payment date is missing.';
+    if (review) return 'Payment reference could not be matched to a separate receipt.';
+    if (retained == null) return 'Payment amount is missing or invalid.';
+    return null;
+  }
+
   bool get fullyPaid => invoice != null && !review && gross != null &&
       paid != null && amountDue == 0 && paid! >= gross!;
   int? get net => gross == null || tax == null ? null : gross! - tax!;
@@ -125,6 +132,32 @@ class OwnerReportPeriod {
   late final List<ReportPeriodEntry> entries = _entries();
   ReportPeriodTotals get totals =>
       ReportPeriodTotals(entries, unavailable: unavailable);
+
+  late final List<ReportPeriodEntry> paymentsNeedingReview = [
+    if (basis == ReportTransactionBasis.payments) ...[
+      ...entries.where((entry) => entry.paymentReviewReason != null),
+      if (undated)
+        ...(data._paymentEntries ??= _allPayments())
+            .where((entry) => data.dateOf(entry.row['transaction_date']) == null),
+    ],
+  ];
+
+  /// Received income on the same basis as the Overview metric.
+  late final int? verifiedIncome = _verifiedIncome();
+
+  int? _verifiedIncome() {
+    if (basis != ReportTransactionBasis.payments) return null;
+    var count = 0;
+    var subtotal = 0;
+    for (final entry in entries) {
+      if (entry.paymentReviewReason != null) continue;
+      subtotal += entry.retained!;
+      count++;
+    }
+    return count == 0 && (unavailable || paymentsNeedingReview.isNotEmpty)
+        ? null : subtotal;
+  }
+
   List<ReportPeriodEntry> get paidInvoices => entries.where((entry) => entry.fullyPaid).toList();
   ReportPeriodTotals get paidInvoiceTotals => ReportPeriodTotals(paidInvoices);
 

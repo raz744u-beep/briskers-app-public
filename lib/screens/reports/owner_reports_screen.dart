@@ -191,22 +191,25 @@ class _OwnerReportsScreenState extends State<OwnerReportsScreen>
             ]), const Spacer(),
             FittedBox(fit: BoxFit.scaleDown, child: Text(value,
               style: const TextStyle(fontSize: 25, height: 1.1, fontWeight: FontWeight.w800, color: Color(0xFF111A31)))),
-          ]) : Stack(children: [
-            Row(children: [CircleAvatar(radius: MediaQuery.sizeOf(context).width < 350 ? 15 : 21,
-                backgroundColor: color.withValues(alpha: .12), child: Icon(icon, color: color, size: 26)), const SizedBox(width: 8),
-              Expanded(child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Padding(padding: const EdgeInsets.only(right: 28), child: Text(title, maxLines: 3,
-                  style: const TextStyle(fontSize: 13, height: 1.1, fontWeight: FontWeight.w800))),
-                const SizedBox(height: 4),
-                FittedBox(fit: BoxFit.scaleDown, child: Text(value,
-                  style: const TextStyle(fontSize: 25, height: 1.1, fontWeight: FontWeight.w800, color: Color(0xFF111A31)))),
-                if (subtitle != null) Text(subtitle, maxLines: 1, overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 10, height: 1.1, color: BriskersColors.secondaryText)),
-              ])),
+          ]) : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+              CircleAvatar(radius: 14, backgroundColor: color.withValues(alpha: .12),
+                child: Icon(icon, color: color, size: 20)),
+              IconButton(
+                key: ValueKey('edit-${key is ValueKey ? key.value : title}'),
+                tooltip: 'Change report', iconSize: 16, onPressed: onEdit,
+                constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                padding: EdgeInsets.zero, icon: const Icon(Icons.edit_outlined)),
             ]),
-            Positioned(top: -8, right: -8, child: IconButton(
-              key: ValueKey('edit-${key is ValueKey ? key.value : title}'),
-              tooltip: 'Change report', iconSize: 16, onPressed: onEdit, icon: const Icon(Icons.edit_outlined))),
+            const Spacer(),
+            FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft,
+              child: Text(title, maxLines: 1, softWrap: false,
+                style: const TextStyle(fontSize: 14, height: 1.1, fontWeight: FontWeight.w800))),
+            const SizedBox(height: 4),
+            FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: Text(value,
+              style: const TextStyle(fontSize: 25, height: 1.1, fontWeight: FontWeight.w800, color: Color(0xFF111A31)))),
+            if (subtitle != null) Text(subtitle, maxLines: 1, overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 10, height: 1.1, color: BriskersColors.secondaryText)),
           ]))));
 
   Widget _tableRow({String? index, required String title, required String quantity, required String value,
@@ -247,23 +250,38 @@ class _OwnerReportsScreenState extends State<OwnerReportsScreen>
 
   Widget _overview(OwnerReportData data) {
     final summary = data.summary(_period);
+    final payments = OwnerReportPeriod(data, _period, ReportTransactionBasis.payments,
+      includeBalances: false);
+    final reviewCount = payments.paymentsNeedingReview.length;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       GridView.builder(shrinkWrap: true, physics: const NeverScrollableScrollPhysics(), itemCount: 4,
         gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: 2,
-          mainAxisExtent: MediaQuery.textScalerOf(context).scale(110),
+          mainAxisExtent: MediaQuery.textScalerOf(context).scale(126),
           crossAxisSpacing: 10, mainAxisSpacing: 10),
         itemBuilder: (context, index) {
           final metric = _tiles[index];
-          final value = summary.values[metric];
+          final partialIncome = metric == OwnerReportMetric.income &&
+              summary.values[metric] == null && payments.verifiedIncome != null;
+          final value = partialIncome ? payments.verifiedIncome : summary.values[metric];
+          final title = switch (metric) {
+            OwnerReportMetric.income when partialIncome => 'Verified Income',
+            OwnerReportMetric.salesTax => 'Paid Invoice Tax',
+            _ => metric.label,
+          };
           final style = _style(metric);
-          return _tile(metric.label, metric.isCount ? '${value ?? '—'}' : _money(value), style.icon, style.color,
+          return _tile(title, metric.isCount ? '${value ?? '—'}' : _money(value), style.icon, style.color,
             key: ValueKey('overview-report-tile-$index'),
             subtitle: metric == OwnerReportMetric.projected ? 'Open jobs · known costs' : metric == OwnerReportMetric.net ? 'Received less expenses' :
               metric == OwnerReportMetric.income ? 'By payment date' :
               const {OwnerReportMetric.sales,OwnerReportMetric.salesTax,OwnerReportMetric.grossSales,OwnerReportMetric.averageSale}.contains(metric) ? 'Paid invoices · invoice date' :
-              const {OwnerReportMetric.billedSales,OwnerReportMetric.billedTax,OwnerReportMetric.billedGross}.contains(metric)?'By invoice date':null,
+              const {OwnerReportMetric.billedSales,OwnerReportMetric.billedTax,OwnerReportMetric.billedGross}.contains(metric)?'By invoice date':' ',
             onEdit: () => _chooseTile(index), onTap: () => _metricDetails(metric));
         }),
+      if (reviewCount > 0) Padding(
+        padding: const EdgeInsets.only(top: 10),
+        child: PaymentReviewNotice(count: reviewCount,
+          onPressed: () => _periodTransactions(ReportTransactionBasis.payments, reviewOnly: true)),
+      ),
       const SizedBox(height: 9),
       const Text('Tap a tile for details · pencil to choose its report', textAlign: TextAlign.center,
         style: TextStyle(fontSize: 11, color: BriskersColors.secondaryText)),
@@ -290,10 +308,10 @@ class _OwnerReportsScreenState extends State<OwnerReportsScreen>
     ]);
   }
 
-  Future<void> _periodTransactions(ReportTransactionBasis basis) async {
+  Future<void> _periodTransactions(ReportTransactionBasis basis, {bool reviewOnly = false}) async {
     final data=_data;if(data==null)return;
     await _open(OwnerReportTransactionsScreen(businessId:widget.businessId,isOwner:widget.isOwner,data:data,period:_period,
-      initialBasis:basis,sharedBottomNavigationBar:widget.sharedBottomNavigationBar,
+      initialBasis:basis,initialReviewOnly:reviewOnly,sharedBottomNavigationBar:widget.sharedBottomNavigationBar,
       reload:()=>_repository.load(widget.businessId,isOwner:widget.isOwner)));
   }
 

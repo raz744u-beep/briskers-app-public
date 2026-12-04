@@ -72,6 +72,27 @@ List<ReportRow> merge(
 );
 
 void main() {
+  test('verified income excludes flagged and unbucketed payments', () {
+    final records = data([], [
+      {...cash('confirmed', amount: 110),
+        'reporting_status': 'verified', 'reporting_amount': 100},
+      {...cash('conflict', amount: 400), '_report_payment_review': true},
+      {...cash('undated', amount: 20), 'transaction_date': null},
+      cash('out-of-period', amount: 90, date: '2026-10-15'),
+    ]);
+    final report = OwnerReportPeriod(records, period, ReportTransactionBasis.payments);
+    expect(report.verifiedIncome, 10000);
+    expect(report.totals.gross, isNull);
+    expect(records.summary(period).values[OwnerReportMetric.income], isNull);
+    expect(report.paymentsNeedingReview.map((entry) => entry.row['id']),
+        unorderedEquals(['conflict', 'undated']));
+    final allFlagged = OwnerReportPeriod(
+      data([], [{...cash('conflict'), '_report_payment_review': true}]),
+      period, ReportTransactionBasis.payments,
+    );
+    expect(allFlagged.verifiedIncome, isNull);
+  });
+
   test(
     'displayed invoice arithmetic is exact and all three totals use the same period rows',
     () {

@@ -91,6 +91,37 @@ void main() {
     }
     await tester.pumpWidget(const SizedBox());
   });
+  testWidgets('verified income and review filter fit the phone layout', (tester) async {
+    tester.view.physicalSize = const Size(360, 780);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    SharedPreferences.setMockInitialValues({'owner_reports_overview_v1:shop':
+      '{"preset":"custom","start":"2026-11-01","end":"2026-11-30","tiles":["income","expenses","sales","salesTax"]}'});
+    reports = SavedReports(db, OwnerReportData(
+      business: 'shop', invoices: [], jobs: [], expenses: [], labor: [],
+      transactions: [
+        {'id': 'good', 'direction': 'income', 'transaction_date': '2026-11-03',
+          'amount': 50, 'counterparty': 'Confirmed customer'},
+        {'id': 'flagged', 'direction': 'income', 'transaction_date': '2026-11-04',
+          'amount': 80, 'counterparty': 'Flagged customer', '_report_payment_review': true},
+      ],
+    ));
+    await open(tester);
+    final income = find.text('Verified Income');
+    expect(tester.widget<Text>(income).maxLines, 1);
+    expect(find.text(r'$50.00'), findsOneWidget);
+    expect(find.text('Paid Invoice Tax'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.tap(find.text('Review payments'));
+    await tester.pumpAndSettle();
+    expect(find.text('Flagged customer'), findsOneWidget);
+    expect(find.text('Confirmed customer'), findsNothing);
+    expect(find.textContaining('Payment reference could not be matched'), findsOneWidget);
+    expect(find.text('Verified subtotal'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
   testWidgets('overview has four configurable slots and preserves the installed dock', (tester) async {
     await open(tester);
     expect(find.byKey(const ValueKey('installed-dock')),findsOneWidget);

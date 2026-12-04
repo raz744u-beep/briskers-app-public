@@ -13,6 +13,7 @@ class OwnerReportTransactionsScreen extends StatefulWidget {
     required this.data,
     required this.period,
     this.initialBasis = ReportTransactionBasis.invoices,
+    this.initialReviewOnly = false,
     this.reload,
     this.sharedBottomNavigationBar,
   });
@@ -21,6 +22,7 @@ class OwnerReportTransactionsScreen extends StatefulWidget {
   final OwnerReportData data;
   final ReportPeriod period;
   final ReportTransactionBasis initialBasis;
+  final bool initialReviewOnly;
   final Future<OwnerReportData> Function()? reload;
   final Widget? sharedBottomNavigationBar;
   @override
@@ -32,6 +34,7 @@ class _OwnerReportTransactionsScreenState
     extends State<OwnerReportTransactionsScreen> {
   late OwnerReportData _data;
   late ReportTransactionBasis _basis;
+  late bool _reviewOnly;
   bool _loading = false;
   String? _error;
   static final _currency = NumberFormat.simpleCurrency(locale: 'en_US');
@@ -42,6 +45,7 @@ class _OwnerReportTransactionsScreenState
     super.initState();
     _data = widget.data;
     _basis = widget.initialBasis;
+    _reviewOnly = widget.initialReviewOnly;
   }
 
   Future<void> _refresh() async {
@@ -155,6 +159,8 @@ class _OwnerReportTransactionsScreenState
                 ('Total excluding tax', totals.net),
                 (payments ? 'Tax collected' : 'Tax billed', totals.tax),
                 (payments ? 'Total received' : 'Total including tax', totals.gross),
+                if (payments && (report.paymentsNeedingReview.isNotEmpty || totals.gross == null))
+                  ('Verified income subtotal', report.verifiedIncome),
                 if (!payments) ('Total paid', totals.paid),
                 ('Outstanding balance', totals.amountDue),
               ],
@@ -199,8 +205,9 @@ class _OwnerReportTransactionsScreenState
       );
     }
     final report = OwnerReportPeriod(_data, widget.period, _basis);
-    final entries = report.entries;
     final payments = _basis == ReportTransactionBasis.payments;
+    final reviewEntries = payments ? report.paymentsNeedingReview : const <ReportPeriodEntry>[];
+    final entries = payments && _reviewOnly ? reviewEntries : report.entries;
     final paidCount = report.paidInvoices.length;
     final range =
         '${DateFormat('MMM d').format(widget.period.start)} – ${DateFormat('MMM d, yyyy').format(widget.period.end)}';
@@ -248,7 +255,10 @@ class _OwnerReportTransactionsScreenState
                     ),
                   ],
                   onChanged: (v) {
-                    if (v != null) setState(() => _basis = v);
+                    if (v != null) setState(() {
+                      _basis = v;
+                      _reviewOnly = false;
+                    });
                   },
                 ),
                 const SizedBox(height: 10),
@@ -273,11 +283,18 @@ class _OwnerReportTransactionsScreenState
                     'Some entries have no date. Period totals need review.',
                     style: TextStyle(color: BriskersColors.destructive),
                   ),
-                if (entries.any((r) => r.review))
-                  const Text(
-                    'Some payment references need review. Their amounts cannot yet be confirmed as separate receipts.',
-                    style: TextStyle(color: BriskersColors.destructive),
-                  ),
+                if (payments && report.verifiedIncome != null)
+                  _totalsCard('Income by payment date', [
+                    (reviewEntries.isEmpty && !report.unavailable
+                        ? 'Income received' : 'Verified subtotal', report.verifiedIncome),
+                  ]),
+                if (reviewEntries.isNotEmpty)
+                  PaymentReviewNotice(count: reviewEntries.length,
+                    reviewing: _reviewOnly,
+                    onPressed: () => setState(() => _reviewOnly = !_reviewOnly)),
+                if (!payments && entries.any((r) => r.review))
+                  const Text('Some payment references need review.',
+                    style: TextStyle(color: BriskersColors.destructive)),
               ],
             ),
           ),
@@ -292,7 +309,28 @@ class _OwnerReportTransactionsScreenState
               ),
             ),
           ),
-          Expanded(child: SingleChildScrollView(scrollDirection: Axis.horizontal,
+          if (payments && _reviewOnly)
+            Expanded(child: entries.isEmpty
+              ? const Center(child: Text('No payments need review.'))
+              : ListView.builder(
+                  itemCount: entries.length,
+                  itemBuilder: (context, index) {
+                    final entry = entries[index];
+                    final date = entry.date;
+                    final invoice = entry.invoiceNumber.isEmpty
+                        ? entry.name : '#${entry.invoiceNumber} · ${entry.name}';
+                    return ListTile(
+                      title: Text(invoice),
+                      subtitle: Text([
+                        if (date != null) DateFormat('MMM d, yyyy').format(date),
+                        entry.paymentReviewReason!,
+                      ].join('\n')),
+                      trailing: Text(_money(entry.gross)),
+                      onTap: entry.invoice == null ? null : () => _invoice(entry),
+                    );
+                  },
+                ))
+          else Expanded(child: SingleChildScrollView(scrollDirection: Axis.horizontal,
             child: SizedBox(width: 910, child: Column(children: [
               _registerRow(['Date', 'Invoice', 'Customer', 'Status', payments ? 'Received' : 'Amount', 'Paid', 'Balance'], header: true),
               Expanded(child: ListView.builder(
@@ -323,4 +361,37 @@ class _OwnerReportTransactionsScreenState
       ),
     );
   }
+}
+
+
+class PaymentReviewNotice extends StatelessWidget {
+  const PaymentReviewNotice({
+    super.key, required this.count, required this.onPressed, this.reviewing = false,
+  });
+
+  final int count;
+  final VoidCallback onPressed;
+  final bool reviewing;
+
+  @override
+  Widget build(BuildContext context) => Material(
+    color: BriskersColors.notes.withValues(alpha: .15),
+    borderRadius: BorderRadius.circular(12),
+    child: Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 10),
+      child: Wrap(
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Text(count == 1 ? '1 payment needs review' : '$count payments need review'),
+          TextButton(
+            onPressed: onPressed,
+            child: Text(reviewing ? 'Show all payments' : 'Review payments',
+              style: const TextStyle(color: BriskersColors.customerSave,
+                decoration: TextDecoration.underline)),
+          ),
+        ],
+      ),
+    ),
+  );
 }
