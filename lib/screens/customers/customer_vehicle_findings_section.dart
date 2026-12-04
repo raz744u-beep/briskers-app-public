@@ -1060,6 +1060,8 @@ class _CustomerVehicleFindingsSectionState
     var actionBusy = false;
     var changed = false;
     var addAnother = false;
+    String? editedBody;
+    ({String status, String note})? statusChange;
 
     await showModalBottomSheet<void>(
       context: context,
@@ -1145,6 +1147,7 @@ class _CustomerVehicleFindingsSectionState
                   }
                 }
                 changed = true;
+                editedBody = updatedBody;
                 setSheetState(() => localBody = updatedBody);
               } catch (error) {
                 if (sheetContext.mounted) {
@@ -1299,6 +1302,22 @@ class _CustomerVehicleFindingsSectionState
                       spacing: 4,
                       children: [
                         TextButton.icon(
+                          onPressed: actionBusy || _busy ? null : () async {
+                            final choice = await VehicleFindings.showStatusPicker(
+                              sheetContext,
+                              status,
+                            );
+                            if (choice == null || !sheetContext.mounted ||
+                                quarantine != _quarantineChanges.value) {
+                              return;
+                            }
+                            statusChange = choice;
+                            Navigator.pop(sheetContext);
+                          },
+                          icon: const Icon(Icons.tune),
+                          label: const Text('Change status'),
+                        ),
+                        TextButton.icon(
                           onPressed: actionBusy ? null : editFinding,
                           icon: const Icon(Icons.edit_outlined),
                           label: const Text('Edit'),
@@ -1369,7 +1388,7 @@ class _CustomerVehicleFindingsSectionState
                   ),
                   const SizedBox(height: 16),
                   const Divider(height: 1),
-                  CheckboxListTile(
+                  if (status != 'Not Applicable') CheckboxListTile(
                     contentPadding: EdgeInsets.zero,
                     controlAffinity: ListTileControlAffinity.leading,
                     value: includeOnInvoice,
@@ -1405,7 +1424,30 @@ class _CustomerVehicleFindingsSectionState
       ),
     );
 
-    if (quarantine != _quarantineChanges.value) return;
+    if (!mounted || quarantine != _quarantineChanges.value) return;
+    if (statusChange case final choice?) {
+      final current = {
+        ...finding,
+        if (editedBody != null) 'body': editedBody,
+        'include_on_invoice': includeOnInvoice,
+      };
+      switch (choice.status) {
+        case 'Not Applicable':
+          await _markFindingNotApplicable(current, choice.note);
+        case 'Resolved':
+          await _addFindingToJob(current);
+        case 'Unresolved':
+          await _changeFinding(() => current['status'] == 'in_job'
+              ? _findingActions.removeFromJob(
+                  widget.businessId, current, current['repair_job_id'].toString(),
+                  customerId: widget.customerId,
+                )
+              : _findingActions.reopen(
+                  widget.businessId, current, customerId: widget.customerId,
+                ));
+      }
+      return;
+    }
     if (changed && mounted) await _refresh();
     if (addAnother && mounted) await _addFinding();
   }
@@ -1590,6 +1632,13 @@ class _CustomerVehicleFindingsSectionState
     }
   }
 
+  Future<void> _markFindingNotApplicable(
+    Map<String, dynamic> finding,
+    String note,
+  ) => _changeFinding(() => _findingActions.notApplicable(
+    widget.businessId, finding, note: note, customerId: widget.customerId,
+  ));
+
   Future<void> _resolveFinding(Map<String, dynamic> finding) async {
     final jobId = await _chooseFindingJob(finding, resolving: true);
     if (jobId != null && mounted) {
@@ -1709,7 +1758,7 @@ class _CustomerVehicleFindingsSectionState
                 onAddPhotos: _addFindingPhotos,
                 onAddToJob: _addFindingToJob,
                 onResolve: _resolveFinding,
-                onNotApplicable:(finding,note)=>_changeFinding(()=>_findingActions.notApplicable(widget.businessId,finding,note:note,customerId:widget.customerId)),
+                onNotApplicable: _markFindingNotApplicable,
                 onReopen: (finding) => _changeFinding(
                   () => _findingActions.reopen(
                     widget.businessId,

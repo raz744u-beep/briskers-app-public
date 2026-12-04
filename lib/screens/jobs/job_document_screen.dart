@@ -4819,9 +4819,9 @@ class _JobDocumentScreenState extends State<JobDocumentScreen>
         ),
       ),
     );
-    if (mounted && !BriskersConnectionModeController.instance.forceOffline) {
-      // Refresh only the warning count, never the full invoice/payment state.
-      unawaited(_refreshInvoiceFindingsBanner());
+    if (mounted) {
+      // Read the local finding status even when network sync is disabled.
+      unawaited(_refreshInvoiceFindingsBanner(localOnly: true));
     }
   }
 

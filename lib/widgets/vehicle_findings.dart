@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
+import '../core/briskers_colors.dart';
 import '../core/formatters.dart';
+import '../core/module_modal_theme.dart';
 
 typedef FindingAction = Future<void> Function(Map<String, dynamic> finding);
 
@@ -53,13 +55,17 @@ class VehicleFindings extends StatelessWidget {
   static String statusLabel(Map<String,dynamic> finding)=>switch(finding['status']) {
     'resolved' || 'in_job'=>'Resolved', 'not_applicable'=>'Not Applicable', _=>'Unresolved'};
 
-  Future<void> _chooseStatus(BuildContext context, Map<String, dynamic> finding) async {
-    final current = statusLabel(finding);
+  static Future<({String status, String note})?> showStatusPicker(
+    BuildContext context,
+    String current,
+  ) {
     var selected = current;
     var note = '';
-    final saved = await showDialog<bool>(
+    return showDialog<({String status, String note})>(
       context: context,
-      builder: (dialog) => StatefulBuilder(builder: (context, update) => AlertDialog(
+      builder: (dialog) => Theme(
+        data: moduleModalTheme(Theme.of(dialog), BriskersColors.vehicles),
+        child: StatefulBuilder(builder: (context, update) => AlertDialog(
         title: const Text('Finding status'),
         content: SingleChildScrollView(child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -86,15 +92,20 @@ class VehicleFindings extends StatelessWidget {
         )),
         actions: [
           TextButton(onPressed: () => Navigator.pop(dialog), child: const Text('Cancel')),
-          FilledButton(onPressed: current == selected ? null : () => Navigator.pop(dialog, true),
+          FilledButton(onPressed: current == selected ? null
+              : () => Navigator.pop(dialog, (status: selected, note: note)),
             child: const Text('Save')),
         ],
-      )),
+      ))),
     );
-    if (saved != true || !context.mounted) return;
-    switch (selected) {
+  }
+
+  Future<void> _chooseStatus(BuildContext context, Map<String, dynamic> finding) async {
+    final choice = await showStatusPicker(context, statusLabel(finding));
+    if (choice == null || !context.mounted) return;
+    switch (choice.status) {
       case 'Not Applicable':
-        await onNotApplicable?.call(finding, note);
+        await onNotApplicable?.call(finding, choice.note);
       case 'Resolved':
         await onAddToJob(finding);
       case 'Unresolved':
