@@ -9,7 +9,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:briskers_app/core/connection_mode.dart';
 import 'package:briskers_app/local/briskers_local_database.dart';
+import 'package:briskers_app/local/local_database_provider.dart';
+import 'package:briskers_app/screens/customers/customer_vehicle_findings_section.dart';
 import 'package:briskers_app/services/briskers_api.dart';
 import 'package:briskers_app/services/customer_detail_cache.dart';
 import 'package:briskers_app/services/offline_customer_detail_write_service.dart';
@@ -221,6 +224,65 @@ void main() {
     );
   });
   tearDown(() async => db.close());
+
+  testWidgets('invoice finding detail can mark a finding Not Applicable offline', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(360, 740));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final connection = BriskersConnectionModeController.instance;
+    final previousMode = connection.mode;
+    await connection.setMode(BriskersConnectionMode.offline);
+    debugUseLocalDatabase(db);
+    addTearDown(() async {
+      debugUseLocalDatabase(null);
+      await connection.setMode(previousMode);
+    });
+    await tester.runAsync(() => work.seedServerFindingsIfClean(
+      business,
+      vehicle,
+      [finding('fixture-f1', foundJob: null)],
+    ));
+    await tester.pumpWidget(const MaterialApp(
+      home: Scaffold(
+        body: SingleChildScrollView(
+          child: CustomerVehicleFindingsSection(
+            businessId: business,
+            customerId: customer,
+            currentJobId: job,
+            cacheScopeKey: 'finding-vehicle-$vehicle',
+            vehicles: [{'id': vehicle}],
+            canManage: true,
+            initiallyExpanded: true,
+          ),
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Edit'));
+    await tester.pumpAndSettle();
+    final detail = find.byType(BottomSheet);
+    expect(find.descendant(of: detail, matching: find.text('Vehicle finding')), findsOneWidget);
+    await tester.tap(find.descendant(
+      of: detail,
+      matching: find.text('Change status'),
+    ));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(DropdownButtonFormField<String>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Not Applicable').last);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'Already replaced');
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Unresolved 0 • Resolved 0 • Not Applicable 1'), findsOneWidget);
+    final saved = await tester.runAsync(() => work.loadLocalFindings(business, vehicle));
+    expect(saved!.single['status'], 'not_applicable');
+    expect(saved.single['body'], contains('Already replaced'));
+    expect(api.notApplicableCalls, 0);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 
   test('water pump finding keeps its identity, note and repair job history offline', () async {
     final original = {

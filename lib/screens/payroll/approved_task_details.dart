@@ -80,6 +80,8 @@ class _ApprovedTaskDetailsState extends State<ApprovedTaskDetails> {
   }) {
     final text = Text(
       label,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
       style: TextStyle(
         fontSize: fontSize,
         fontWeight: FontWeight.w800,
@@ -93,9 +95,9 @@ class _ApprovedTaskDetailsState extends State<ApprovedTaskDetails> {
       child: InkWell(
         key: key,
         onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 3),
-          child: text,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 44),
+          child: Center(widthFactor: 1, child: text),
         ),
       ),
     );
@@ -255,67 +257,87 @@ class _ApprovedTaskDetailsState extends State<ApprovedTaskDetails> {
                     ),
                   ],
                 ),
-                child: Row(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
+                    LayoutBuilder(
+                      builder: (context, constraints) => Row(
                         children: [
-                          _recordLink(
-                            const ValueKey('task-summary-job-link'),
-                            jobLabel,
-                            widget.onJob,
-                            fontSize: 19,
-                          ),
-                          if (customerName.isNotEmpty)
-                            _recordLink(
-                              const ValueKey('task-summary-customer-link'),
-                              customerName,
-                              widget.onCustomer,
-                              fontSize: 16,
+                          ConstrainedBox(
+                            constraints: BoxConstraints(
+                              maxWidth: constraints.maxWidth * 0.34,
                             ),
-                          Text(
-                            '${task['vehicle_label'] ?? ''}',
-                            style: const TextStyle(
-                              fontSize: 15,
-                              color: Color(0xFF344054),
+                            child: _recordLink(
+                              const ValueKey('task-summary-job-link'),
+                              jobLabel,
+                              widget.onJob,
+                              fontSize: 19,
                             ),
                           ),
+                          if (task['job_status'] != null) ...[
+                            const SizedBox(width: 8),
+                            Container(
+                              key: const ValueKey('task-summary-job-status'),
+                              constraints: BoxConstraints(
+                                maxWidth: constraints.maxWidth * 0.40,
+                              ),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 4,
+                              ),
+                              decoration: BoxDecoration(
+                                color: task['job_status'] == 'closed'
+                                    ? const Color(0xFFE5E7EB)
+                                    : task['job_status'] == 'completed'
+                                    ? const Color(0xFFE0F5D8)
+                                    : task['job_status'] == 'in_progress'
+                                    ? const Color(0xFFDBEEFF)
+                                    : const Color(0xFFFFE3BD),
+                                borderRadius: BorderRadius.circular(20),
+                              ),
+                              child: Text(
+                                task['job_status'] == 'closed'
+                                    ? 'Closed'
+                                    : task['job_status'] == 'completed'
+                                    ? 'Completed'
+                                    : task['job_status'] == 'in_progress'
+                                    ? 'In Progress'
+                                    : 'Open',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                  color: task['job_status'] == 'closed'
+                                      ? const Color(0xFF4B5563)
+                                      : taskStatusColor(task['job_status']),
+                                ),
+                              ),
+                            ),
+                          ],
+                          if (customerName.isNotEmpty) ...[
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Align(
+                                alignment: AlignmentDirectional.centerEnd,
+                                child: _recordLink(
+                                  const ValueKey('task-summary-customer-link'),
+                                  customerName,
+                                  widget.onCustomer,
+                                  fontSize: 16,
+                                ),
+                              ),
+                            ),
+                          ],
                         ],
                       ),
                     ),
-                    if (task['job_status'] != null)
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 4,
-                        ),
-                        decoration: BoxDecoration(
-                          color: task['job_status'] == 'closed'
-                              ? const Color(0xFFE5E7EB)
-                              : task['job_status'] == 'completed'
-                              ? const Color(0xFFE0F5D8)
-                              : task['job_status'] == 'in_progress'
-                              ? const Color(0xFFDBEEFF)
-                              : const Color(0xFFFFE3BD),
-                          borderRadius: BorderRadius.circular(20),
-                        ),
-                        child: Text(
-                          task['job_status'] == 'closed'
-                              ? 'Closed'
-                              : task['job_status'] == 'completed'
-                              ? 'Completed'
-                              : task['job_status'] == 'in_progress'
-                              ? 'In Progress'
-                              : 'Open',
-                          style: TextStyle(
-                            fontWeight: FontWeight.w700,
-                            color: task['job_status'] == 'closed'
-                                ? const Color(0xFF4B5563)
-                                : taskStatusColor(task['job_status']),
-                          ),
-                        ),
+                    Text(
+                      '${task['vehicle_label'] ?? ''}',
+                      style: const TextStyle(
+                        fontSize: 15,
+                        color: Color(0xFF344054),
                       ),
+                    ),
                   ],
                 ),
               ),

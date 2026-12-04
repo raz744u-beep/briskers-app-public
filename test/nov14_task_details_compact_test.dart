@@ -34,6 +34,7 @@ void main() {
         'id': 'task-engine',
         'job_id': 'j56',
         'job_number': 'J-56',
+        'job_status': 'open',
         'customer_name': 'Terrance Sanders',
         'vehicle_label': '2016 Mercedes C300',
         'invoice_id': 'invoice6376',
@@ -96,6 +97,27 @@ void main() {
       await t.pumpAndSettle();
       expect(find.text('Job J-56'), findsOneWidget);
       expect(find.text('Terrance Sanders'), findsNWidgets(2));
+      final jobLink = find.byKey(const ValueKey('task-summary-job-link'));
+      final customerLink = find.byKey(
+        const ValueKey('task-summary-customer-link'),
+      );
+      final jobStatus = find.byKey(const ValueKey('task-summary-job-status'));
+      final vehicle = find.text('2016 Mercedes C300');
+      expect(
+        find.descendant(of: jobStatus, matching: find.text('Open')),
+        findsOneWidget,
+      );
+      expect(t.getRect(jobLink).right, lessThan(t.getRect(jobStatus).left));
+      expect(t.getRect(jobStatus).right, lessThan(t.getRect(customerLink).left));
+      expect(t.getCenter(jobLink).dy, closeTo(t.getCenter(jobStatus).dy, 1));
+      expect(t.getCenter(customerLink).dy, closeTo(t.getCenter(jobStatus).dy, 1));
+      expect(
+        t.getTopLeft(vehicle).dy,
+        greaterThanOrEqualTo(t.getRect(jobLink).bottom),
+      );
+      await t.tap(jobStatus);
+      expect(job, 0);
+      expect(customer, 0);
       final pageHeader = t.widget<ApprovedTasksHeader>(
         find.byType(ApprovedTasksHeader),
       );
@@ -152,9 +174,11 @@ void main() {
       await t.tap(find.text('Edit Task'));
       await t.pumpAndSettle();
       expect(edit, 1);
-      await t.tap(find.byKey(const ValueKey('task-summary-job-link')));
+      await t.tap(jobLink);
+      expect(job, 1);
+      expect(customer, 0);
       await t.tap(find.text('Invoice #6376'));
-      await t.tap(find.byKey(const ValueKey('task-summary-customer-link')));
+      await t.tap(customerLink);
       expect(customer, 1);
       expect(find.text('View Invoice'), findsNothing);
       expect(job, 1);

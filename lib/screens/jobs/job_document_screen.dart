@@ -230,6 +230,17 @@ class JobDocumentScreen extends StatefulWidget {
   ) => _finalizeReceivedPaymentDialog(context, formattedAmount);
 
   @visibleForTesting
+  static Widget paymentEntryDialogForTesting({
+    required List<Map<String, dynamic>> methods,
+    required num initialAmount,
+  }) => _PaymentEntryDialog(
+    methods: methods,
+    initialAmount: initialAmount,
+    title: tr('addPayment'),
+    saveLabel: tr('addPayment'),
+  );
+
+  @visibleForTesting
   static Widget lineEditorForTesting({
     required Map<String, dynamic> line,
     bool clearNumericOnFirstTap = false,
@@ -4819,9 +4830,9 @@ class _JobDocumentScreenState extends State<JobDocumentScreen>
         ),
       ),
     );
-    if (mounted && !BriskersConnectionModeController.instance.forceOffline) {
-      // Refresh only the warning count, never the full invoice/payment state.
-      unawaited(_refreshInvoiceFindingsBanner());
+    if (mounted) {
+      // Read the local finding status even when network sync is disabled.
+      unawaited(_refreshInvoiceFindingsBanner(localOnly: true));
     }
   }
 
@@ -9759,6 +9770,11 @@ class _PaymentEntryDialogState extends State<_PaymentEntryDialog> {
           TextField(
             controller: _amount,
             selectAllOnFocus: true,
+            onTapAlwaysCalled: true,
+            onTap: () => _amount.selection = TextSelection(
+              baseOffset: 0,
+              extentOffset: _amount.text.length,
+            ),
             keyboardType: const TextInputType.numberWithOptions(decimal: true),
             decoration: InputDecoration(
               labelText: tr('paymentAmount'),
