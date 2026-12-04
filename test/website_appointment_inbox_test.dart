@@ -50,6 +50,10 @@ void main() {
         await db.close();
       });
 
+      await tester.runAsync(() async {
+        await AppointmentSyncService(database: db).websiteBookings('shop');
+      });
+
       WebsiteAppointmentRequest request(String id, String name) =>
           WebsiteAppointmentRequest.fromRow({
             'gmail_message_id': id,
@@ -61,28 +65,23 @@ void main() {
         request('focused', 'Banner customer'),
       ]);
       var removals = 0;
-      await tester.pumpWidget(
-        MaterialApp(
-          home: WebsiteAppointmentInboxScreen(
-            inbox: inbox,
-            requestId: 'focused',
-            onBooked: () async {},
-            onRemoved: () => removals++,
+      await tester.runAsync(() async {
+        await tester.pumpWidget(
+          MaterialApp(
+            home: WebsiteAppointmentInboxScreen(
+              inbox: inbox,
+              requestId: 'focused',
+              onBooked: () async {},
+              onRemoved: () => removals++,
+            ),
           ),
-        ),
-      );
-      for (
-        var i = 0;
-        i < 50 && find.text('Banner customer').evaluate().isEmpty;
-        i++
-      ) {
-        await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 10)),
         );
-        await tester.pump(const Duration(milliseconds: 10));
-      }
+        await Future<void>.delayed(const Duration(milliseconds: 150));
+      });
+      await tester.pumpAndSettle();
       expect(find.text('Banner customer'), findsOneWidget);
       expect(find.text('Remaining customer'), findsOneWidget);
+      await tester.ensureVisible(find.text('Remove request').first);
       await tester.tap(find.text('Remove request').first);
       await tester.pumpAndSettle();
       await tester.tap(
