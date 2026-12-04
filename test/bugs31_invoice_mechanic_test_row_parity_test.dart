@@ -12,6 +12,8 @@ void main() {
     expect(layout,contains('crossAxisAlignment: CrossAxisAlignment.stretch'));
     expect(layout,contains('alignment: Alignment.centerRight'));
     expect(layout,contains('child: JobTasksAccess('));
+    expect(layout, isNot(contains('Flexible(child: Text')));
+    expect(layout, contains("Expanded(\n                        child: Text(\n                          line['name']"));
     expect(layout,contains('crossAxisAlignment: CrossAxisAlignment.center'));
     expect(source,isNot(contains("Padding(padding:const EdgeInsets.all(12),child:JobTasksAccess(")));
 

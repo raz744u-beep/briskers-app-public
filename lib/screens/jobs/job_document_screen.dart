@@ -6105,12 +6105,18 @@ class _JobDocumentScreenState extends State<JobDocumentScreen>
                   Row(
                     crossAxisAlignment: CrossAxisAlignment.center,
                     children: [
-                      Flexible(child: Text(line['name']?.toString() ?? '',
-                        style: const TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w800,
-                          color: Color(0xFF0D1528),
-                        ))),
+                      Expanded(
+                        child: Text(
+                          line['name']?.toString() ?? '',
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w800,
+                            color: Color(0xFF0D1528),
+                          ),
+                        ),
+                      ),
                       const SizedBox(width: 10),
                       Expanded(child: Align(
                         alignment: Alignment.centerRight,
