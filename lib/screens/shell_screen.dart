@@ -225,7 +225,9 @@ class _ShellScreenState extends State<ShellScreen> with WidgetsBindingObserver {
         final booked = await appointmentSync.websiteBookings(inbox.businessId)
             .timeout(const Duration(seconds: 5));
         if (!mounted || widget.businessId != inbox.businessId ||
-            supabase.auth.currentUser?.id != userId) return;
+            supabase.auth.currentUser?.id != userId) {
+          return;
+        }
         _setWebsiteAppointmentCount(requests.where((request) =>
             !request.isEstimate && !booked.contains(request.bookingOperationId)).length);
         if (!await alerts.isEnabled()) return;
