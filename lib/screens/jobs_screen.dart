@@ -1067,6 +1067,7 @@ class _JobsScreenState extends State<JobsScreen>
 
   @override
   Widget build(BuildContext context) {
+    final accent = BriskersPageAccent.of(context) ?? BriskersColors.jobs;
     final visible = _visibleRows;
 
     return Stack(
@@ -1087,7 +1088,7 @@ class _JobsScreenState extends State<JobsScreen>
                       style: Theme.of(context).textTheme.headlineSmall
                           ?.copyWith(
                             fontWeight: FontWeight.w700,
-                            color: BriskersColors.jobs,
+                            color: accent,
                           ),
                     ),
                     const SizedBox(width: 8),
@@ -1127,7 +1128,7 @@ class _JobsScreenState extends State<JobsScreen>
                         },
                         child: Builder(
                           builder: (context) {
-                            const color = BriskersColors.jobs;
+                            final color = accent;
                             final label = switch (_selectedStatus) {
                               '__open__' => _text('Open', 'Abiertos'),
                               closedJobsFilter => _text('Closed', 'Cerrados'),
@@ -1154,14 +1155,14 @@ class _JobsScreenState extends State<JobsScreen>
                                       label,
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
+                                      style: TextStyle(
                                         color: color,
                                         fontWeight: FontWeight.w800,
                                       ),
                                     ),
                                   ),
                                   const SizedBox(width: 3),
-                                  const Icon(
+                                  Icon(
                                     Icons.chevron_right,
                                     size: 18,
                                     color: color,
@@ -1179,7 +1180,7 @@ class _JobsScreenState extends State<JobsScreen>
                         '${tr('total')} $_totalCount',
                         style: Theme.of(context).textTheme.titleMedium
                             ?.copyWith(
-                              color: BriskersColors.jobs,
+                              color: accent,
                               fontWeight: FontWeight.w700,
                             ),
                       ),
@@ -1346,7 +1347,7 @@ class _JobsScreenState extends State<JobsScreen>
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(14),
               ),
-              backgroundColor: BriskersColors.jobs,
+              backgroundColor: accent,
               foregroundColor: Colors.white,
               icon: const Icon(Icons.add),
               label: const Text('New',

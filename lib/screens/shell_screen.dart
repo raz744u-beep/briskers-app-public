@@ -78,7 +78,7 @@ class _ShellScreenState extends State<ShellScreen> with WidgetsBindingObserver {
   StreamSubscription<String>? _retirementChanges;
   static const _sectionColors = [
     BriskersColors.today,
-    BriskersColors.customers,
+    BriskersColors.customersPage,
     BriskersColors.jobs,
     BriskersColors.estimates,
     BriskersColors.invoices,
@@ -90,6 +90,17 @@ class _ShellScreenState extends State<ShellScreen> with WidgetsBindingObserver {
   int _index = 0;
   List<ShopNavigationItem> _navigation = ShopNavigationPreferences.defaults;
 
+  final _navigationColors =
+      ValueNotifier<Map<ShopNavigationSection, Color>>(const {});
+
+  Widget _pageAccent(ShopNavigationSection section, Widget child) =>
+      ValueListenableBuilder(
+        valueListenable: _navigationColors,
+        child: child,
+        builder: (_, colors, child) =>
+            BriskersPageAccent(color: colors[section], child: child!),
+      );
+
   void _navigationChanged() {
     if (ShopNavigationPreferences.changes.value == widget.businessId) {
       unawaited(_loadNavigation());
@@ -100,9 +111,12 @@ class _ShellScreenState extends State<ShellScreen> with WidgetsBindingObserver {
     if (widget.roleCode != 'owner') return;
     final business = widget.businessId;
     try {
-      final items = await ShopNavigationPreferences(business).load();
+      final preferences = ShopNavigationPreferences(business);
+      final items = await preferences.load();
+      final colors = await preferences.loadColors();
       if (mounted && widget.businessId == business && widget.roleCode == 'owner') {
         setState(() => _navigation = items);
+        _navigationColors.value = colors;
       }
     } catch (_) {
       // The default dock always provides access to Settings.
@@ -571,6 +585,7 @@ class _ShellScreenState extends State<ShellScreen> with WidgetsBindingObserver {
     ShopNavigationPreferences.changes.removeListener(_navigationChanged);
     _tasksCountSubscription?.cancel();
     _activeTasksCount.dispose();
+    _navigationColors.dispose();
     _retirementRetry?.cancel();
     _websiteRequestTimer?.cancel();
     _retirementChanges?.cancel();
@@ -705,29 +720,32 @@ class _ShellScreenState extends State<ShellScreen> with WidgetsBindingObserver {
       ShopNavigationSection.invoices: _homeInvoicesOpenCount,
       ShopNavigationSection.schedule: _homeAppointmentsCount,
     };
-    Widget dock(int tasksCount) => BriskersModuleDock(
-      selectedIndex: sections.indexOf(selected ?? ShopNavigationSection.values[_index]),
-      destinations: [
-        for (final section in sections)
-          BriskersDockDestination(
-            label: section.label, icon: section.icon, color: section.color,
-            count: section == ShopNavigationSection.tasks
-                ? tasksCount
-                : counts[section] ?? 0,
-          ),
-      ],
-      onBadgeSelected: (position) {
-        final section = sections[position];
-        if (section != ShopNavigationSection.customers) {
-          _selectDockSection(section, nested: nested);
-          return;
-        }
-        if (nested) _returnToShell();
-        _goTo(1);
-        final request = ++_customerNavigationRequest;
-        unawaited(_openCustomers(request));
-      },
-      onSelected: (position) => _selectDockSection(sections[position], nested: nested),
+    Widget dock(int tasksCount) => ValueListenableBuilder(
+      valueListenable: _navigationColors,
+      builder: (_, colors, _) => BriskersModuleDock(
+        selectedIndex: sections.indexOf(selected ?? ShopNavigationSection.values[_index]),
+        destinations: [
+          for (final section in sections)
+            BriskersDockDestination(
+              label: section.label, icon: section.icon, color: colors[section] ?? section.color,
+              count: section == ShopNavigationSection.tasks
+                  ? tasksCount
+                  : counts[section] ?? 0,
+            ),
+        ],
+        onBadgeSelected: (position) {
+          final section = sections[position];
+          if (section != ShopNavigationSection.customers) {
+            _selectDockSection(section, nested: nested);
+            return;
+          }
+          if (nested) _returnToShell();
+          _goTo(1);
+          final request = ++_customerNavigationRequest;
+          unawaited(_openCustomers(request));
+        },
+        onSelected: (position) => _selectDockSection(sections[position], nested: nested),
+      ),
     );
     if (!sections.contains(ShopNavigationSection.tasks)) return dock(0);
     return ValueListenableBuilder<int>(
@@ -779,12 +797,13 @@ class _ShellScreenState extends State<ShellScreen> with WidgetsBindingObserver {
               reportsOnly: section == ShopNavigationSection.reports,
             );
     }
-    Navigator.push<void>(context, MaterialPageRoute(builder: (_) => page));
+    Navigator.push<void>(context, MaterialPageRoute(builder: (_) => _pageAccent(section, page)));
   }
 
   @override
   Widget build(BuildContext context) {
-    final activeColor = _sectionColors[_index];
+    final activeColor = _navigationColors.value[ShopNavigationSection.values[_index]] ??
+        _sectionColors[_index];
     final isHome = _index == 0;
     final roleStyle = employeeRoleStyle(_roleLabel);
     Widget buildPage(int index) {
@@ -959,7 +978,8 @@ class _ShellScreenState extends State<ShellScreen> with WidgetsBindingObserver {
         key: ValueKey('${widget.businessId}:${widget.roleCode}'),
         index: _index,
         itemCount: _sectionColors.length,
-        itemBuilder: (_, index) => buildPage(index),
+        itemBuilder: (_, index) =>
+            _pageAccent(ShopNavigationSection.values[index], buildPage(index)),
       ),
       bottomNavigationBar: _shellNavigationBar(),
       ),

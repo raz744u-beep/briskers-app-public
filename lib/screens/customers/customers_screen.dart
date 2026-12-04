@@ -301,6 +301,7 @@ class _CustomersScreenState extends State<CustomersScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final accent = BriskersPageAccent.of(context) ?? BriskersColors.customersPage;
     return Stack(
       children: [
         Column(
@@ -313,6 +314,7 @@ class _CustomersScreenState extends State<CustomersScreen> {
                 child: Text(
                   tr('customers'),
                   style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+                        color: accent,
                         fontWeight: FontWeight.w800,
                       ),
                 ),
@@ -335,6 +337,7 @@ class _CustomersScreenState extends State<CustomersScreen> {
                     ? '${tr('total')} …'
                     : '${tr('total')} $_totalCustomers',
                 style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                      color: accent,
                       fontWeight: FontWeight.w700,
                     ),
               ),
@@ -353,7 +356,7 @@ class _CustomersScreenState extends State<CustomersScreen> {
                     focusNode: _searchFocus,
                     onTapOutside: (_) => _searchFocus.unfocus(),
                     hintText: tr('searchCustomers'),
-                    leading: const Icon(Icons.search),
+                    leading: Icon(Icons.search, color: accent),
                     trailing: [
                       if (_search.text.isNotEmpty)
                         IconButton(
@@ -394,9 +397,10 @@ class _CustomersScreenState extends State<CustomersScreen> {
           ),
         Expanded(
           child: _rows == null
-              ? const Center(child: CircularProgressIndicator())
+              ? Center(child: CircularProgressIndicator(color: accent))
               : RefreshIndicator(
                   onRefresh: _load,
+                  color: accent,
                   child: ListView.builder(
                     keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
                     padding: const EdgeInsets.only(bottom: 96),
@@ -413,10 +417,10 @@ class _CustomersScreenState extends State<CustomersScreen> {
                       return ListTile(
                         leading: CircleAvatar(
                           backgroundColor:
-                              BriskersColors.actionBlue.withValues(alpha: 0.14),
-                          child: const Icon(
+                              accent.withValues(alpha: 0.14),
+                          child: Icon(
                             Icons.person,
-                            color: BriskersColors.actionBlue,
+                            color: accent,
                           ),
                         ),
                         title: Text(
@@ -465,7 +469,7 @@ class _CustomersScreenState extends State<CustomersScreen> {
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(14),
               ),
-              backgroundColor: BriskersColors.actionBlue,
+              backgroundColor: accent,
               foregroundColor: Colors.white,
               icon: const Icon(Icons.add),
               label: const Text('New',

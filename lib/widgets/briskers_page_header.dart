@@ -29,11 +29,13 @@ class BriskersPageTitle extends StatelessWidget {
   const BriskersPageTitle({
     super.key,
     required this.title,
+    this.color,
     this.logoHeight = 44,
     this.logoWidth = 148,
   });
 
   final String title;
+  final Color? color;
   final double logoHeight;
   final double logoWidth;
 
@@ -54,7 +56,8 @@ class BriskersPageTitle extends StatelessWidget {
               title,
               maxLines: 1,
               softWrap: false,
-              style: const TextStyle(
+              style: TextStyle(
+                color: color,
                 fontSize: 18,
                 fontWeight: FontWeight.w800,
               ),

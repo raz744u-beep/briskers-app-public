@@ -2738,7 +2738,8 @@ class _OwnerPayrollScreenState extends State<OwnerPayrollScreen> with WidgetsBin
 
   Widget _overview() => Scaffold(
     bottomNavigationBar: widget.sharedBottomNavigationBar,
-    appBar: AppBar(title: const Text('Payroll')),
+    appBar: AppBar(title: Text('Payroll',
+      style: TextStyle(color: BriskersPageAccent.of(context)))),
     body: Column(children: [
       if(!_canView)const Text('Sign in as Owner to view payroll.'),
       if (_busy || _loadingLocal || _backfillActive) const LinearProgressIndicator(),
