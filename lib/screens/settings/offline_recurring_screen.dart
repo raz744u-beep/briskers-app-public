@@ -206,7 +206,7 @@ class _OfflineRecurringScreenState extends State<OfflineRecurringScreen> {
     final offline = BriskersConnectionModeController.instance.forceOffline;
     return Scaffold(
     appBar: AppBar(title: const Text('Recurring transactions')),
-    body: ListView(padding: const EdgeInsets.all(16), children: [
+    body: SafeArea(top: false, child: ListView(padding: const EdgeInsets.all(16), children: [
       Wrap(spacing: 8, runSpacing: 8, children: [
         FilledButton(onPressed: _busy ? null : () => _run(_openSaved), child: const Text('Open saved schedules')),
         OutlinedButton(onPressed: _busy || offline ? null : () => _run(_download), child: const Text('Download existing')),
@@ -251,7 +251,7 @@ class _OfflineRecurringScreenState extends State<OfflineRecurringScreen> {
           ]),
         ),
       ],
-    ]),
+    ])),
   );
   }
 }
