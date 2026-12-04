@@ -26,7 +26,7 @@ void main() {
     final entries = <String, String>{
       'lib/screens/jobs_screen.dart': 'BriskersColors.jobs',
       'lib/screens/customers/customers_screen.dart':
-          'BriskersColors.actionBlue',
+          'BriskersColors.customersPage',
     };
     for (final entry in entries.entries) {
       final source = File(entry.key).readAsStringSync();
@@ -42,7 +42,9 @@ void main() {
           reason: entry.key);
       expect(source, contains('MediaQuery.viewInsetsOf(context).bottom == 0'),
           reason: entry.key);
-      expect(source, contains('backgroundColor: ${entry.value}'),
+      expect(source, contains('BriskersPageAccent.of(context) ?? ${entry.value}'),
+          reason: entry.key);
+      expect(source, contains('backgroundColor: accent'),
           reason: entry.key);
       expect(source, contains("label: const Text('New'"),
           reason: entry.key);
@@ -57,7 +59,8 @@ void main() {
     final appointments =
         File('lib/screens/appointments_screen.dart').readAsStringSync();
     expect(appointments, contains('FloatingActionButton.extended('));
-    expect(appointments, contains('backgroundColor: BriskersColors.appointments'));
+    expect(appointments, contains('BriskersPageAccent.of(context) ?? BriskersColors.appointments'));
+    expect(appointments, contains('backgroundColor: accent'));
 
     final documents =
         File('lib/screens/documents_screen.dart').readAsStringSync();
@@ -70,7 +73,8 @@ void main() {
     final expenses =
         File('lib/screens/expenses_screen.dart').readAsStringSync();
     expect(expenses, contains("ValueKey('expenses-new-floating')"));
-    expect(expenses, contains('backgroundColor: BriskersColors.expenses'));
+    expect(expenses, contains('BriskersPageAccent.of(context)'));
+    expect(expenses, contains('backgroundColor: accent ?? BriskersColors.expenses'));
     expect(expenses, contains('FloatingActionButton.extended('));
     expect(expenses, contains('FloatingActionButtonLocation.endFloat'));
     expect(expenses, contains('onPressed: _importing ? null : _showAddMenu'));

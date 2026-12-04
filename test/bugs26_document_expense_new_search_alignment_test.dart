@@ -18,7 +18,7 @@ void main() {
     final source = File('lib/screens/expenses_screen.dart').readAsStringSync();
     expect(source, contains("ValueKey('expenses-new-floating')"));
     expect(source, contains('onPressed: _importing ? null : _showAddMenu'));
-    expect(source, contains('backgroundColor: BriskersColors.expenses'));
+    expect(source, contains('backgroundColor: accent ?? BriskersColors.expenses'));
     expect(source, contains('FloatingActionButton.extended('));
     expect(source, contains('FloatingActionButtonLocation.endFloat'));
     expect(source, contains("hintText: 'Search transactions…'"));
