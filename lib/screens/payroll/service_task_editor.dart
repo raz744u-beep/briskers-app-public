@@ -518,9 +518,13 @@ class _ServiceTaskEditorState extends State<ServiceTaskEditor> {
                         ),
                       _jobHeader(job),
                       if (widget.onLinkInvoiceLabor != null && !widget.editing)
-                        TextButton(
-                          onPressed: _saving ? null : widget.onLinkInvoiceLabor,
-                          child: const Text('Use saved invoice labor'),
+                        Padding(
+                          padding: const EdgeInsets.only(top: 10, bottom: 6),
+                          child: FilledButton.icon(
+                            onPressed: _saving ? null : widget.onLinkInvoiceLabor,
+                            icon: const Icon(Icons.receipt_long_outlined),
+                            label: const Text('Use saved invoice labor'),
+                          ),
                         ),
                       if (_job == 'new') ...[
                         ListTile(
