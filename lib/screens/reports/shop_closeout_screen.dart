@@ -17,6 +17,7 @@ class ShopCloseoutScreen extends StatefulWidget {
     required this.reports,
     this.bottomNavigationBar,
     this.onBackToDashboard,
+    this.refreshToken = 0,
   });
 
   final String businessId;
@@ -24,20 +25,44 @@ class ShopCloseoutScreen extends StatefulWidget {
   final LocalOwnerReports reports;
   final Widget? bottomNavigationBar;
   final VoidCallback? onBackToDashboard;
+  final int refreshToken;
 
   @override
   State<ShopCloseoutScreen> createState() => _ShopCloseoutScreenState();
 }
 
 class _ShopCloseoutScreenState extends State<ShopCloseoutScreen> {
-  late Future<ShopCloseout> _agenda = _load();
+  Future<ShopCloseout>? _agenda;
   final _reminders = LocalTaskReminders();
   bool? _reminder;
+  bool? _routeCurrent;
 
   @override
   void initState() {
     super.initState();
+    if (widget.isOwner) _agenda = _load();
     if (widget.isOwner && widget.onBackToDashboard == null) _readReminder();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final current = ModalRoute.isCurrentOf(context);
+    if (widget.isOwner && current == true && _routeCurrent == false) {
+      _agenda = _load();
+    }
+    _routeCurrent = current;
+  }
+
+  @override
+  void didUpdateWidget(covariant ShopCloseoutScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.refreshToken != widget.refreshToken ||
+        oldWidget.businessId != widget.businessId ||
+        oldWidget.isOwner != widget.isOwner ||
+        oldWidget.reports != widget.reports) {
+      _agenda = widget.isOwner ? _load() : null;
+    }
   }
 
   Future<void> _readReminder() async {
@@ -79,7 +104,6 @@ class _ShopCloseoutScreenState extends State<ShopCloseoutScreen> {
   Future<void> _open(Widget page) async {
     await Navigator.of(context)
         .push<void>(MaterialPageRoute(builder: (_) => page));
-    if (mounted) _refresh();
   }
 
   Widget _section(
@@ -119,9 +143,11 @@ class _ShopCloseoutScreenState extends State<ShopCloseoutScreen> {
     }
     final back = widget.onBackToDashboard;
     final body = FutureBuilder<ShopCloseout>(
+      key: ValueKey((widget.businessId, widget.reports)),
       future: _agenda,
       builder: (context, snapshot) {
-        if (snapshot.connectionState != ConnectionState.done) {
+        if (snapshot.connectionState != ConnectionState.done &&
+            !snapshot.hasData) {
           return const Padding(
             padding: EdgeInsets.all(16),
             child: Center(child: CircularProgressIndicator()),

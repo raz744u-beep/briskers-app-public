@@ -47,6 +47,9 @@ class LocalShopCloseout {
     final invoices = <CloseoutItem>[];
     final jobs = <CloseoutItem>[];
     final jobsById = {for (final job in data.jobs) job['id']: job};
+    final invoicesById = {
+      for (final invoice in data.invoices) invoice['id']: invoice,
+    };
     final activeJobs = data.jobs
         .where(
           (job) => !const {
@@ -98,10 +101,7 @@ class LocalShopCloseout {
         final name =
             names[row['employee_id']] ??
             _label(row['employee_name'], 'Employee');
-        final task = _label(
-          row['task_name'],
-          _label(row['description'], 'Labor'),
-        );
+        final task = _laborTitle(row, invoicesById[row['invoice_id']]);
         final title = '$name · $job · $task';
         final minutes = reportInt(row['remaining_minutes']);
         if (row['source_active'] == 0 && row['assignment_conflict'] != 1) {
@@ -269,6 +269,27 @@ class LocalShopCloseout {
   }
 
   static String _text(Object? value) => value?.toString().trim() ?? '';
+  static String _laborTitle(ReportRow work, ReportRow? invoice) {
+    final fallback = _label(
+      work['task_name'], _label(work['description'], 'Labor'),
+    );
+    final sourceLine = work['source_line_id'];
+    final rawLines = invoice?['lines'] ?? invoice?['items'];
+    if (work['source_kind'] != 'invoice' ||
+        sourceLine is! String || sourceLine.isEmpty ||
+        invoice?['job_id'] != work['job_id'] || rawLines is! List) {
+      return fallback;
+    }
+    final matches = rawLines.whereType<Map>().where(
+      (line) => line['id'] == sourceLine,
+    ).take(2).toList();
+    if (matches.length != 1) return fallback;
+    final line = matches.single;
+    // The agenda labels billed work from its saved invoice. Task-specific
+    // names and descriptions remain available in Tasks and Payroll.
+    return _label(line['description'], _label(line['name'], fallback));
+  }
+
   static String _label(Object? value, String fallback) =>
       _text(value).isEmpty ? fallback : _text(value);
 }
