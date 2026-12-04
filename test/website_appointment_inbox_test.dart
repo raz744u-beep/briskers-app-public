@@ -6,6 +6,7 @@ import 'package:briskers_app/services/appointment_sync_service.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:briskers_app/local/local_database_provider.dart';
 import 'package:briskers_app/screens/appointments/website_appointment_inbox_screen.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -68,6 +69,7 @@ void main() {
       await tester.runAsync(() async {
         await tester.pumpWidget(
           MaterialApp(
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
             home: WebsiteAppointmentInboxScreen(
               inbox: inbox,
               requestId: 'focused',
