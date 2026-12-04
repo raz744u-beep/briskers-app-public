@@ -50,7 +50,7 @@ class EmployeeReportsPane extends StatefulWidget {
 
 class EmployeeReportsPaneState extends State<EmployeeReportsPane> {
   static const _choices = {
-    'shopWeek': 'This Shop Week',
+    'shopWeek': 'This Week',
     'thisMonth': 'This Month',
     'lastMonth': 'Last Month',
     'last3Months': 'Last 3 Months',
