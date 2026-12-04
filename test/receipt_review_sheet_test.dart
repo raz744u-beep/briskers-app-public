@@ -49,11 +49,15 @@ void main() {
       await open(tester, (value) => reviewed = value);
       expect(reviewed, isNull);
       expect(find.text('Review receipt'), findsOneWidget);
+      final included = find.text('Total already includes credit card fee');
+      await tester.ensureVisible(included);
+      await tester.tap(included);
       await tester.tap(find.text('Use reviewed fields'));
       await tester.pumpAndSettle();
       expect(reviewed?['review_confirmed'], true);
       expect(reviewed?['vendor_invoice_number'], '00123');
       expect(reviewed?['receipt_total'], 191.35);
+      expect(reviewed?['credit_card_fee_included'], true);
     },
   );
 
