@@ -2,6 +2,8 @@ import 'approved_tasks_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import '../../core/work_status_colors.dart';
+import '../../core/briskers_colors.dart';
+import '../../core/module_modal_theme.dart';
 import '../../services/local_task_schedule.dart';
 import '../../services/local_invoice_task_store.dart';
 
@@ -166,10 +168,75 @@ class EmployeeWorkReview extends StatelessWidget {
         includeAssignmentConflicts: true).startsWith('Included:'));
   }).toList();
 
+  static String _laborLabel(String state) => switch (state) {
+    'Done' => 'Completed',
+    'Open' => 'Not Started',
+    _ => state,
+  };
+
+  Future<void> _showWeeklyTasks(
+    BuildContext context,
+    String state,
+    List<Map<String, dynamic>> tasks,
+  ) async {
+    final selected = await showModuleDialog<Map<String, dynamic>>(
+      context: context,
+      accent: BriskersColors.tabBlue,
+      builder: (dialogContext) => AlertDialog(
+        title: Text('${_laborLabel(state)} tasks'),
+        scrollable: true,
+        content: SizedBox(
+          width: 360,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text([?employeeName, weekLabel(week)].join(' · ')),
+              const SizedBox(height: 8),
+              if (tasks.isEmpty) const Text('No tasks in this section for this week.'),
+              for (final task in tasks)
+                Card(
+                  margin: const EdgeInsets.only(bottom: 8),
+                  clipBehavior: Clip.antiAlias,
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      border: Border(left: BorderSide(color: color(state), width: 4)),
+                    ),
+                    child: ListTile(
+                      title: Text(task['description']?.toString() ?? 'Labor',
+                        maxLines: 1, overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontWeight: FontWeight.w800)),
+                      subtitle: Text([
+                        if (task['job_number'] case final job?) job.toString(),
+                        if (task['customer_name'] case final customer?) customer.toString(),
+                      ].join(' · ')),
+                      trailing: onTask == null ? null : const Icon(Icons.chevron_right),
+                      onTap: onTask == null ? null : () => Navigator.pop(dialogContext, task),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
+    );
+    if (context.mounted && selected != null) onTask?.call(selected);
+  }
+
   @override
   Widget build(BuildContext context) {
     final start = monday(week);
     final visible = weeklyRows(rows, week);
+    final weeklyByStatus = {
+      for (final state in ['Done', 'In Progress', 'Open'])
+        state: visible.where((row) => row['state'] == state).toList(),
+    };
     final activeLabor = rows.where((r) =>
       r['state'] != 'Done' && r['source_active'] != 0 &&
       r['assignment_conflict'] != 1).toList();
@@ -444,36 +511,35 @@ class EmployeeWorkReview extends StatelessWidget {
                       child: Row(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          for (final state in ['Done', 'In Progress', 'Open']) ...[
+                          for (final state in weeklyByStatus.keys) ...[
                             if (state != 'Done')
                               const VerticalDivider(
                                 width: 1,
                                 color: Color(0xFFAAC8BD),
                               ),
                             Expanded(
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(horizontal: 5),
-                                child: Column(
-                                  children: [
-                                    Icon(
-                                      taskStatusIcon(state),
-                                      color: color(state),
-                                      size: 18,
+                              child: Material(
+                                color: Colors.transparent,
+                                child: InkWell(
+                                  borderRadius: BorderRadius.circular(8),
+                                  onTap: () => _showWeeklyTasks(context, state, weeklyByStatus[state]!),
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(horizontal: 5),
+                                    child: Column(
+                                      children: [
+                                        Icon(taskStatusIcon(state), color: color(state), size: 18),
+                                        Text(
+                                          '${_laborLabel(state)}\n${hrs(sum(weeklyByStatus[state]!, unpaid: state != 'Done'))} hrs',
+                                          textAlign: TextAlign.center,
+                                          style: TextStyle(
+                                            fontWeight: FontWeight.w800,
+                                            fontSize: 16,
+                                            color: color(state),
+                                          ),
+                                        ),
+                                      ],
                                     ),
-                                    Text(
-                                      '${state == 'Done'
-                                          ? 'Completed'
-                                          : state == 'Open'
-                                          ? 'Not Started'
-                                          : state}\n${hrs(sum(visible.where((r) => r['state'] == state), unpaid: state != 'Done'))} hrs',
-                                      textAlign: TextAlign.center,
-                                      style: TextStyle(
-                                        fontWeight: FontWeight.w800,
-                                        fontSize: 16,
-                                        color: color(state),
-                                      ),
-                                    ),
-                                  ],
+                                  ),
                                 ),
                               ),
                             ),

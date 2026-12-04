@@ -1,6 +1,6 @@
 import '../../services/receipt_scanning_notice.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import '../../services/receipt_ai_gateway_access.dart';
 
 /// Owner-only enrollment of the receipt gateway credential.
 /// This does not change the Briskers/Supabase connection mode and never
@@ -22,14 +22,11 @@ class ReceiptAiGatewaySettingsScreen extends StatefulWidget {
 
 class _ReceiptAiGatewaySettingsScreenState
     extends State<ReceiptAiGatewaySettingsScreen> {
-  static const _storage = FlutterSecureStorage();
-  final _controller = TextEditingController();
+  final _access = ReceiptAiGatewayAccess();
   bool _showNotice = true;
-  bool _hasToken = false;
+  bool? _hasToken;
   bool _busy = true;
   String? _message;
-
-  String get _key => 'receipt_ai_gateway_token:${widget.businessId}';
 
   @override
   void initState() {
@@ -49,7 +46,7 @@ class _ReceiptAiGatewaySettingsScreenState
     }
     try {
       final notice = await ReceiptScanningNotice.shown(widget.businessId);
-      final existing = await _storage.read(key: _key);
+      final existing = await _access.read(widget.businessId);
       if (!mounted) return;
       setState(() {
         _showNotice = notice;
@@ -66,60 +63,30 @@ class _ReceiptAiGatewaySettingsScreenState
     }
   }
 
-  Future<void> _save() async {
-    if (!widget.isOwner || _busy) return;
-    final token = _controller.text.trim();
-    if (token.length < 32 || token.contains(RegExp(r'\s'))) {
-      setState(() => _message = 'Enter the full receipt-only gateway token.');
-      return;
-    }
-    setState(() { _busy = true; _message = null; });
-    try {
-      await _storage.write(key: _key, value: token);
-      if (!mounted) return;
-      _controller.clear();
-      setState(() {
-        _hasToken = true;
-        _message = 'Receipt gateway token securely saved on this device. '
-            'Shop synchronization was not changed.';
-      });
-    } catch (_) {
-      if (mounted) {
-        setState(() => _message = 'Secure storage could not save the token.');
-      }
-    } finally {
-      if (mounted) {
-        setState(() => _busy = false);
-      }
-    }
-  }
-
   Future<void> _revoke() async {
     if (!widget.isOwner || _busy) return;
-    setState(() { _busy = true; _message = null; });
+    setState(() {
+      _busy = true;
+      _message = null;
+    });
     try {
-      await _storage.delete(key: _key);
+      await _access.disconnect(widget.businessId);
       if (!mounted) return;
-      _controller.clear();
       setState(() {
         _hasToken = false;
         _message = 'This device no longer has a receipt AI token.';
       });
     } catch (_) {
       if (mounted) {
-        setState(() => _message = 'Could not remove the token from secure storage.');
+        setState(
+          () => _message = 'Could not remove the token from secure storage.',
+        );
       }
     } finally {
       if (mounted) {
         setState(() => _busy = false);
       }
     }
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
   }
 
   @override
@@ -135,44 +102,45 @@ class _ReceiptAiGatewaySettingsScreenState
             'Force Offline/Auto mode for financial synchronization.',
           ),
           const SizedBox(height: 16),
-          Text(_hasToken
-              ? 'Receipt gateway credential is saved on this device.'
-              : 'No receipt gateway credential is saved on this device.'),
+          if (_hasToken case final saved?)
+            Text(
+              saved
+                  ? 'Token saved on this device.'
+                  : 'Connect receipt AI from Expenses to save a token on this device.',
+            ),
           const SizedBox(height: 16),
           if (widget.isOwner) ...[
             SwitchListTile(
               title: const Text('Show scanning notice'),
               value: _showNotice,
-              onChanged: _busy ? null : (value) async {
-                if (await ReceiptScanningNotice.setShown(widget.businessId, value) && mounted) {
-                  setState(() => _showNotice = value);
-                }
-              },
+              onChanged: _busy
+                  ? null
+                  : (value) async {
+                      if (await ReceiptScanningNotice.setShown(
+                            widget.businessId,
+                            value,
+                          ) &&
+                          mounted) {
+                        setState(() => _showNotice = value);
+                      }
+                    },
             ),
-            TextField(
-              controller: _controller,
-              obscureText: true,
-              enableSuggestions: false,
-              autocorrect: false,
-              keyboardType: TextInputType.visiblePassword,
-              decoration: const InputDecoration(
-                labelText: 'Receipt gateway token',
-                helperText: 'Not your OpenAI API key. Never share in chat.',
-                border: OutlineInputBorder(),
+            if (_hasToken == true) ...[
+              const InputDecorator(
+                decoration: InputDecoration(
+                  enabled: false,
+                  labelText: 'Receipt gateway token',
+                  border: OutlineInputBorder(),
+                ),
+                child: Text('••••••••'),
               ),
-            ),
-            const SizedBox(height: 12),
-            FilledButton.icon(
-              onPressed: _busy ? null : _save,
-              icon: const Icon(Icons.lock_outline),
-              label: const Text('Save securely on this device'),
-            ),
-            if (_hasToken)
+              const SizedBox(height: 12),
               OutlinedButton.icon(
                 onPressed: _busy ? null : _revoke,
                 icon: const Icon(Icons.phonelink_erase_outlined),
                 label: const Text('Disconnect this device'),
               ),
+            ],
           ],
           if (_message != null) ...[
             const SizedBox(height: 12),

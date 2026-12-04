@@ -20,6 +20,7 @@ class ApprovedTaskDetails extends StatefulWidget {
     required this.onProgress,
     this.onEditDescription,
     this.onJob,
+    this.onCustomer,
     this.onInvoice,
     this.onActions,
   });
@@ -37,7 +38,7 @@ class ApprovedTaskDetails extends StatefulWidget {
   final Future<void> Function()? onEditDescription;
   final Future<void> Function(String) onPriority;
   final Future<void> Function(bool) onProgress;
-  final VoidCallback? onJob, onInvoice, onActions;
+  final VoidCallback? onJob, onCustomer, onInvoice, onActions;
   @override
   State<ApprovedTaskDetails> createState() => _ApprovedTaskDetailsState();
 }
@@ -183,6 +184,8 @@ class _ApprovedTaskDetailsState extends State<ApprovedTaskDetails> {
             ? 'Task Details'
             : 'Job ${task['job_number'] ?? ''}',
         subtitle: task['customer_name']?.toString(),
+        onTitleTap: widget.onJob,
+        onSubtitleTap: widget.onCustomer,
         actions: [
           PopupMenuButton<String>(
             icon: const Icon(Icons.more_vert, color: Colors.white),
@@ -191,19 +194,12 @@ class _ApprovedTaskDetailsState extends State<ApprovedTaskDetails> {
                 run(widget.onEdit);
               } else if (value == 'job') {
                 widget.onJob?.call();
-              } else {
-                widget.onInvoice?.call();
               }
             },
             itemBuilder: (_) => [
               const PopupMenuItem(value: 'edit', child: Text('Edit Task')),
               if (widget.onJob != null)
                 const PopupMenuItem(value: 'job', child: Text('View Job')),
-              if (widget.onInvoice != null)
-                const PopupMenuItem(
-                  value: 'invoice',
-                  child: Text('View Invoice'),
-                ),
             ],
           ),
         ],
@@ -300,30 +296,24 @@ class _ApprovedTaskDetailsState extends State<ApprovedTaskDetails> {
                   color: const Color(0xFFE5EFFD),
                   borderRadius: BorderRadius.circular(10),
                 ),
-                child: Row(
-                  children: [
-                    const Icon(Icons.description_outlined, color: taskNavy),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Text(
-                        'Invoice #${task['invoice_number'] ?? ''}',
-                        style: const TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w800,
-                        ),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton.icon(
+                    onPressed: widget.onInvoice,
+                    icon: const Icon(Icons.description_outlined),
+                    style: TextButton.styleFrom(foregroundColor: taskNavy),
+                    label: Text(
+                      task['invoice_number']?.toString().trim().isNotEmpty ==
+                              true
+                          ? 'Invoice #${task['invoice_number']}'
+                          : 'Invoice',
+                      style: const TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w800,
+                        decoration: TextDecoration.underline,
                       ),
                     ),
-                    TextButton(
-                      onPressed: widget.onInvoice,
-                      style: TextButton.styleFrom(
-                        foregroundColor: Colors.black87,
-                      ),
-                      child: const Text(
-                        'View Invoice',
-                        style: TextStyle(decoration: TextDecoration.underline),
-                      ),
-                    ),
-                  ],
+                  ),
                 ),
               ),
             const SizedBox(height: 12),
@@ -359,14 +349,31 @@ class _ApprovedTaskDetailsState extends State<ApprovedTaskDetails> {
                     key: const Key('task-details-header'),
                     child: Row(
                       children: [
-                        const Icon(Icons.build_outlined, color: taskGreen, size: 28),
+                        const Icon(
+                          Icons.build_outlined,
+                          color: taskGreen,
+                          size: 28,
+                        ),
                         const SizedBox(width: 8),
-                        const Expanded(child: FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: Text(
-                          'Task Details',
-                          style: TextStyle(fontSize: 21, fontWeight: FontWeight.w800),
-                        ))),
+                        const Expanded(
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            alignment: Alignment.centerLeft,
+                            child: Text(
+                              'Task Details',
+                              style: TextStyle(
+                                fontSize: 21,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ),
+                        ),
                         const SizedBox(width: 8),
-                        TaskStatusPill(status, key: const Key('task-details-status'), filled: status == 'In Progress'),
+                        TaskStatusPill(
+                          status,
+                          key: const Key('task-details-status'),
+                          filled: status == 'In Progress',
+                        ),
                       ],
                     ),
                   ),
@@ -571,16 +578,34 @@ class _ApprovedTaskDetailsState extends State<ApprovedTaskDetails> {
                             ),
                         ],
                         const Divider(height: 12),
-                        Row(children: [
-                          const Expanded(child: Text('Description', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16))),
-                          IconButton(
-                            tooltip: 'Edit description',
-                            visualDensity: VisualDensity.compact,
-                            icon: const Icon(Icons.edit_outlined, size: 22),
-                            onPressed: busy ? null : () => run(widget.onEditDescription ?? widget.onEdit),
-                          ),
-                        ]),
-                        Text(description, key: const Key('task-details-description'), style: const TextStyle(fontSize: 15)),
+                        Row(
+                          children: [
+                            const Expanded(
+                              child: Text(
+                                'Description',
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 16,
+                                ),
+                              ),
+                            ),
+                            IconButton(
+                              tooltip: 'Edit description',
+                              visualDensity: VisualDensity.compact,
+                              icon: const Icon(Icons.edit_outlined, size: 22),
+                              onPressed: busy
+                                  ? null
+                                  : () => run(
+                                      widget.onEditDescription ?? widget.onEdit,
+                                    ),
+                            ),
+                          ],
+                        ),
+                        Text(
+                          description,
+                          key: const Key('task-details-description'),
+                          style: const TextStyle(fontSize: 15),
+                        ),
                         const SizedBox(height: 12),
                         if (error != null)
                           Text(

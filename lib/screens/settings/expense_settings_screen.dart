@@ -13,6 +13,7 @@ import '../../core/recurring_schedule_status.dart';
 import '../../core/supabase_config.dart';
 import '../../services/briskers_api.dart';
 import '../../services/local_financial_cache.dart';
+import '../../services/receipt_card_fee.dart';
 import 'offline_recurring_screen.dart';
 
 class ExpenseSettingsScreen extends StatelessWidget {
@@ -28,6 +29,66 @@ class ExpenseSettingsScreen extends StatelessWidget {
       context,
       MaterialPageRoute(builder: (_) => screen),
     );
+  }
+
+  Future<void> _editDefaultCardFee(BuildContext context) async {
+    final current = await ReceiptCardFee.defaultFor(businessId);
+    if (!context.mounted) return;
+    final form = GlobalKey<FormState>();
+    var input = current.toString();
+    final chosen = await showModuleDialog<double>(
+      context: context,
+      accent: BriskersColors.expenses,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Default credit card fee'),
+        content: Form(
+          key: form,
+          child: TextFormField(
+            initialValue: input,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            decoration: const InputDecoration(
+              labelText: 'Fee percentage',
+              suffixText: '%',
+              helperText: 'Used when you enable a fee for a payee.',
+            ),
+            onChanged: (value) => input = value,
+            validator: (value) {
+              final rate = ReceiptCardFee.parsePercent(value?.trim());
+              return rate == null || rate == 0
+                  ? 'Enter a fee greater than 0 and up to 100%.'
+                  : null;
+            },
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Cancel')),
+          FilledButton(
+            onPressed: () {
+              if (form.currentState?.validate() == true) {
+                Navigator.pop(dialogContext, ReceiptCardFee.parsePercent(input.trim()));
+              }
+            },
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+    if (chosen == null || !context.mounted) return;
+    try {
+      await ReceiptCardFee.saveDefault(businessId, chosen);
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Default credit card fee saved.')),
+        );
+      }
+    } catch (_) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not save the default credit card fee.')),
+        );
+      }
+    }
   }
 
   @override
@@ -91,6 +152,12 @@ class ExpenseSettingsScreen extends StatelessWidget {
             ),
           ),
           ListTile(
+            leading: const Icon(Icons.credit_card, color: BriskersColors.expenses),
+            title: const Text('Default credit card fee'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => _editDefaultCardFee(context),
+          ),
+          ListTile(
             leading: const Icon(
               Icons.bolt_outlined,
               color: BriskersColors.expenses,
@@ -133,6 +200,34 @@ abstract class _SettingsState<T extends StatefulWidget> extends State<T> {
 
   Future<Map<String, dynamic>> loadSettings(String businessId) {
     return api.transactionSettings(businessId);
+  }
+
+  bool _settingsLoadedOnline = false;
+
+  bool get canEditSettings => _settingsLoadedOnline &&
+      !BriskersConnectionModeController.instance.forceOffline;
+
+  Future<Map<String, dynamic>> loadSavedSettings(String businessId) async {
+    final cache = LocalFinancialCache();
+    _settingsLoadedOnline = false;
+    if (!BriskersConnectionModeController.instance.forceOffline) {
+      try {
+        final settings = await loadSettings(businessId);
+        await cache.saveOptions(businessId, settings);
+        _settingsLoadedOnline = true;
+        return settings;
+      } catch (_) {
+        // Use the same local transaction options as the expense editor.
+      }
+    }
+    return cache.loadOptions(businessId);
+  }
+
+  String? settingsNotice(Map<String, dynamic> data, String key) {
+    if (canEditSettings) return null;
+    return data.containsKey(key)
+        ? 'Showing saved settings. Connect to make changes.'
+        : 'These settings have not been saved on this device. Connect to load them.';
   }
 
   int usage(Map<String, dynamic> row) =>
@@ -180,25 +275,26 @@ class _AccountsSettingsScreenState
 
   Future<void> _load() async {
     try {
-      final data = await loadSettings(widget.businessId);
+      final data = await loadSavedSettings(widget.businessId);
       final result = List<dynamic>.from(data['accounts'] ?? const [])
           .map((e) => Map<String, dynamic>.from(e as Map))
           .toList();
       if (!mounted) return;
       setState(() {
         rows = result;
-        error = null;
+        error = settingsNotice(data, 'accounts');
       });
     } catch (e) {
       if (!mounted) return;
       setState(() {
         rows = const [];
-        error = e.toString();
+        error = 'Could not read saved settings. Pull down to retry.';
       });
     }
   }
 
   Future<void> _edit([Map<String, dynamic>? row]) async {
+    if (!canEditSettings) return;
     final changed = await showDialog<bool>(
       context: context,
       builder: (_) => _AccountDialog(
@@ -210,6 +306,7 @@ class _AccountsSettingsScreenState
   }
 
   Future<void> _deleteAccount(Map<String, dynamic> row) async {
+    if (!canEditSettings) return;
     if (usage(row) > 0) return;
 
     final ok = await showDialog<bool>(
@@ -275,7 +372,7 @@ class _AccountsSettingsScreenState
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: const Text('Accounts')),
-      floatingActionButton: FloatingActionButton.extended(
+      floatingActionButton: !canEditSettings ? null : FloatingActionButton.extended(
         onPressed: () => _edit(),
         backgroundColor: BriskersColors.expenses,
         foregroundColor: Colors.white,
@@ -287,6 +384,7 @@ class _AccountsSettingsScreenState
           : RefreshIndicator(
               onRefresh: _load,
               child: ListView(
+                physics: const AlwaysScrollableScrollPhysics(),
                 padding: const EdgeInsets.fromLTRB(12, 12, 12, 90),
                 children: [
                   const Padding(
@@ -334,7 +432,7 @@ class _AccountsSettingsScreenState
                             if (!active) 'Inactive',
                           ].join(' • '),
                         ),
-                        trailing: usage(row) == 0
+                        trailing: !canEditSettings ? null : usage(row) == 0
                             ? PopupMenuButton<String>(
                                 onSelected: (value) {
                                   if (value == 'edit') _edit(row);
@@ -352,7 +450,7 @@ class _AccountsSettingsScreenState
                                 ],
                               )
                             : const Icon(Icons.chevron_right),
-                        onTap: () => _edit(row),
+                        onTap: canEditSettings ? () => _edit(row) : null,
                       ),
                     );
                   }),
@@ -546,25 +644,26 @@ class _CategoriesSettingsScreenState
 
   Future<void> _load() async {
     try {
-      final data = await loadSettings(widget.businessId);
+      final data = await loadSavedSettings(widget.businessId);
       final result = List<dynamic>.from(data['categories'] ?? const [])
           .map((e) => Map<String, dynamic>.from(e as Map))
           .toList();
       if (!mounted) return;
       setState(() {
         rows = result;
-        error = null;
+        error = settingsNotice(data, 'categories');
       });
     } catch (e) {
       if (!mounted) return;
       setState(() {
         rows = const [];
-        error = e.toString();
+        error = 'Could not read saved settings. Pull down to retry.';
       });
     }
   }
 
   Future<void> _edit([Map<String, dynamic>? row]) async {
+    if (!canEditSettings) return;
     final changed = await showDialog<bool>(
       context: context,
       builder: (_) => _CategoryDialog(
@@ -576,6 +675,7 @@ class _CategoriesSettingsScreenState
   }
 
   Future<void> _delete(Map<String, dynamic> row) async {
+    if (!canEditSettings) return;
     final ok = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
@@ -619,7 +719,7 @@ class _CategoriesSettingsScreenState
 
     return Scaffold(
       appBar: AppBar(title: const Text('Categories')),
-      floatingActionButton: FloatingActionButton.extended(
+      floatingActionButton: !canEditSettings ? null : FloatingActionButton.extended(
         onPressed: () => _edit(),
         backgroundColor: BriskersColors.expenses,
         foregroundColor: Colors.white,
@@ -631,6 +731,7 @@ class _CategoriesSettingsScreenState
           : RefreshIndicator(
               onRefresh: _load,
               child: ListView(
+                physics: const AlwaysScrollableScrollPhysics(),
                 padding: const EdgeInsets.fromLTRB(12, 12, 12, 90),
                 children: [
                   SegmentedButton<String>(
@@ -689,7 +790,7 @@ class _CategoriesSettingsScreenState
                             if (!active) 'Inactive',
                           ].join(' • '),
                         ),
-                        trailing: PopupMenuButton<String>(
+                        trailing: !canEditSettings ? null : PopupMenuButton<String>(
                           onSelected: (value) {
                             if (value == 'edit') _edit(row);
                             if (value == 'delete') _delete(row);
@@ -706,7 +807,7 @@ class _CategoriesSettingsScreenState
                               ),
                           ],
                         ),
-                        onTap: () => _edit(row),
+                        onTap: canEditSettings ? () => _edit(row) : null,
                       ),
                     );
                   }),
@@ -915,12 +1016,16 @@ class _CounterpartiesSettingsScreenState
   }
 
   Future<void> _edit([Map<String, dynamic>? row]) async {
-    final id = await showDialog<String>(
+    final defaultFee = await ReceiptCardFee.defaultFor(widget.businessId);
+    if (!mounted) return;
+    final id = await showModuleDialog<String>(
       context: context,
+      accent: BriskersColors.expenses,
       builder: (_) => _CounterpartyDialog(
         businessId: widget.businessId,
         row: row,
         categories: categories,
+        defaultFee: defaultFee,
       ),
     );
     if (id == null || !mounted) return;
@@ -986,8 +1091,8 @@ class _CounterpartiesSettingsScreenState
                         0;
                     final surchargeLabel =
                         surcharge == surcharge.roundToDouble()
-                            ? '${surcharge.toInt()}% surcharge'
-                            : '$surcharge% surcharge';
+                            ? '${surcharge.toInt()}% credit card fee'
+                            : '$surcharge% credit card fee';
                     return Card(
                       child: ListTile(
                         leading: CircleAvatar(
@@ -1051,10 +1156,12 @@ class _CounterpartyDialog extends StatefulWidget {
   const _CounterpartyDialog({
     required this.businessId,
     required this.categories,
+    required this.defaultFee,
     this.row,
   });
 
   final String businessId;
+  final double defaultFee;
   final List<Map<String, dynamic>> categories;
   final Map<String, dynamic>? row;
 
@@ -1077,6 +1184,7 @@ class _CounterpartyDialogState extends State<_CounterpartyDialog> {
   late final TextEditingController name;
   late final TextEditingController surchargePercent;
   late bool active;
+  late bool feeEnabled;
   String? defaultCategoryId;
   bool saving = false;
   String? error;
@@ -1085,10 +1193,9 @@ class _CounterpartyDialogState extends State<_CounterpartyDialog> {
   void initState() {
     super.initState();
     name = TextEditingController(text: widget.row?['name']?.toString() ?? '');
-    final rawSurcharge = num.tryParse(
-          widget.row?['default_surcharge_percent']?.toString() ?? '',
-        ) ??
-        0;
+    final savedFee = ReceiptCardFee.parsePercent(widget.row?['default_surcharge_percent']) ?? 0;
+    feeEnabled = savedFee > 0;
+    final rawSurcharge = feeEnabled ? savedFee : widget.defaultFee;
     surchargePercent = TextEditingController(
       text: rawSurcharge == rawSurcharge.roundToDouble()
           ? rawSurcharge.toInt().toString()
@@ -1110,9 +1217,9 @@ class _CounterpartyDialogState extends State<_CounterpartyDialog> {
       setState(() => error = 'Name is required.');
       return;
     }
-    final surcharge = num.tryParse(surchargePercent.text.trim());
-    if (surcharge == null || surcharge < 0 || surcharge > 100) {
-      setState(() => error = 'Surcharge must be between 0 and 100%.');
+    final surcharge = feeEnabled ? ReceiptCardFee.parsePercent(surchargePercent.text.trim()) : 0;
+    if (surcharge == null || (feeEnabled && surcharge == 0)) {
+      setState(() => error = 'Enter a fee greater than 0 and up to 100%.');
       return;
     }
     setState(() {
@@ -1177,16 +1284,20 @@ class _CounterpartyDialogState extends State<_CounterpartyDialog> {
                   : (value) => setState(() => defaultCategoryId = value),
             ),
             const SizedBox(height: 12),
-            TextField(
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Add credit card fee to scanned receipts'),
+              value: feeEnabled,
+              onChanged: saving ? null : (value) => setState(() => feeEnabled = value),
+            ),
+            if (feeEnabled) TextField(
               controller: surchargePercent,
               enabled: !saving,
               keyboardType:
                   const TextInputType.numberWithOptions(decimal: true),
               decoration: const InputDecoration(
-                labelText: 'Default receipt surcharge',
+                labelText: 'Credit card fee',
                 suffixText: '%',
-                helperText:
-                    'Example: enter 3 for vendors that normally add a 3% surcharge.',
               ),
             ),
             if (widget.row != null)
@@ -1259,17 +1370,17 @@ class _QuickTransactionsSettingsScreenState
 
   Future<void> _load() async {
     try {
-      final result = await loadSettings(widget.businessId);
+      final result = await loadSavedSettings(widget.businessId);
       if (!mounted) return;
       setState(() {
         data = result;
-        error = null;
+        error = settingsNotice(result, 'quick_templates');
       });
     } catch (e) {
       if (!mounted) return;
       setState(() {
         data = <String, dynamic>{};
-        error = e.toString();
+        error = 'Could not read saved settings. Pull down to retry.';
       });
     }
   }
@@ -1280,6 +1391,7 @@ class _QuickTransactionsSettingsScreenState
           .toList();
 
   Future<void> _edit([Map<String, dynamic>? row]) async {
+    if (!canEditSettings) return;
     final changed = await showDialog<bool>(
       context: context,
       builder: (_) => _QuickDialog(
@@ -1294,6 +1406,7 @@ class _QuickTransactionsSettingsScreenState
   }
 
   Future<void> _delete(Map<String, dynamic> row) async {
+    if (!canEditSettings) return;
     await api.deleteQuickTransaction(
       widget.businessId,
       row['id'].toString(),
@@ -1307,7 +1420,7 @@ class _QuickTransactionsSettingsScreenState
 
     return Scaffold(
       appBar: AppBar(title: const Text('Quick transactions')),
-      floatingActionButton: FloatingActionButton.extended(
+      floatingActionButton: !canEditSettings ? null : FloatingActionButton.extended(
         onPressed: data == null ? null : () => _edit(),
         backgroundColor: BriskersColors.expenses,
         foregroundColor: Colors.white,
@@ -1330,15 +1443,14 @@ class _QuickTransactionsSettingsScreenState
                       color: Theme.of(context).colorScheme.error,
                     ),
                   ),
-                if (templates.isEmpty)
+                if (templates.isEmpty && error == null)
                   const Card(
                     child: Padding(
                       padding: EdgeInsets.all(18),
                       child: Text('No quick transactions yet.'),
                     ),
-                  )
-                else
-                  ...templates.map((row) {
+                  ),
+                ...templates.map((row) {
                     final active = row['active'] != false;
                     return Card(
                       child: ListTile(
@@ -1371,7 +1483,7 @@ class _QuickTransactionsSettingsScreenState
                             if (!active) 'Inactive',
                           ].where((x) => x.isNotEmpty).join(' • '),
                         ),
-                        trailing: PopupMenuButton<String>(
+                        trailing: !canEditSettings ? null : PopupMenuButton<String>(
                           onSelected: (value) {
                             if (value == 'edit') _edit(row);
                             if (value == 'delete') _delete(row);
@@ -1384,7 +1496,7 @@ class _QuickTransactionsSettingsScreenState
                             ),
                           ],
                         ),
-                        onTap: () => _edit(row),
+                        onTap: canEditSettings ? () => _edit(row) : null,
                       ),
                     );
                   }),

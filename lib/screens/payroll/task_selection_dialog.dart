@@ -105,8 +105,10 @@ Future<T?> showTaskSelection<T>(
   );
 }
 
-Future<String?> showTaskHours(BuildContext context) async {
-  final input = TextEditingController();
+Future<String?> showTaskHours(BuildContext context, {int? initialMinutes}) async {
+  final input = TextEditingController(
+    text: initialMinutes == null ? null : (initialMinutes / 60).toStringAsFixed(2),
+  );
   try {
     return await showDialog<String>(
       context: context,

@@ -11,6 +11,7 @@ import '../../core/connection_mode.dart';
 import '../../core/briskers_colors.dart';
 import '../../local/local_database_provider.dart';
 import '../../widgets/vehicle_findings.dart';
+import '../../widgets/finding_video_tile.dart';
 import '../../services/offline_work_findings_service.dart';
 import '../../services/work_finding_merge.dart';
 import '../../services/vehicle_finding_actions_service.dart';
@@ -730,6 +731,7 @@ class _CustomerVehicleFindingsSectionState
 
     final images = <ImageProvider>[];
     for (final attachment in attachments) {
+      if (FindingVideoTile.isVideo(attachment)) continue;
       final localPath = attachment['local_file_path']?.toString() ?? '';
       if (localPath.isNotEmpty) {
         final file = File(localPath);
@@ -858,6 +860,9 @@ class _CustomerVehicleFindingsSectionState
     }
 
     final first = attachments.first;
+    if (FindingVideoTile.isVideo(first)) {
+      return FindingVideoTile(attachment: first, size: size);
+    }
     final localPath = first['local_file_path']?.toString() ?? '';
     if (localPath.isNotEmpty && File(localPath).existsSync()) {
       return InkWell(
@@ -932,6 +937,8 @@ class _CustomerVehicleFindingsSectionState
     String findingId,
     List<Map<String, dynamic>> current,
   ) async {
+    final visibility = _jobVisibility;
+    final generation = visibility.epoch;
     final source = await showModalBottomSheet<String>(
       context: context,
       showDragHandle: true,
@@ -949,12 +956,38 @@ class _CustomerVehicleFindingsSectionState
               title: const Text('Take a photo'),
               onTap: () => Navigator.pop(sheetContext, 'camera'),
             ),
+            ListTile(
+              leading: const Icon(Icons.video_library_outlined),
+              title: const Text('Choose video from Gallery'),
+              onTap: () => Navigator.pop(sheetContext, 'video'),
+            ),
           ],
         ),
       ),
     );
 
-    if (source == null) return current;
+    if (source == null || !mounted) return current;
+    if (source == 'video') {
+      setState(() => _busy = true);
+      try {
+        final video = await _picker.pickVideo(source: ImageSource.gallery);
+        if (video == null ||
+            !mounted ||
+            !widget.canManage ||
+            !visibility.isCurrent(generation)) {
+          return current;
+        }
+        final attachment = await _workFindings.saveFindingVideo(
+          widget.businessId,
+          findingId,
+          filename: video.name,
+          source: File(video.path),
+        );
+        return [...current, attachment];
+      } finally {
+        if (mounted) setState(() => _busy = false);
+      }
+    }
 
     final picked = <XFile>[];
     if (source == 'gallery') {
@@ -1325,7 +1358,7 @@ class _CustomerVehicleFindingsSectionState
                               Icon(Icons.add, size: 30),
                               SizedBox(height: 2),
                               Text(
-                                'Add photo',
+                                'Add media',
                                 style: TextStyle(fontSize: 11.5),
                               ),
                             ],

@@ -1,14 +1,16 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../../core/briskers_i18n.dart';
+import '../../core/briskers_colors.dart';
+import '../../core/connection_mode.dart';
 import '../../services/briskers_api.dart';
 
 class ReceiptTrainingSamplesScreen extends StatefulWidget {
-  const ReceiptTrainingSamplesScreen({
-    super.key,
-    required this.businessId,
-  });
+  const ReceiptTrainingSamplesScreen({super.key, required this.businessId});
 
   final String businessId;
 
@@ -24,6 +26,25 @@ class _ReceiptTrainingSamplesScreenState
 
   bool _loading = true;
   bool _busy = false;
+  bool _canEdit = false;
+  String get _cacheKey => 'receipt_training_samples_${widget.businessId}';
+
+  Future<List<Map<String, dynamic>>> _savedSamples() async {
+    final preferences = await SharedPreferences.getInstance();
+    final cached = preferences.getString(_cacheKey);
+    if (cached == null) return const [];
+    try {
+      return (jsonDecode(cached) as List)
+          .whereType<Map>()
+          .map(Map<String, dynamic>.from)
+          .toList();
+    } on FormatException {
+      return const [];
+    } on TypeError {
+      return const [];
+    }
+  }
+
   String? _error;
   List<Map<String, dynamic>> _counterparties = const [];
   List<Map<String, dynamic>> _samples = const [];
@@ -42,6 +63,16 @@ class _ReceiptTrainingSamplesScreenState
       });
     }
 
+    if (BriskersConnectionModeController.instance.forceOffline) {
+      final samples = await _savedSamples();
+      if (!mounted) return;
+      setState(() {
+        _samples = samples;
+        _canEdit = false;
+        _loading = false;
+      });
+      return;
+    }
     try {
       final results = await Future.wait<dynamic>([
         _api.transactionSettings(widget.businessId),
@@ -55,19 +86,34 @@ class _ReceiptTrainingSamplesScreenState
 
       final samples = List<Map<String, dynamic>>.from(results[1] as List);
 
+      final preferences = await SharedPreferences.getInstance();
+      await preferences.setString(
+        _cacheKey,
+        jsonEncode([
+          for (final sample in samples)
+            {
+              'filename': sample['filename'],
+              'counterparty_name': sample['counterparty_name'],
+              'vendor_name': sample['vendor_name'],
+            },
+        ]),
+      );
       if (!mounted) return;
       setState(() {
+        _canEdit = true;
         _counterparties = counterparties
             .where((item) => item['active'] != false)
             .toList();
         _samples = samples;
         _loading = false;
       });
-    } catch (error) {
+    } catch (_) {
+      final saved = await _savedSamples();
       if (!mounted) return;
       setState(() {
+        _samples = saved;
+        _canEdit = false;
         _loading = false;
-        _error = error.toString();
       });
     }
   }
@@ -123,10 +169,9 @@ class _ReceiptTrainingSamplesScreenState
                           final item = matches[index];
                           final surcharge =
                               item['default_surcharge_percent']?.toString() ??
-                                  '';
+                              '';
                           return ListTile(
-                            leading:
-                                const Icon(Icons.storefront_outlined),
+                            leading: const Icon(Icons.storefront_outlined),
                             title: Text(
                               item['name']?.toString() ?? '',
                               style: const TextStyle(
@@ -135,11 +180,8 @@ class _ReceiptTrainingSamplesScreenState
                             ),
                             subtitle: surcharge.isEmpty
                                 ? null
-                                : Text(
-                                    '$surcharge% ${tr('defaultSurcharge')}',
-                                  ),
-                            onTap: () =>
-                                Navigator.pop(sheetContext, item),
+                                : Text('$surcharge% ${tr('defaultSurcharge')}'),
+                            onTap: () => Navigator.pop(sheetContext, item),
                           );
                         },
                       ),
@@ -166,14 +208,12 @@ class _ReceiptTrainingSamplesScreenState
               leading: const Icon(Icons.photo_library_outlined),
               title: Text(tr('chooseSampleImages')),
               subtitle: Text(tr('chooseMultipleSamples')),
-              onTap: () =>
-                  Navigator.pop(sheetContext, ImageSource.gallery),
+              onTap: () => Navigator.pop(sheetContext, ImageSource.gallery),
             ),
             ListTile(
               leading: const Icon(Icons.camera_alt_outlined),
               title: Text(tr('takeSamplePhoto')),
-              onTap: () =>
-                  Navigator.pop(sheetContext, ImageSource.camera),
+              onTap: () => Navigator.pop(sheetContext, ImageSource.camera),
             ),
           ],
         ),
@@ -195,10 +235,7 @@ class _ReceiptTrainingSamplesScreenState
 
     List<XFile> files;
     if (source == ImageSource.gallery) {
-      files = await _picker.pickMultiImage(
-        imageQuality: 88,
-        maxWidth: 2400,
-      );
+      files = await _picker.pickMultiImage(imageQuality: 88, maxWidth: 2400);
     } else {
       final file = await _picker.pickImage(
         source: ImageSource.camera,
@@ -301,26 +338,31 @@ class _ReceiptTrainingSamplesScreenState
   @override
   Widget build(BuildContext context) {
     final groups = _groupedSamples;
+    final canEdit =
+        _canEdit && !BriskersConnectionModeController.instance.forceOffline;
 
     return Scaffold(
-      appBar: AppBar(
-        title: Text(tr('aiReceiptSamples')),
-      ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: _loading || _busy ? null : _addSamples,
-        icon: _busy
-            ? const SizedBox.square(
-                dimension: 18,
-                child: CircularProgressIndicator(strokeWidth: 2),
-              )
-            : const Icon(Icons.add_a_photo_outlined),
-        label: Text(tr('addSample')),
-      ),
+      appBar: AppBar(title: Text(tr('aiReceiptSamples'))),
+      floatingActionButton: !canEdit
+          ? null
+          : FloatingActionButton.extended(
+              backgroundColor: BriskersColors.expenses,
+              foregroundColor: Colors.white,
+              onPressed: _loading || _busy ? null : _addSamples,
+              icon: _busy
+                  ? const SizedBox.square(
+                      dimension: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.add_a_photo_outlined),
+              label: Text(tr('addSample')),
+            ),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : RefreshIndicator(
               onRefresh: _load,
               child: ListView(
+                physics: const AlwaysScrollableScrollPhysics(),
                 padding: const EdgeInsets.fromLTRB(12, 12, 12, 96),
                 children: [
                   Card(
@@ -328,9 +370,7 @@ class _ReceiptTrainingSamplesScreenState
                       leading: const Icon(Icons.psychology_outlined),
                       title: Text(
                         tr('trainingReferenceOnly'),
-                        style: const TextStyle(
-                          fontWeight: FontWeight.w800,
-                        ),
+                        style: const TextStyle(fontWeight: FontWeight.w800),
                       ),
                       subtitle: Text(tr('trainingReferenceExplanation')),
                     ),
@@ -353,7 +393,16 @@ class _ReceiptTrainingSamplesScreenState
                     ),
                   ],
                   const SizedBox(height: 12),
-                  if (groups.isEmpty)
+                  if (!canEdit)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: Text(
+                        groups.isEmpty
+                            ? 'No sample list is saved on this device. Connect to load or add samples.'
+                            : 'Showing saved sample names. Connect to add or remove samples.',
+                      ),
+                    ),
+                  if (groups.isEmpty && canEdit)
                     Card(
                       child: Padding(
                         padding: const EdgeInsets.all(18),
@@ -366,20 +415,13 @@ class _ReceiptTrainingSamplesScreenState
                         padding: const EdgeInsets.fromLTRB(4, 10, 4, 6),
                         child: Row(
                           children: [
-                            const Icon(
-                              Icons.storefront_outlined,
-                              size: 20,
-                            ),
+                            const Icon(Icons.storefront_outlined, size: 20),
                             const SizedBox(width: 7),
                             Expanded(
                               child: Text(
                                 entry.key,
-                                style: Theme.of(context)
-                                    .textTheme
-                                    .titleMedium
-                                    ?.copyWith(
-                                      fontWeight: FontWeight.w800,
-                                    ),
+                                style: Theme.of(context).textTheme.titleMedium
+                                    ?.copyWith(fontWeight: FontWeight.w800),
                               ),
                             ),
                             Text(
@@ -394,9 +436,7 @@ class _ReceiptTrainingSamplesScreenState
                       ...entry.value.map(
                         (sample) => Card(
                           child: ListTile(
-                            leading: const Icon(
-                              Icons.receipt_long_outlined,
-                            ),
+                            leading: const Icon(Icons.receipt_long_outlined),
                             title: Text(
                               sample['filename']?.toString() ??
                                   tr('receiptSample'),
@@ -404,12 +444,15 @@ class _ReceiptTrainingSamplesScreenState
                               overflow: TextOverflow.ellipsis,
                             ),
                             subtitle: Text(tr('usedAsLayoutReference')),
-                            trailing: IconButton(
-                              tooltip: tr('remove'),
-                              onPressed:
-                                  _busy ? null : () => _deleteSample(sample),
-                              icon: const Icon(Icons.delete_outline),
-                            ),
+                            trailing: !canEdit
+                                ? null
+                                : IconButton(
+                                    tooltip: tr('remove'),
+                                    onPressed: _busy
+                                        ? null
+                                        : () => _deleteSample(sample),
+                                    icon: const Icon(Icons.delete_outline),
+                                  ),
                           ),
                         ),
                       ),

@@ -23,7 +23,12 @@ void main() {
     (t) async {
       size(t);
       final key = GlobalKey();
-      var edit = 0, descriptionEdit = 0, job = 0, invoice = 0, finish = 0;
+      var edit = 0,
+          descriptionEdit = 0,
+          job = 0,
+          customer = 0,
+          invoice = 0,
+          finish = 0;
       var task = <String, dynamic>{
         'id': 'task-engine',
         'job_id': 'j56',
@@ -71,6 +76,7 @@ void main() {
                 descriptionEdit++;
               },
               onJob: () => job++,
+              onCustomer: () => customer++,
               onInvoice: () => invoice++,
               onPriority: (p) async {
                 task = {...task, 'priority': p};
@@ -139,8 +145,11 @@ void main() {
       await t.tap(find.text('Edit Task'));
       await t.pumpAndSettle();
       expect(edit, 1);
-      await t.tap(find.text('View Job'));
-      await t.tap(find.text('View Invoice'));
+      await t.tap(find.text('Job J-56'));
+      await t.tap(find.text('Invoice #6376'));
+      await t.tap(find.text('Terrance Sanders'));
+      expect(customer, 1);
+      expect(find.text('View Invoice'), findsNothing);
       expect(job, 1);
       expect(invoice, 1);
       await t.tap(find.text('Finish Task'));

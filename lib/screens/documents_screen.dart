@@ -895,6 +895,17 @@ class _DocumentsScreenState extends State<DocumentsScreen>
     }
   }
 
+  Widget _closeInvoicesButton() => FilledButton.icon(
+    style: FilledButton.styleFrom(
+      backgroundColor: BriskersColors.invoices,
+      foregroundColor: Colors.white,
+      padding: const EdgeInsets.symmetric(horizontal: 10),
+    ),
+    onPressed: _showCloseInvoices,
+    icon: const Icon(Icons.lock_outline, size: 18),
+    label: const Text('Close invoices'),
+  );
+
   Widget _invoiceHistorySummary(List<Map<String, dynamic>> rows) {
     final years = rows.map(_documentYear).whereType<int>().toSet().toList()
       ..sort((a, b) => b.compareTo(a));
@@ -931,10 +942,24 @@ class _DocumentsScreenState extends State<DocumentsScreen>
               ? 'Saved invoices · history has not been checked on this device'
               : 'Invoice history downloaded ${DateFormat.yMMMd().format(checked)}',
             style: Theme.of(context).textTheme.bodySmall),
-          OutlinedButton.icon(
-            onPressed: _downloadingInvoices ? null : _downloadInvoices,
-            icon: const Icon(Icons.download_for_offline_outlined),
-            label: Text(_downloadingInvoices ? 'Saving invoices…' : 'Download invoice history'),
+          OverflowBar(
+            alignment: MainAxisAlignment.spaceBetween,
+            spacing: 8,
+            overflowSpacing: 4,
+            overflowAlignment: OverflowBarAlignment.end,
+            children: [
+              OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                ),
+                onPressed: _downloadingInvoices ? null : _downloadInvoices,
+                icon: const Icon(Icons.download_for_offline_outlined, size: 18),
+                label: Text(_downloadingInvoices
+                    ? 'Saving invoices…'
+                    : 'Download invoice history'),
+              ),
+              _closeInvoicesButton(),
+            ],
           ),
         ],
       ),
@@ -1756,8 +1781,8 @@ class _DocumentsScreenState extends State<DocumentsScreen>
         : (_selectedStatus == null
               ? tr('all')
               : _localizedStatusLabel(_selectedStatus!));
-    final accent = _estimate
-        ? BriskersColors.estimates : BriskersColors.invoices;
+    final accent = BriskersPageAccent.of(context) ??
+        (_estimate ? BriskersColors.estimates : BriskersColors.invoices);
     final scopedRows = (_rows ?? const <Map<String, dynamic>>[])
         .where((row) => widget.customerId == null ||
             row['customer_id']?.toString() == widget.customerId).toList();
@@ -2033,22 +2058,17 @@ class _DocumentsScreenState extends State<DocumentsScreen>
                   ),
               ],
             ),
-            if (!_estimate && widget.isOwner) ...[
-              if (widget.customerId == null) _invoiceHistorySummary(scopedRows),
-              const SizedBox(height: 10),
-              Align(
-                alignment: Alignment.centerLeft,
-                child: FilledButton.icon(
-                  style: FilledButton.styleFrom(
-                    backgroundColor: BriskersColors.invoices,
-                    foregroundColor: Colors.white,
+            if (!_estimate && widget.isOwner)
+              if (widget.customerId == null)
+                _invoiceHistorySummary(scopedRows)
+              else
+                Padding(
+                  padding: const EdgeInsets.only(top: 10),
+                  child: Align(
+                    alignment: Alignment.centerRight,
+                    child: _closeInvoicesButton(),
                   ),
-                  onPressed: _showCloseInvoices,
-                  icon: const Icon(Icons.lock_outline),
-                  label: const Text('Close invoices'),
                 ),
-              ),
-            ],
             const SizedBox(height: 10),
             Row(
               children: [

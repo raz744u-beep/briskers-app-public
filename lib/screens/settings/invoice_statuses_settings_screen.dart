@@ -1,16 +1,15 @@
 import 'package:flutter/material.dart';
 
 import '../../core/formatters.dart';
+import '../../core/connection_mode.dart';
+import '../../core/module_modal_theme.dart';
 import '../../core/briskers_colors.dart';
 import '../../core/invoice_status_style.dart';
 import '../../services/briskers_api.dart';
 import '../../services/local_invoice_status_styles_cache.dart';
 
 class InvoiceStatusesSettingsScreen extends StatefulWidget {
-  const InvoiceStatusesSettingsScreen({
-    super.key,
-    required this.businessId,
-  });
+  const InvoiceStatusesSettingsScreen({super.key, required this.businessId});
 
   final String businessId;
 
@@ -21,12 +20,12 @@ class InvoiceStatusesSettingsScreen extends StatefulWidget {
 
 class _InvoiceStatusesSettingsScreenState
     extends State<InvoiceStatusesSettingsScreen> {
-  static const _api = BriskersApi();
   final LocalInvoiceStatusStylesCache _localStyles =
       LocalInvoiceStatusStylesCache();
 
   List<Map<String, dynamic>>? _statuses;
   String? _error;
+  bool _canEdit = false;
 
   @override
   void initState() {
@@ -35,30 +34,48 @@ class _InvoiceStatusesSettingsScreenState
   }
 
   Future<void> _load() async {
-    try {
-      final rows = await _api.invoiceStatusStyles(widget.businessId);
-      await _localStyles.save(widget.businessId, rows);
-      if (!mounted) return;
-      setState(() {
-        _statuses = rows;
-        _error = null;
-      });
-    } catch (error) {
-      if (!mounted) return;
-      setState(() {
-        _statuses = const [];
-        _error = error.toString();
-      });
+    final offline = BriskersConnectionModeController.instance.forceOffline;
+    var rows = await _localStyles.load(widget.businessId);
+    var canEdit = false;
+    if (!offline) {
+      try {
+        rows = await _localStyles.refresh(widget.businessId);
+        canEdit = true;
+      } catch (_) {
+        // The last saved list remains usable when refresh fails.
+      }
     }
+    if (!mounted) return;
+    setState(() {
+      _statuses = rows.isEmpty && !canEdit
+          ? [
+              for (final (code, name, icon) in [
+                ('open', 'Open', 'receipt'),
+                ('paid', 'Paid', 'paid'),
+                ('pending_close', 'Ready to Close', 'schedule'),
+                ('closed', 'Closed', 'check'),
+              ])
+                {'code': code, 'name': name, 'icon_key': icon},
+            ]
+          : rows;
+      _canEdit = canEdit;
+      _error = canEdit
+          ? null
+          : rows.isEmpty
+          ? 'Showing default statuses. Connect to load and edit shop settings.'
+          : 'Showing saved statuses. Connect to make changes.';
+    });
   }
 
   Future<void> _edit(Map<String, dynamic> status) async {
-    final changed = await showDialog<bool>(
+    if (!_canEdit || BriskersConnectionModeController.instance.forceOffline) {
+      return;
+    }
+    final changed = await showModuleDialog<bool>(
       context: context,
-      builder: (_) => _InvoiceStatusDialog(
-        businessId: widget.businessId,
-        status: status,
-      ),
+      accent: BriskersColors.invoices,
+      builder: (_) =>
+          _InvoiceStatusDialog(businessId: widget.businessId, status: status),
     );
     if (changed == true) await _load();
   }
@@ -96,9 +113,13 @@ class _InvoiceStatusesSettingsScreenState
                   ..._statuses!.map((status) {
                     final color = invoiceStatusColorFromHex(
                       status['color_hex']?.toString(),
+                      fallback: invoiceStatusDefaultColor(
+                        status['code']?.toString(),
+                      ),
                     );
-                    final icon =
-                        invoiceStatusIcon(status['icon_key']?.toString());
+                    final icon = invoiceStatusIcon(
+                      status['icon_key']?.toString(),
+                    );
                     return Card(
                       child: ListTile(
                         leading: CircleAvatar(
@@ -115,8 +136,10 @@ class _InvoiceStatusesSettingsScreenState
                         subtitle: Text(
                           'Built in • ${status['code']?.toString() ?? ''}',
                         ),
-                        trailing: const Icon(Icons.chevron_right),
-                        onTap: () => _edit(status),
+                        trailing: _canEdit
+                            ? const Icon(Icons.chevron_right)
+                            : null,
+                        onTap: _canEdit ? () => _edit(status) : null,
                       ),
                     );
                   }),
@@ -128,10 +151,7 @@ class _InvoiceStatusesSettingsScreenState
 }
 
 class _InvoiceStatusDialog extends StatefulWidget {
-  const _InvoiceStatusDialog({
-    required this.businessId,
-    required this.status,
-  });
+  const _InvoiceStatusDialog({required this.businessId, required this.status});
 
   final String businessId;
   final Map<String, dynamic> status;
@@ -257,13 +277,10 @@ class _InvoiceStatusDialogState extends State<_InvoiceStatusDialog> {
               runSpacing: 10,
               children: invoiceStatusColorChoices.map((hex) {
                 final itemColor = invoiceStatusColorFromHex(hex);
-                final selected =
-                    hex.toUpperCase() == _colorHex.toUpperCase();
+                final selected = hex.toUpperCase() == _colorHex.toUpperCase();
                 return InkWell(
                   borderRadius: BorderRadius.circular(999),
-                  onTap: _saving
-                      ? null
-                      : () => setState(() => _colorHex = hex),
+                  onTap: _saving ? null : () => setState(() => _colorHex = hex),
                   child: Container(
                     width: 36,
                     height: 36,
@@ -278,11 +295,7 @@ class _InvoiceStatusDialogState extends State<_InvoiceStatusDialog> {
                       ),
                     ),
                     child: selected
-                        ? const Icon(
-                            Icons.check,
-                            color: Colors.white,
-                            size: 20,
-                          )
+                        ? const Icon(Icons.check, color: Colors.white, size: 20)
                         : null,
                   ),
                 );

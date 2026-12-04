@@ -49,6 +49,7 @@ import 'payroll_payment_correction.dart';
 import 'payroll_ui_scope.dart';
 import '../../services/payroll_lan_workflow.dart';
 import '../jobs/job_detail_screen.dart';
+import '../customers/customer_detail_screen.dart';
 import '../settings/employee_edit_screen.dart';
 import '../jobs/job_document_screen.dart';
 import 'payroll_history_panel.dart';
@@ -72,6 +73,7 @@ class OwnerPayrollScreen extends StatefulWidget {
     this.jobId,
     this.invoiceId,
     this.focusLineId,
+    this.defaultMechanicMinutes,
     this.initialTaskId,
     this.invoiceLines = const [],
     this.jobInvoiceLabor = const {},
@@ -95,6 +97,7 @@ class OwnerPayrollScreen extends StatefulWidget {
 
   static const enabled = bool.fromEnvironment('BRISKERS_ENABLE_OWNER_PAYROLL');
 
+  final int? defaultMechanicMinutes;
   final bool reportsOnly;
   final Widget? sharedBottomNavigationBar;
   final String? employeeId;
@@ -623,7 +626,7 @@ class _OwnerPayrollScreenState extends State<OwnerPayrollScreen> with WidgetsBin
     }, verifyPayment: pair);
   }
 
-  Future<void> _assign(String invoiceId, Map<String, dynamic> line, {String? jobId, bool enterHours = false}) async {
+  Future<void> _assign(String invoiceId, Map<String, dynamic> line, {String? jobId, bool enterHours = false, int? initialMinutes}) async {
     final job = jobId ?? widget.jobId;
     if (job == null) return;
     var candidates = <Map<String, dynamic>>[];
@@ -660,7 +663,7 @@ class _OwnerPayrollScreenState extends State<OwnerPayrollScreen> with WidgetsBin
     final rate = employee['rate'] as int? ?? 0;
     int? assignedMinutes;
     if (enterHours) {
-      final value = await showTaskHours(context);
+      final value = await showTaskHours(context, initialMinutes: initialMinutes);
       final hours = double.tryParse(value ?? '');
       if (hours == null || !hours.isFinite || hours < 0 || hours > 10000 || !mounted) {
         return;
@@ -2284,7 +2287,7 @@ class _OwnerPayrollScreenState extends State<OwnerPayrollScreen> with WidgetsBin
         throw StateError('Task no longer available. Return to Tasks and refresh.');
       }
       final job=row['job_id']?.toString();
-      final jobs=job==null?[]:await _db.customSelect('SELECT status,job_number,customer_name,vehicle_label FROM local_jobs WHERE business_id=? AND id=?',variables:[Variable(widget.businessId),Variable(job)]).get();
+      final jobs=job==null?[]:await _db.customSelect('SELECT status,job_number,customer_id,customer_name,vehicle_label FROM local_jobs WHERE business_id=? AND id=?',variables:[Variable(widget.businessId),Variable(job)]).get();
       // Payroll is employee-scoped; the existing Task Details must still show
       // every saved mechanic allocation of this exact task.
       final allocations=general?<Map<String,dynamic>>[]:widget.employeeId==null
@@ -2306,10 +2309,11 @@ class _OwnerPayrollScreenState extends State<OwnerPayrollScreen> with WidgetsBin
                 .toList(),
           },
       ];
-      return (task:{...row,if(allocations.isNotEmpty)'status':allocations.every((r)=>r['state']=='Done')?'done':allocations.any((r)=>r['state']!='Open')?'in_progress':'planned',if(jobs.isNotEmpty)...{'job_status':jobs.first.data['status'],'job_number':jobs.first.data['job_number'],'customer_name':jobs.first.data['customer_name'],'vehicle_label':jobs.first.data['vehicle_label']}},allocations: detailed,
+      return (task:{...row,if(allocations.isNotEmpty)'status':allocations.every((r)=>r['state']=='Done')?'done':allocations.any((r)=>r['state']!='Open')?'in_progress':'planned',if(jobs.isNotEmpty)...{'job_status':jobs.first.data['status'],'job_number':jobs.first.data['job_number'],'customer_id':jobs.first.data['customer_id'],'customer_name':jobs.first.data['customer_name'],'vehicle_label':jobs.first.data['vehicle_label']}},allocations: detailed,
       );
     }
     final data = await snapshot();
+    final customerId = data.task['customer_id']?.toString().trim();
     return ApprovedTaskDetails(
       initialTask:data.task,allocations:data.allocations,general:general,employeeName:_employeeLabel,reload:snapshot,
       sharedBottomNavigationBar: widget.sharedBottomNavigationBar,
@@ -2324,6 +2328,17 @@ class _OwnerPayrollScreenState extends State<OwnerPayrollScreen> with WidgetsBin
         if(_error!=null)throw StateError(_error!);
       },
       onJob:data.task['job_id']==null?null:()=>_openRecordedWork(data.task['job_id'] as String,invoice:false),
+      onCustomer: customerId == null || customerId.isEmpty ? null : () {
+        if (!mounted || !_canView) return;
+        Navigator.of(context).push<void>(MaterialPageRoute(
+          builder: (_) => CustomerDetailScreen(
+            businessId: widget.businessId,
+            customerId: customerId,
+            roleCode: 'owner',
+            sharedBottomNavigationBar: widget.sharedBottomNavigationBar,
+          ),
+        ));
+      },
       onInvoice:data.task['invoice_id']==null?null:()=>_openRecordedWork(data.task['invoice_id'] as String,invoice:true),
     );
   }
@@ -2688,6 +2703,10 @@ class _OwnerPayrollScreenState extends State<OwnerPayrollScreen> with WidgetsBin
       r['invoice_id']==widget.invoiceId && r['source_line_id']==widget.focusLineId,).firstOrNull;
     final rows = _work.where((r)=>r['job_id']==widget.jobId && r['invoice_id']==widget.invoiceId &&
       r['source_line_id']==widget.focusLineId,).toList();
+    final payrollDefault = widget.defaultMechanicMinutes;
+    final canAssign = source != null
+        ? source['source_active'] != 0
+        : payrollDefault != null && !_loadingLocal && _canView;
     return Scaffold(bottomNavigationBar: widget.sharedBottomNavigationBar,
       backgroundColor: taskCanvas,
       appBar: const ApprovedTasksHeader(title: 'Labor Assignments'),
@@ -2726,19 +2745,23 @@ class _OwnerPayrollScreenState extends State<OwnerPayrollScreen> with WidgetsBin
               style: TextButton.styleFrom(foregroundColor: BriskersColors.destructive),
               child:Text('Remove ${_employeeLabel(row['employee_id'] as String)}',),),),
         ],
-        if(source!=null && source['source_active']!=0)
+        if(canAssign && widget.invoiceId != null)
           FilledButton.icon(style: FilledButton.styleFrom(
             backgroundColor: BriskersColors.confirm, foregroundColor: Colors.white,
             padding: const EdgeInsets.symmetric(vertical: 14)),onPressed:_busy?null:()=>_assign(widget.invoiceId!,{
-            'id':widget.focusLineId,'description':source['description'],}),
+            'id':widget.focusLineId,'description':source?['description'],
+            }, enterHours: payrollDefault != null,
+            initialMinutes: rows.isEmpty ? payrollDefault : null),
             icon:const Icon(Icons.person_add_alt_1),label:const Text('Add mechanic'),),
-        if(!_loadingLocal && source==null) const Text('No saved invoice labor is available for this line.'),
+        if(!_loadingLocal && source==null && payrollDefault==null)
+          const Text('No saved invoice labor is available for this line.'),
       ],),),);
   }
 
   Widget _overview() => Scaffold(
     bottomNavigationBar: widget.sharedBottomNavigationBar,
-    appBar: AppBar(title: const Text('Payroll')),
+    appBar: AppBar(title: Text('Payroll',
+      style: TextStyle(color: BriskersPageAccent.of(context)))),
     body: Column(children: [
       if(!_canView)const Text('Sign in as Owner to view payroll.'),
       if (_busy || _loadingLocal || _backfillActive) const LinearProgressIndicator(),

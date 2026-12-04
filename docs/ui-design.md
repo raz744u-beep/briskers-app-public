@@ -11,6 +11,8 @@ Use the approved screen for the workflow you are changing as the reference. Use 
 
 ## Lists and navigation
 
+- Use the destination color from Settings → Navigation for its dock icon, label, page accents and primary New action. Default to burnt orange for Customers and blue for Schedule. Keep status and destructive colors semantic.
+
 - Jobs, Tasks and Invoices use compact white cards with a colored left border, a bold reference, vehicle, single-line summary, a compact details row and the appropriate status badge. Reuse the approved cards and status styles.
 - Preserve persistent bottom navigation and the single floating New action where those are part of the approved screen. Use existing curved tabs and semantic tab colors where that pattern is approved.
 - The conspicuous amber website-request banner is an approved alert treatment. Keep it specific to that alert and use the module colors for the forms it opens.

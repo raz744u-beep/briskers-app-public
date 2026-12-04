@@ -70,6 +70,7 @@ import '../../services/email_draft_templates.dart';
 import '../../services/catalog_sync_service.dart';
 import '../settings/catalog_settings_screen.dart';
 import '../../services/local_catalog_repository.dart';
+import '../../services/local_invoice_task_store.dart';
 import '../../widgets/invoice_item_picker.dart';
 import '../../services/local_item_categories_cache.dart';
 import '../../services/local_document_detail_cache.dart';
@@ -252,6 +253,8 @@ class _JobDocumentScreenState extends State<JobDocumentScreen>
   String get _navigationRoleCode => documentNavigationRole(
       roleCode: widget.roleCode, isOwner: widget.isOwner);
   final _localCatalog = LocalCatalogRepository();
+  Map<String, int> _catalogLaborDefaults = const {};
+  Set<String> _savedPayrollLines = const {};
   final LocalDocumentDetailCache _detailCache =
       const LocalDocumentDetailCache();
   final LocalDocumentRepository _localDocuments =
@@ -659,6 +662,18 @@ class _JobDocumentScreenState extends State<JobDocumentScreen>
         localDatabase, widget.businessId, widget.documentId)) {
       if (mounted && generation == _loadGeneration) _blockRetiredDocument();
       return;
+    }
+    if (OwnerPayrollScreen.enabled && widget.isOwner) {
+      try {
+        final defaults = await _localCatalog.laborDefaults(widget.businessId);
+        final savedLines = await LocalInvoiceTaskStore(localDatabase)
+            .activeLines(widget.businessId, widget.documentId);
+        if (!mounted || generation != _loadGeneration) return;
+        _catalogLaborDefaults = defaults;
+        _savedPayrollLines = savedLines;
+      } catch (error) {
+        debugPrint('Could not read catalog mechanic hours: $error');
+      }
     }
     final loadWatch = Stopwatch()..start();
     final forceOffline = localOnly ||
@@ -2238,6 +2253,7 @@ class _JobDocumentScreenState extends State<JobDocumentScreen>
           category: created['category']?.toString(),
           barcode: created['barcode']?.toString(),
           active: created['active'] == true,
+          defaultMechanicMinutes: created['default_mechanic_minutes'] as int?,
         );
         // Local catalog creates have provisional non-UUID IDs. Add the item
         // as a normal invoice line without passing the provisional ID to
@@ -6042,6 +6058,13 @@ class _JobDocumentScreenState extends State<JobDocumentScreen>
         .length;
 
     Widget buildLine(Map<String, dynamic> line) {
+        final invoiceLabor = isInvoiceLaborLine(line);
+        final defaultMechanicMinutes = invoiceLabor
+            ? null : _catalogLaborDefaults[line['item_id']?.toString()];
+        final showAssignments = OwnerPayrollScreen.enabled && widget.isOwner &&
+            !_estimate && (invoiceLabor || _savedPayrollLines.contains(line['id']) ||
+                defaultMechanicMinutes != null) &&
+            line['id'] is String && _detail?['job_id'] is String;
         final description =
             line['description']?.toString().trim() ?? '';
         final amount = _lineNetAmount(line);
@@ -6078,18 +6101,16 @@ class _JobDocumentScreenState extends State<JobDocumentScreen>
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                if (OwnerPayrollScreen.enabled && widget.isOwner &&
-                    !_estimate && isInvoiceLaborLine(line) &&
-                    line['id'] is String && _detail?['job_id'] is String)
+                if (showAssignments)
                   Row(
                     crossAxisAlignment: CrossAxisAlignment.center,
                     children: [
-                      Text(line['name']?.toString() ?? '',
+                      Flexible(child: Text(line['name']?.toString() ?? '',
                         style: const TextStyle(
                           fontSize: 16,
                           fontWeight: FontWeight.w800,
                           color: Color(0xFF0D1528),
-                        )),
+                        ))),
                       const SizedBox(width: 10),
                       Expanded(child: Align(
                         alignment: Alignment.centerRight,
@@ -6098,6 +6119,7 @@ class _JobDocumentScreenState extends State<JobDocumentScreen>
                           job: _detail!['job_id'] as String,
                           invoice: widget.documentId,
                           line: line['id'] as String,
+                          defaultMechanicMinutes: defaultMechanicMinutes,
                           revision: _loadGeneration,
                           onChanged: () => unawaited(_load()),
                         ),
@@ -6111,11 +6133,7 @@ class _JobDocumentScreenState extends State<JobDocumentScreen>
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          if (!(OwnerPayrollScreen.enabled &&
-                              widget.isOwner && !_estimate &&
-                              isInvoiceLaborLine(line) &&
-                              line['id'] is String &&
-                              _detail?['job_id'] is String))
+                          if (!showAssignments)
                             Text(
                               line['name']?.toString() ?? '',
                               style: const TextStyle(

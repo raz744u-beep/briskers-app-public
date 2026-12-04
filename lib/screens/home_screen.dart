@@ -55,6 +55,8 @@ class HomeScreen extends StatefulWidget {
     required this.roleCode,
     required this.jobsCount,
     this.appointmentsCount = 0,
+    this.websiteAppointmentCount = 0,
+    this.onWebsiteAppointmentsTap,
     this.customersNewCount = 0,
     this.estimatesOpenCount = 0,
     this.invoicesOpenCount = 0,
@@ -72,6 +74,8 @@ class HomeScreen extends StatefulWidget {
   final String roleCode;
   final int jobsCount;
   final int appointmentsCount;
+  final int websiteAppointmentCount;
+  final VoidCallback? onWebsiteAppointmentsTap;
   final int customersNewCount;
   final int estimatesOpenCount;
   final int invoicesOpenCount;
@@ -1446,7 +1450,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                         const SizedBox(height: 8),
                         Text(
                           '${_greeting()}, Raz',
-                          style: const TextStyle(
+                          style: TextStyle(
+                            color: BriskersPageAccent.of(context),
                             fontSize: 24,
                             fontWeight: FontWeight.w800,
                           ),
@@ -1521,15 +1526,16 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             const SizedBox(height: 8),
             _NeedsAttentionPanel(
               appointmentRequests:
-                  _attentionCount('appointment_requests'),
+                  _attentionCount('appointment_requests') + widget.websiteAppointmentCount,
               pendingCloseInvoices:
                   _attentionCount('pending_close_invoices'),
               unassignedJobs:
                   _attentionCount('unassigned_jobs'),
               unreadMessages:
                   _attentionCount('unread_messages'),
-              onAppointmentRequests: () =>
-                  _showAttentionCategory('appointment_requests'),
+              onAppointmentRequests: widget.websiteAppointmentCount > 0
+                  ? widget.onWebsiteAppointmentsTap ?? () => _showAttentionCategory('appointment_requests')
+                  : () => _showAttentionCategory('appointment_requests'),
               onPendingCloseInvoices: () =>
                   _showAttentionCategory('pending_close_invoices'),
               onUnassignedJobs: () =>

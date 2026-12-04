@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:briskers_app/core/connection_mode.dart';
 import 'package:briskers_app/local/briskers_local_database.dart';
 import 'package:briskers_app/services/local_document_detail_cache.dart';
+import 'package:briskers_app/services/local_catalog_repository.dart';
 import 'package:briskers_app/services/local_owner_authorization.dart';
 import 'package:briskers_app/services/local_payroll_repository.dart';
 import 'package:briskers_app/services/payroll_lan_identity.dart';
@@ -24,6 +25,52 @@ class _NoInternet extends HttpOverrides {
   @override HttpClient createHttpClient(SecurityContext? context) => throw StateError('Assignments must work offline');
 }
 void main() {
+  test('Catalog labor inherits Main Mechanic, preserves overrides and leaves invoice intact', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    SharedPreferences.setMockInitialValues({});
+    final db = BriskersLocalDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+    final payroll = LocalPayrollRepository(db, business: 'shop', owner: true);
+    final catalog = LocalCatalogRepository(database: db);
+    final documents = LocalDocumentDetailCache(database: db);
+    final detail = <String, dynamic>{
+      'id': 'flat-invoice', 'kind': 'invoice', 'job_id': 'flat-job', 'total': 175,
+      'lines': [
+        {'id': 'oil', 'item_id': 'oil-change', 'name': 'Oil Change',
+          'line_kind': 'item', 'quantity': 1, 'unit_price': 175},
+      ],
+    };
+    await payroll.prepare();
+    await db.customStatement(
+      "INSERT INTO local_jobs(id,business_id,access_scope,title,customer_name,status,job_number) "
+      "VALUES('flat-job','shop','owner','Oil Change','Test Customer','open','J-90')");
+    await db.customStatement(
+      "INSERT INTO local_documents(document_date,id,business_id,job_id,kind,document_number) "
+      "VALUES('2026-12-03','flat-invoice','shop','flat-job','invoice','6400')");
+    await catalog.saveLaborDefault('shop', 'oil-change', 75);
+    await documents.save('shop', 'flat-invoice', detail);
+    expect(await payroll.work(), isEmpty);
+
+    await payroll.setMainMechanic('flat-job', 'kam', 'Kam');
+    final inherited = (await payroll.work()).single;
+    expect(inherited['employee_id'], 'kam');
+    expect(inherited['estimated_minutes'], 75);
+    await payroll.setMainMechanic('flat-job', 'chris', 'Chris');
+    final reassigned = (await payroll.work()).singleWhere(
+      (row) => row['employee_id'] == 'chris',
+    );
+    expect(reassigned['estimated_minutes'], 75);
+    await payroll.setEstimatedMinutes(reassigned['task_id'] as String, 'chris', 60);
+    await catalog.saveLaborDefault('shop', 'oil-change', 0);
+    await documents.save('shop', 'flat-invoice', detail);
+
+    final saved = (await payroll.work()).singleWhere(
+      (row) => row['employee_id'] == 'chris',
+    );
+    expect(saved['estimated_minutes'], 60);
+    expect(await documents.load('shop', 'flat-invoice'), detail);
+  });
+
   testWidgets('Labor Task assigns existing Oil Change through mechanic and hours UI offline', (tester) async {
     SharedPreferences.setMockInitialValues({'briskers_job_employees_shop':jsonEncode([{'id':'kam','name':'Kam','nickname':'Kam','position':'Mechanic'}])});
     FlutterSecureStorage.setMockInitialValues({});

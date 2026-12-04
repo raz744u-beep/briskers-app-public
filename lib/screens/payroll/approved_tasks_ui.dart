@@ -37,17 +37,25 @@ class ApprovedTasksHeader extends StatelessWidget
     super.key,
     required this.title,
     this.subtitle,
+    this.onTitleTap,
+    this.onSubtitleTap,
     this.actions,
   });
   final String title;
   final String? subtitle;
+  final VoidCallback? onTitleTap, onSubtitleTap;
   final List<Widget>? actions;
   @override
   Size get preferredSize => const Size.fromHeight(82);
   @override
   Widget build(BuildContext context) => Container(
-    decoration: const BoxDecoration(
-      gradient: LinearGradient(colors: [Color(0xFF00182E), Color(0xFF06325A)]),
+    decoration: BoxDecoration(
+      gradient: LinearGradient(
+        colors: [
+          const Color(0xFF00182E),
+          BriskersPageAccent.of(context) ?? const Color(0xFF06325A),
+        ],
+      ),
     ),
     child: SafeArea(
       bottom: false,
@@ -109,12 +117,10 @@ class ApprovedTasksHeader extends StatelessWidget
                   mainAxisAlignment: MainAxisAlignment.center,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
+                    _label(
                       title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: Colors.white,
+                      onTitleTap,
+                      TextStyle(
                         fontSize: title == 'Employee Profile'
                             ? 18
                             : subtitle == null
@@ -124,12 +130,10 @@ class ApprovedTasksHeader extends StatelessWidget
                       ),
                     ),
                     if (subtitle != null)
-                      Text(
+                      _label(
                         subtitle!,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          color: Colors.white,
+                        onSubtitleTap,
+                        const TextStyle(
                           fontSize: 14,
                           fontWeight: FontWeight.w500,
                         ),
@@ -144,6 +148,30 @@ class ApprovedTasksHeader extends StatelessWidget
       ),
     ),
   );
+
+  Widget _label(String value, VoidCallback? onTap, TextStyle style) {
+    final label = Text(
+      value,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: style.copyWith(
+        color: Colors.white,
+        decoration: onTap == null ? null : TextDecoration.underline,
+        decorationColor: Colors.white,
+      ),
+    );
+    if (onTap == null) return label;
+    return Material(
+      type: MaterialType.transparency,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 3),
+          child: label,
+        ),
+      ),
+    );
+  }
 }
 
 class _HeaderWave extends CustomPainter {

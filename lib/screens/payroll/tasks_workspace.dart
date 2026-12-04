@@ -559,7 +559,7 @@ class _TasksWorkspaceState extends State<TasksWorkspace> {
                 style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
               ),
               style: TextButton.styleFrom(
-                foregroundColor: const Color(0xFF00277F),
+                foregroundColor: BriskersPageAccent.of(context) ?? const Color(0xFF00277F),
               ),
             ),
         ],
