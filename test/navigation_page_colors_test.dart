@@ -81,6 +81,7 @@ void main() {
       ),
     );
     expect(tester.widget<Text>(find.text('Customers')).style?.color, accent);
+    expect(find.text('Name, phone, VIN, or plate'), findsOneWidget);
     expect(
       tester
           .widget<FloatingActionButton>(find.byType(FloatingActionButton))

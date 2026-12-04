@@ -28,16 +28,16 @@ void main() {
         'business-1',
         'Jane Customer',
         'jane@example.com',
-        '5045550100',
+        '(504) 555-0100',
         'jane@example.com',
-        '5045550100',
+        '504.555.0101',
         jsonEncode({'city': 'Gretna'}),
         'Call before work',
         jsonEncode([
           {
             'kind': 'phone',
             'label': 'Mobile',
-            'value': '5045550100',
+            'value': '504-555-0102',
             'primary': true,
           },
         ]),
@@ -60,7 +60,7 @@ void main() {
         'BMW',
         'X5',
         'TESTVIN',
-        'ABC123',
+        'ABC-123',
         'LA',
         50000,
         'Black',
@@ -88,6 +88,23 @@ void main() {
     expect(customers.single['display_name'], 'Jane Customer');
     expect(customers.single['vehicle_count'], 1);
     expect(customers.single['problem_flag'], true);
+
+    for (final query in [
+      'jane@example.com',
+      '+1 (504) 555-0100',
+      '5045550101',
+      '5550102',
+      'testvin',
+      'abc 123',
+    ]) {
+      final matches = await repository.searchDirectory('business-1', search: query);
+      expect(matches.single['id'], 'customer-1', reason: query);
+      expect(await repository.searchDirectory('other-shop', search: query), isEmpty);
+    }
+    expect(
+      await repository.searchDirectory('business-1', search: 'nonexistent'),
+      isEmpty,
+    );
 
     final detail = await repository.customerDetail(
       'business-1',

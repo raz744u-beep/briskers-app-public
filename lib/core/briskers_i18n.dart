@@ -538,6 +538,7 @@ const Map<String, Map<String, String>> _translations = {
         'Showing saved appointments • check-in can be queued offline',
     'noAppointments': 'No appointments in this view.',
     'searchCustomers': 'Search customers',
+    'searchCustomerDirectory': 'Name, phone, VIN, or plate',
     'savedCustomersOffline':
         'Showing saved customers • editing requires a connection',
     'cars': 'cars',
@@ -1097,6 +1098,7 @@ const Map<String, Map<String, String>> _translations = {
         'Mostrando citas guardadas • el registro puede quedar en cola sin conexión',
     'noAppointments': 'No hay citas en esta vista.',
     'searchCustomers': 'Buscar clientes',
+    'searchCustomerDirectory': 'Nombre, teléfono, VIN o placa',
     'savedCustomersOffline':
         'Mostrando clientes guardados • editar requiere conexión',
     'cars': 'vehículos',

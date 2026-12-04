@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:drift/drift.dart';
 
+import '../core/formatters.dart';
 import '../local/briskers_local_database.dart';
 import '../local/local_database_provider.dart';
 
@@ -11,6 +12,13 @@ class LocalCustomerRepository {
   }) : _database = database ?? localDatabase;
 
   final BriskersLocalDatabase _database;
+
+  static String _withoutSeparators(String column, String separators) {
+    return separators.split('').fold(
+      "lower(COALESCE($column, ''))",
+      (sql, separator) => "replace($sql, '$separator', '')",
+    );
+  }
 
   Future<bool> hasBootstrap(String businessId) async {
     final rows = await _database.customSelect(
@@ -80,11 +88,42 @@ class LocalCustomerRepository {
     String businessId, {
     String? search,
     int? limit,
+  }) => _customers(businessId, search: search, limit: limit);
+
+  Future<List<Map<String, dynamic>>> searchDirectory(
+    String businessId, {
+    String? search,
+  }) => _customers(
+    businessId,
+    search: search,
+    includeContactAndVehicleSearch: true,
+  );
+
+  Future<List<Map<String, dynamic>>> _customers(
+    String businessId, {
+    String? search,
+    int? limit,
+    bool includeContactAndVehicleSearch = false,
   }) async {
     if (limit != null && (limit < 1 || limit > 1000)) {
       throw ArgumentError.value(limit, 'limit');
     }
     final query = search?.trim() ?? '';
+    final pattern = '%${query.toLowerCase()}%';
+    final phoneDigits = includeContactAndVehicleSearch &&
+            RegExp(r'^[0-9+(). -]+$').hasMatch(query)
+        ? digitsOnly(query)
+        : '';
+    final phoneNumber = phoneDigits.length == 11 && phoneDigits.startsWith('1')
+        ? phoneDigits.substring(1)
+        : phoneDigits;
+    final phonePattern = phoneNumber.isEmpty ? null : '%$phoneNumber%';
+    final vehicleId = query.toLowerCase().replaceAll(RegExp(r'[ -]'), '');
+    final vehiclePattern = includeContactAndVehicleSearch &&
+            RegExp(r'^[a-z0-9]+$').hasMatch(vehicleId)
+        ? '%$vehicleId%'
+        : null;
+    const phoneSeparators = ' +().-';
     final limitSql = limit == null ? '' : 'LIMIT ?';
     final rows = await _database.customSelect(
       query.isEmpty
@@ -113,7 +152,30 @@ class LocalCustomerRepository {
             WHERE c.business_id = ?
               AND (lower(c.display_name) LIKE ?
                    OR lower(COALESCE(c.list_phone, c.phone, '')) LIKE ?
-                   OR lower(COALESCE(c.list_email, c.email, '')) LIKE ?)
+                   OR lower(COALESCE(c.list_email, c.email, '')) LIKE ?
+                   ${phonePattern == null ? '' : '''
+                   OR ${_withoutSeparators('c.list_phone', phoneSeparators)} LIKE ?
+                   OR ${_withoutSeparators('c.phone', phoneSeparators)} LIKE ?
+                   OR EXISTS (
+                     SELECT 1
+                     FROM json_each(CASE WHEN json_valid(c.contacts_json)
+                                         THEN c.contacts_json ELSE '[]' END) contact
+                     WHERE contact.type = 'object'
+                       AND contact.value ->> 'kind' = 'phone'
+                       AND ${_withoutSeparators("(contact.value ->> 'value')", phoneSeparators)} LIKE ?
+                   )
+                   '''}
+                   ${vehiclePattern == null ? '' : '''
+                   OR EXISTS (
+                     SELECT 1
+                     FROM local_customer_vehicles cv
+                     JOIN local_vehicles v
+                       ON v.business_id = cv.business_id AND v.id = cv.vehicle_id
+                     WHERE cv.business_id = c.business_id AND cv.customer_id = c.id
+                       AND (${_withoutSeparators('v.vin', ' -')} LIKE ?
+                            OR ${_withoutSeparators('v.license_plate', ' -')} LIKE ?)
+                   )
+                   '''})
             ORDER BY lower(c.display_name), c.id
             $limitSql
             ''',
@@ -121,9 +183,18 @@ class LocalCustomerRepository {
           ? [Variable<String>(businessId), if (limit != null) Variable<int>(limit)]
           : [
               Variable<String>(businessId),
-              Variable<String>('%${query.toLowerCase()}%'),
-              Variable<String>('%${query.toLowerCase()}%'),
-              Variable<String>('%${query.toLowerCase()}%'),
+              Variable<String>(pattern),
+              Variable<String>(pattern),
+              Variable<String>(pattern),
+              if (phonePattern != null) ...[
+                Variable<String>(phonePattern),
+                Variable<String>(phonePattern),
+                Variable<String>(phonePattern),
+              ],
+              if (vehiclePattern != null) ...[
+                Variable<String>(vehiclePattern),
+                Variable<String>(vehiclePattern),
+              ],
               if (limit != null) Variable<int>(limit),
             ],
     ).get();

@@ -91,7 +91,7 @@ class _CustomersScreenState extends State<CustomersScreen> {
       try {
         // Paint available saved customer rows before waiting for the total or
         // bootstrap bookkeeping. A slow count must not block the first frame.
-        final rows = await _localCustomers.customers(
+        final rows = await _localCustomers.searchDirectory(
           widget.businessId,
           search: query.isEmpty ? null : query,
         );
@@ -147,7 +147,7 @@ class _CustomersScreenState extends State<CustomersScreen> {
       final bootstrapped =
           await _localCustomers.hasBootstrap(widget.businessId);
       final results = await Future.wait<dynamic>([
-        _localCustomers.customers(
+        _localCustomers.searchDirectory(
           widget.businessId,
           search: query.isEmpty ? null : query,
         ),
@@ -227,7 +227,7 @@ class _CustomersScreenState extends State<CustomersScreen> {
               widget.businessId,
               search: query.isEmpty ? null : query,
             )
-          : await _localCustomers.customers(
+          : await _localCustomers.searchDirectory(
               widget.businessId,
               search: query.isEmpty ? null : query,
             );
@@ -252,8 +252,14 @@ class _CustomersScreenState extends State<CustomersScreen> {
             return;
           }
           setState(() {
-            _rows = authorized;
-            _showingLocal = false;
+            final matches = {
+              for (final row in authorized) row['id']: row,
+              for (final row in rows) row['id']: row,
+            }.values.toList();
+            matches.sort((a, b) => '${a['display_name']}'.toLowerCase()
+                .compareTo('${b['display_name']}'.toLowerCase()));
+            _rows = matches;
+            _showingLocal = authorized.isEmpty;
             _error = null;
           });
         } catch (_) {
@@ -355,7 +361,11 @@ class _CustomersScreenState extends State<CustomersScreen> {
                     controller: _search,
                     focusNode: _searchFocus,
                     onTapOutside: (_) => _searchFocus.unfocus(),
-                    hintText: tr('searchCustomers'),
+                    hintText: tr(
+                      BriskersConnectionModeController.instance.forceOnline
+                          ? 'searchCustomers'
+                          : 'searchCustomerDirectory',
+                    ),
                     leading: Icon(Icons.search, color: accent),
                     trailing: [
                       if (_search.text.isNotEmpty)
