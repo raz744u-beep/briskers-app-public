@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import '../../core/briskers_colors.dart';
 import '../../core/owner_report_models.dart';
+import '../../widgets/briskers_dialog.dart';
 import '../jobs/job_document_screen.dart';
 import '../payroll/approved_tasks_ui.dart';
 
@@ -14,6 +15,7 @@ class OwnerReportTransactionsScreen extends StatefulWidget {
     required this.period,
     this.initialBasis = ReportTransactionBasis.invoices,
     this.initialReviewOnly = false,
+    this.onPeriodChanged,
     this.reload,
     this.sharedBottomNavigationBar,
   });
@@ -23,6 +25,7 @@ class OwnerReportTransactionsScreen extends StatefulWidget {
   final ReportPeriod period;
   final ReportTransactionBasis initialBasis;
   final bool initialReviewOnly;
+  final Future<void> Function(ReportPeriod)? onPeriodChanged;
   final Future<OwnerReportData> Function()? reload;
   final Widget? sharedBottomNavigationBar;
   @override
@@ -34,6 +37,7 @@ class _OwnerReportTransactionsScreenState
     extends State<OwnerReportTransactionsScreen> {
   late OwnerReportData _data;
   late ReportTransactionBasis _basis;
+  late ReportPeriod _period;
   late bool _reviewOnly;
   bool _loading = false;
   String? _error;
@@ -45,7 +49,35 @@ class _OwnerReportTransactionsScreenState
     super.initState();
     _data = widget.data;
     _basis = widget.initialBasis;
+    _period = widget.period;
     _reviewOnly = widget.initialReviewOnly;
+  }
+
+  Future<void> _choosePeriod() async {
+    final choice = await showDialog<String>(
+      context: context,
+      builder: (context) => BriskersDialog(
+        title: 'Report period',
+        content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
+          for (final option in ReportPeriod.registerPresets.entries)
+            ListTile(
+              key: ValueKey('register-period-${option.key}'),
+              title: Text(option.value),
+              selected: _period.preset == option.key,
+              onTap: () => Navigator.pop(context, option.key),
+            ),
+        ])),
+        actions: [OutlinedButton(
+          style: BriskersDialog.cancelStyle,
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        )],
+      ),
+    );
+    if (!mounted || choice == null) return;
+    final period = ReportPeriod.preset(choice, DateTime.now());
+    setState(() => _period = period);
+    await widget.onPeriodChanged?.call(period);
   }
 
   Future<void> _refresh() async {
@@ -204,13 +236,13 @@ class _OwnerReportTransactionsScreenState
         body: Center(child: Text('Owner access is required.')),
       );
     }
-    final report = OwnerReportPeriod(_data, widget.period, _basis);
+    final report = OwnerReportPeriod(_data, _period, _basis);
     final payments = _basis == ReportTransactionBasis.payments;
     final reviewEntries = payments ? report.paymentsNeedingReview : const <ReportPeriodEntry>[];
     final entries = payments && _reviewOnly ? reviewEntries : report.entries;
     final paidCount = report.paidInvoices.length;
     final range =
-        '${DateFormat('MMM d').format(widget.period.start)} – ${DateFormat('MMM d, yyyy').format(widget.period.end)}';
+        '${DateFormat('MMM d').format(_period.start)} – ${DateFormat('MMM d, yyyy').format(_period.end)}';
     return Scaffold(
       backgroundColor: taskCanvas,
       appBar: ApprovedTasksHeader(
@@ -300,13 +332,22 @@ class _OwnerReportTransactionsScreenState
           ),
           Padding(
             padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child: OutlinedButton.icon(
-                onPressed: () => _showTotals(report),
-                icon: const Icon(Icons.summarize_outlined),
-                label: const Text('View totals'),
-              ),
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              children: [
+                OutlinedButton.icon(
+                  key: const ValueKey('register-period-picker'),
+                  onPressed: _choosePeriod,
+                  icon: const Icon(Icons.date_range_outlined),
+                  label: Text(ReportPeriod.registerPresets[_period.preset] ?? 'Date range'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: () => _showTotals(report),
+                  icon: const Icon(Icons.summarize_outlined),
+                  label: const Text('View totals'),
+                ),
+              ],
             ),
           ),
           if (payments && _reviewOnly)
@@ -334,7 +375,7 @@ class _OwnerReportTransactionsScreenState
             child: SizedBox(width: 910, child: Column(children: [
               _registerRow(['Date', 'Invoice', 'Customer', 'Status', payments ? 'Received' : 'Amount', 'Paid', 'Balance'], header: true),
               Expanded(child: ListView.builder(
-                key: ValueKey('period-transaction-list-${_basis.name}'),
+                key: ValueKey('period-transaction-list-${_basis.name}-${_period.start}-${_period.end}'),
                 itemCount: entries.length,
                 itemBuilder: (context, index) {
                   final entry = entries[index];

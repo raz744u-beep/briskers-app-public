@@ -72,6 +72,28 @@ List<ReportRow> merge(
 );
 
 void main() {
+  test('register month presets include this month and cross year boundaries', () {
+    final now = DateTime(2026, 2, 14, 13);
+    final three = ReportPeriod.preset('last3Months', now);
+    final six = ReportPeriod.preset('last6Months', now);
+    expect(three.start, DateTime(2025, 12, 1));
+    expect(six.start, DateTime(2025, 9, 1));
+    expect(three.end, DateTime(2026, 2, 14));
+    expect(six.end, three.end);
+
+    final report = OwnerReportPeriod(
+      data([], [
+        cash('earlier', amount: 25, date: '2025-11-30'),
+        cash('included', amount: 50, date: '2025-12-01'),
+        cash('future', amount: 100, date: '2026-02-15'),
+      ]),
+      three,
+      ReportTransactionBasis.payments,
+    );
+    expect(report.entries.map((entry) => entry.row['id']), ['included']);
+    expect(report.totals.gross, 5000);
+  });
+
   test('verified income excludes flagged and unbucketed payments', () {
     final records = data([], [
       {...cash('confirmed', amount: 110),

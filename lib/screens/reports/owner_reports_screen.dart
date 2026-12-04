@@ -126,14 +126,15 @@ class _OwnerReportsScreenState extends State<OwnerReportsScreen>
   void _notice(String text) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
   Future<void> _choosePeriod() async {
     final choice = await showDialog<String>(context: context, builder: (context) => BriskersDialog(
-      title: 'Report period', content: Column(mainAxisSize: MainAxisSize.min, children: [
+      title: 'Report period', content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
         for (final entry in const {'thisMonth':'This Month','lastMonth':'Last Month','30days':'Last 30 Days',
-          '60days':'Last 60 Days','90days':'Last 90 Days','thisYear':'This Year','custom':'Custom Dates'}.entries)
+          '60days':'Last 60 Days','90days':'Last 90 Days','last3Months':'Last 3 Months',
+          'last6Months':'Last 6 Months','thisYear':'This Year','custom':'Custom Dates'}.entries)
           ListTile(key: ValueKey('report-period-${entry.key}'), selected: _period.preset == entry.key,
             selectedTileColor: const Color(0xFFDCEBFE), title: Text(entry.value),
             trailing: _period.preset == entry.key ? const Icon(Icons.check, color: BriskersColors.tabBlue) : null,
             onTap: () => Navigator.pop(context, entry.key)),
-      ]), actions: [OutlinedButton(style: BriskersDialog.cancelStyle,
+      ])), actions: [OutlinedButton(style: BriskersDialog.cancelStyle,
         onPressed: () => Navigator.pop(context), child: const Text('Cancel'))]));
     if (choice == null || !mounted) return;
     if (choice != 'custom') { await _setPeriod(ReportPeriod.preset(choice, DateTime.now())); return; }
@@ -311,7 +312,7 @@ class _OwnerReportsScreenState extends State<OwnerReportsScreen>
   Future<void> _periodTransactions(ReportTransactionBasis basis, {bool reviewOnly = false}) async {
     final data=_data;if(data==null)return;
     await _open(OwnerReportTransactionsScreen(businessId:widget.businessId,isOwner:widget.isOwner,data:data,period:_period,
-      initialBasis:basis,initialReviewOnly:reviewOnly,sharedBottomNavigationBar:widget.sharedBottomNavigationBar,
+      initialBasis:basis,initialReviewOnly:reviewOnly,onPeriodChanged:_setPeriod,sharedBottomNavigationBar:widget.sharedBottomNavigationBar,
       reload:()=>_repository.load(widget.businessId,isOwner:widget.isOwner)));
   }
 
@@ -542,7 +543,7 @@ class _OwnerReportsScreenState extends State<OwnerReportsScreen>
   @override
   Widget build(BuildContext context) {
     if (!widget.isOwner) return const Scaffold(body: Center(child: Text('Owner access is required.')));
-    final label = switch (_period.preset) {'thisMonth' => 'This Month', 'lastMonth' => 'Last Month', '30days' => 'Last 30 Days',
+    final label = ReportPeriod.registerPresets[_period.preset] ?? switch (_period.preset) {'thisMonth' => 'This Month', 'lastMonth' => 'Last Month', '30days' => 'Last 30 Days',
       '60days' => 'Last 60 Days', '90days' => 'Last 90 Days', 'thisYear' => 'This Year', _ => 'Custom'};
     return Scaffold(backgroundColor: taskCanvas,
       appBar: ApprovedTasksHeader(title: 'Owner Reports', actions: [IconButton(tooltip: 'Refresh local reports',

@@ -56,6 +56,14 @@ class ReportPeriod {
   const ReportPeriod(this.start, this.end, {this.preset = 'custom'});
   final DateTime start, end;
   final String preset;
+  static const registerPresets = {
+    'thisMonth': 'This Month',
+    'lastMonth': 'Last Month',
+    'last3Months': 'Last 3 Months',
+    'last6Months': 'Last 6 Months',
+    'thisYear': 'This Year',
+  };
+
   static DateTime day(DateTime d) => DateTime(d.year, d.month, d.day);
   factory ReportPeriod.preset(String code, DateTime now) {
     final today = day(now);
@@ -79,6 +87,12 @@ class ReportPeriod {
         DateTime(today.year, today.month, today.day - 89),
         today,
         preset: code,
+      ),
+      'last3Months' => ReportPeriod(
+        DateTime(today.year, today.month - 2), today, preset: code,
+      ),
+      'last6Months' => ReportPeriod(
+        DateTime(today.year, today.month - 5), today, preset: code,
       ),
       'thisYear' => ReportPeriod(DateTime(now.year), today, preset: code),
       _ => ReportPeriod(
