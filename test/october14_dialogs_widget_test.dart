@@ -308,6 +308,38 @@ void main() {
     expect(result, isNull);
   });
 
+  testWidgets('tapping the payment amount selects the entire value', (
+    tester,
+  ) async {
+    _smallScreen(tester);
+    Map<String, dynamic>? result;
+    await _open<Map<String, dynamic>>(
+      tester,
+      (_) => JobDocumentScreen.paymentEntryDialogForTesting(
+        methods: _accounts,
+        initialAmount: 4444.88,
+      ),
+      onClosed: (value) => result = value,
+    );
+    final field = find.byType(TextField);
+    final controller = tester.widget<TextField>(field).controller!;
+    const all = TextSelection(baseOffset: 0, extentOffset: 7);
+    await tester.tap(field);
+    await tester.pump();
+    expect(controller.selection, all);
+
+    controller.selection = const TextSelection.collapsed(offset: 3);
+    await tester.tap(field);
+    await tester.pump();
+    expect(controller.selection, all);
+
+    await tester.enterText(field, '125.50');
+    await tester.tap(find.widgetWithText(FilledButton, 'Add Payment'));
+    await tester.pumpAndSettle();
+    expect(result?['amount'], 125.50);
+    expect(result?['method_id'], 'cash');
+  });
+
   testWidgets('payment confirmation is readable, scrollable, and explicit', (
     tester,
   ) async {
