@@ -1756,8 +1756,8 @@ class _DocumentsScreenState extends State<DocumentsScreen>
         : (_selectedStatus == null
               ? tr('all')
               : _localizedStatusLabel(_selectedStatus!));
-    final accent = _estimate
-        ? BriskersColors.estimates : BriskersColors.invoices;
+    final accent = BriskersPageAccent.of(context) ??
+        (_estimate ? BriskersColors.estimates : BriskersColors.invoices);
     final scopedRows = (_rows ?? const <Map<String, dynamic>>[])
         .where((row) => widget.customerId == null ||
             row['customer_id']?.toString() == widget.customerId).toList();

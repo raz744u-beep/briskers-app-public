@@ -110,7 +110,8 @@ class SettingsScreen extends StatelessWidget {
       bottomNavigationBar: sharedBottomNavigationBar,
       appBar: AppBar(
         toolbarHeight: 68,
-        title: BriskersPageTitle(title: tr('settings'), logoHeight: 40),
+        title: BriskersPageTitle(title: tr('settings'), logoHeight: 40,
+            color: BriskersPageAccent.of(context)),
       ),
       body: ListView(
         children: [

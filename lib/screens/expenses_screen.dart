@@ -2170,6 +2170,7 @@ class _ExpensesScreenState extends State<ExpensesScreen>
 
   @override
   Widget build(BuildContext context) {
+    final accent = BriskersPageAccent.of(context);
     final allVisible = _combinedTransactions;
     final visible = allVisible.take(_visibleCount).toList();
     final moreReceiptPages = allVisible.length > _visibleCount;
@@ -2182,7 +2183,7 @@ class _ExpensesScreenState extends State<ExpensesScreen>
       floatingActionButton: FloatingActionButton.extended(
         key: const ValueKey('expenses-new-floating'),
         onPressed: _importing ? null : _showAddMenu,
-        backgroundColor: BriskersColors.expenses,
+        backgroundColor: accent ?? BriskersColors.expenses,
         foregroundColor: Colors.white,
         icon: const Icon(Icons.add),
         label: const Text('New',
@@ -2195,7 +2196,7 @@ class _ExpensesScreenState extends State<ExpensesScreen>
               backgroundColor:
                   const Color(0xFFC62828).withValues(alpha: 0.08),
               title: BriskersPageTitle(
-                  title: tr('expensesIncome'), logoHeight: 40),
+                  title: tr('expensesIncome'), logoHeight: 40, color: accent),
             )
           : null,
 
@@ -2221,7 +2222,7 @@ class _ExpensesScreenState extends State<ExpensesScreen>
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: Theme.of(context).textTheme.titleLarge
-                                  ?.copyWith(fontWeight: FontWeight.w800),
+                                  ?.copyWith(fontWeight: FontWeight.w800, color: accent),
                             ),
                           ),
                           // No tall banner in Auto: preserve list position.

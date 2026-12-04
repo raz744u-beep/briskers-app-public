@@ -443,7 +443,7 @@ class _EmployeesSettingsScreenState
     return Scaffold(
       bottomNavigationBar: widget.sharedBottomNavigationBar,
       appBar: AppBar(
-        title: const Text('Employees'),
+        title: Text('Employees', style: TextStyle(color: BriskersPageAccent.of(context))),
         actions: [
           if (widget.isOwner && OwnerPayrollScreen.enabled)
             IconButton(tooltip: 'Shop payroll Wi-Fi', icon: const Icon(Icons.wifi),
@@ -472,7 +472,7 @@ class _EmployeesSettingsScreenState
       ),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: _showManageMenu,
-        backgroundColor: BriskersColors.settings,
+        backgroundColor: BriskersPageAccent.of(context) ?? BriskersColors.settings,
         foregroundColor: Colors.white,
         icon: const Icon(Icons.groups_2_outlined),
         label: const Text('Manage'),

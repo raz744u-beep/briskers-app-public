@@ -41,6 +41,10 @@ class MoreScreen extends StatelessWidget {
 
     return ListView(
       children: [
+        ListTile(
+          title: Text(tr('more'), style: Theme.of(context).textTheme.headlineSmall
+              ?.copyWith(color: BriskersPageAccent.of(context), fontWeight: FontWeight.w800)),
+        ),
         if (canOpenExpenses)
           ListTile(
             leading: const Icon(

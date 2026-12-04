@@ -1159,6 +1159,7 @@ class _AppointmentsScreenState extends State<AppointmentsScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final accent = BriskersPageAccent.of(context) ?? BriskersColors.appointments;
     final visible = _visibleAppointments;
     // Until local bootstrap or a server pull completes, zero is not a
     // verified appointment count. Do not label an unresolved load Total 0.
@@ -1196,7 +1197,7 @@ class _AppointmentsScreenState extends State<AppointmentsScreen> {
                               .headlineSmall
                               ?.copyWith(
                                 fontWeight: FontWeight.w800,
-                                color: BriskersColors.appointments,
+                                color: accent,
                               ),
                         ),
                       ),
@@ -1211,7 +1212,7 @@ class _AppointmentsScreenState extends State<AppointmentsScreen> {
                     Text(
                       '${tr('total')} ${total ?? '—'}',
                       style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                                  color: BriskersColors.appointments,
+                                  color: accent,
                                   fontWeight: FontWeight.w700,
                                 ),
                     ),
@@ -1521,7 +1522,7 @@ class _AppointmentsScreenState extends State<AppointmentsScreen> {
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(14),
               ),
-              backgroundColor: BriskersColors.appointments,
+              backgroundColor: accent,
               foregroundColor: Colors.white,
               icon: const Icon(Icons.add),
               label: const Text('New',

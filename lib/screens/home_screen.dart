@@ -1446,7 +1446,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                         const SizedBox(height: 8),
                         Text(
                           '${_greeting()}, Raz',
-                          style: const TextStyle(
+                          style: TextStyle(
+                            color: BriskersPageAccent.of(context),
                             fontSize: 24,
                             fontWeight: FontWeight.w800,
                           ),

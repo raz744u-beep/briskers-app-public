@@ -26,6 +26,7 @@ class BriskersColors {
   static const today = Color(0xFF3949AB);
   static const actionBlue = Color(0xFF3B82F6);
   static const customers = actionBlue;
+  static const customersPage = Color(0xFFA34800);
   // Approved darker blue for Customer and Vehicle save actions; do not use
   // Material's generic primary color for these forms.
   static const customerSave = Color(0xFF18529A);
@@ -44,4 +45,22 @@ class BriskersColors {
   static const reports = Color(0xFF3949AB);
   static const chat = Color(0xFF00838F);
   static const settings = Color(0xFF5E35B1);
+}
+
+/// The optional appearance accent for the current navigation destination.
+class BriskersPageAccent extends InheritedWidget {
+  const BriskersPageAccent({
+    super.key,
+    required this.color,
+    required super.child,
+  });
+
+  final Color? color;
+
+  static Color? of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<BriskersPageAccent>()?.color;
+
+  @override
+  bool updateShouldNotify(BriskersPageAccent oldWidget) =>
+      color != oldWidget.color;
 }

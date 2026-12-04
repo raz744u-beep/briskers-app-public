@@ -46,8 +46,11 @@ class ApprovedTasksHeader extends StatelessWidget
   Size get preferredSize => const Size.fromHeight(82);
   @override
   Widget build(BuildContext context) => Container(
-    decoration: const BoxDecoration(
-      gradient: LinearGradient(colors: [Color(0xFF00182E), Color(0xFF06325A)]),
+    decoration: BoxDecoration(
+      gradient: LinearGradient(colors: [
+        const Color(0xFF00182E),
+        BriskersPageAccent.of(context) ?? const Color(0xFF06325A),
+      ]),
     ),
     child: SafeArea(
       bottom: false,
