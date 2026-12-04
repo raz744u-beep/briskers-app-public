@@ -49,6 +49,7 @@ import 'payroll_payment_correction.dart';
 import 'payroll_ui_scope.dart';
 import '../../services/payroll_lan_workflow.dart';
 import '../jobs/job_detail_screen.dart';
+import '../customers/customer_detail_screen.dart';
 import '../settings/employee_edit_screen.dart';
 import '../jobs/job_document_screen.dart';
 import 'payroll_history_panel.dart';
@@ -2284,7 +2285,7 @@ class _OwnerPayrollScreenState extends State<OwnerPayrollScreen> with WidgetsBin
         throw StateError('Task no longer available. Return to Tasks and refresh.');
       }
       final job=row['job_id']?.toString();
-      final jobs=job==null?[]:await _db.customSelect('SELECT status,job_number,customer_name,vehicle_label FROM local_jobs WHERE business_id=? AND id=?',variables:[Variable(widget.businessId),Variable(job)]).get();
+      final jobs=job==null?[]:await _db.customSelect('SELECT status,job_number,customer_id,customer_name,vehicle_label FROM local_jobs WHERE business_id=? AND id=?',variables:[Variable(widget.businessId),Variable(job)]).get();
       // Payroll is employee-scoped; the existing Task Details must still show
       // every saved mechanic allocation of this exact task.
       final allocations=general?<Map<String,dynamic>>[]:widget.employeeId==null
@@ -2306,10 +2307,11 @@ class _OwnerPayrollScreenState extends State<OwnerPayrollScreen> with WidgetsBin
                 .toList(),
           },
       ];
-      return (task:{...row,if(allocations.isNotEmpty)'status':allocations.every((r)=>r['state']=='Done')?'done':allocations.any((r)=>r['state']!='Open')?'in_progress':'planned',if(jobs.isNotEmpty)...{'job_status':jobs.first.data['status'],'job_number':jobs.first.data['job_number'],'customer_name':jobs.first.data['customer_name'],'vehicle_label':jobs.first.data['vehicle_label']}},allocations: detailed,
+      return (task:{...row,if(allocations.isNotEmpty)'status':allocations.every((r)=>r['state']=='Done')?'done':allocations.any((r)=>r['state']!='Open')?'in_progress':'planned',if(jobs.isNotEmpty)...{'job_status':jobs.first.data['status'],'job_number':jobs.first.data['job_number'],'customer_id':jobs.first.data['customer_id'],'customer_name':jobs.first.data['customer_name'],'vehicle_label':jobs.first.data['vehicle_label']}},allocations: detailed,
       );
     }
     final data = await snapshot();
+    final customerId = data.task['customer_id']?.toString().trim();
     return ApprovedTaskDetails(
       initialTask:data.task,allocations:data.allocations,general:general,employeeName:_employeeLabel,reload:snapshot,
       sharedBottomNavigationBar: widget.sharedBottomNavigationBar,
@@ -2324,6 +2326,17 @@ class _OwnerPayrollScreenState extends State<OwnerPayrollScreen> with WidgetsBin
         if(_error!=null)throw StateError(_error!);
       },
       onJob:data.task['job_id']==null?null:()=>_openRecordedWork(data.task['job_id'] as String,invoice:false),
+      onCustomer: customerId == null || customerId.isEmpty ? null : () {
+        if (!mounted || !_canView) return;
+        Navigator.of(context).push<void>(MaterialPageRoute(
+          builder: (_) => CustomerDetailScreen(
+            businessId: widget.businessId,
+            customerId: customerId,
+            roleCode: 'owner',
+            sharedBottomNavigationBar: widget.sharedBottomNavigationBar,
+          ),
+        ));
+      },
       onInvoice:data.task['invoice_id']==null?null:()=>_openRecordedWork(data.task['invoice_id'] as String,invoice:true),
     );
   }
