@@ -5,11 +5,99 @@ import 'package:briskers_app/local/briskers_local_database.dart';
 import 'package:briskers_app/services/appointment_sync_service.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter/material.dart';
+import 'package:briskers_app/local/local_database_provider.dart';
+import 'package:briskers_app/screens/appointments/website_appointment_inbox_screen.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+class _TestInbox extends WebsiteAppointmentInbox {
+  _TestInbox(SupabaseClient client, this.requests)
+    : super(businessId: 'shop', userId: 'owner', client: client);
+
+  final List<WebsiteAppointmentRequest> requests;
+
+  @override
+  Future<bool> isEnabled() async => true;
+
+  @override
+  Future<List<WebsiteAppointmentRequest>> cachedRequests() async =>
+      List.of(requests);
+
+  @override
+  Future<List<WebsiteAppointmentRequest>> refresh() => cachedRequests();
+
+  @override
+  Future<void> removeRequest(String id) async {
+    requests.removeWhere((request) => request.id == id);
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  testWidgets(
+    'removing a request opened from the banner leaves the others visible',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(390, 820));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final client = SupabaseClient('https://example.test', 'test-key');
+      addTearDown(client.dispose);
+      final db = BriskersLocalDatabase(NativeDatabase.memory());
+      debugUseLocalDatabase(db);
+      addTearDown(() async {
+        debugUseLocalDatabase(null);
+        await db.close();
+      });
+
+      WebsiteAppointmentRequest request(String id, String name) =>
+          WebsiteAppointmentRequest.fromRow({
+            'gmail_message_id': id,
+            'received_at': '2026-12-01T15:00:00Z',
+            'request': {'name': name},
+          });
+      final inbox = _TestInbox(client, [
+        request('other', 'Remaining customer'),
+        request('focused', 'Banner customer'),
+      ]);
+      var removals = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: WebsiteAppointmentInboxScreen(
+            inbox: inbox,
+            requestId: 'focused',
+            onBooked: () async {},
+            onRemoved: () => removals++,
+          ),
+        ),
+      );
+      for (
+        var i = 0;
+        i < 50 && find.text('Banner customer').evaluate().isEmpty;
+        i++
+      ) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)),
+        );
+        await tester.pump(const Duration(milliseconds: 10));
+      }
+      expect(find.text('Banner customer'), findsOneWidget);
+      expect(find.text('Remaining customer'), findsOneWidget);
+      await tester.tap(find.text('Remove request').first);
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.text('Remove request'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(removals, 1);
+      expect(find.text('Banner customer'), findsNothing);
+      expect(find.text('Remaining customer'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
 
   test('suggests a customer only when the contact match is unique', () {
     final request = WebsiteAppointmentRequest.fromRow({

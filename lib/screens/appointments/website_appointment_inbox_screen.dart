@@ -21,6 +21,7 @@ class WebsiteAppointmentInboxScreen extends StatefulWidget {
     required this.inbox,
     required this.onBooked,
     this.requestId,
+    this.onRemoved,
   });
 
   static int _openCount = 0;
@@ -29,6 +30,7 @@ class WebsiteAppointmentInboxScreen extends StatefulWidget {
   final WebsiteAppointmentInbox inbox;
   final String? requestId;
   final Future<void> Function() onBooked;
+  final VoidCallback? onRemoved;
 
   @override
   State<WebsiteAppointmentInboxScreen> createState() =>
@@ -212,6 +214,7 @@ class _WebsiteAppointmentInboxScreenState
       await widget.inbox.removeRequest(request.id);
       if (mounted) {
         setState(() => _requests = _requests.where((row) => row.id != request.id).toList());
+        widget.onRemoved?.call();
       }
     } catch (_) {
       if (mounted) setState(() => _errorKey = 'websiteRequestRemoveFailed');
@@ -221,10 +224,17 @@ class _WebsiteAppointmentInboxScreenState
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    final visibleRequests = _requests.where(
-      (request) => !_booked.contains(request.bookingOperationId) &&
-          (widget.requestId == null || widget.requestId == request.id),
+    final pendingRequests = _requests.where(
+      (request) => !_booked.contains(request.bookingOperationId),
     );
+    // A notification highlights one request while leaving the inbox browsable.
+    final focused = pendingRequests
+        .where((request) => request.id == widget.requestId)
+        .firstOrNull;
+    final visibleRequests = [
+      ?focused,
+      ...pendingRequests.where((request) => request.id != focused?.id),
+    ];
     return Scaffold(
       appBar: AppBar(
         backgroundColor: const Color(0xFF174B92),
@@ -288,6 +298,7 @@ class _WebsiteAppointmentInboxScreenState
     final colors = Theme.of(context).colorScheme;
     final operationId = request.bookingOperationId;
     return Card(
+      key: ValueKey(request.id),
       margin: const EdgeInsets.only(top: 12),
       color: colors.surface,
       child: Column(

@@ -202,6 +202,7 @@ class _ShellScreenState extends State<ShellScreen> with WidgetsBindingObserver {
               inbox: inbox,
               requestId: requestId,
               onBooked: () async => _checkWebsiteRequests?.call(),
+              onRemoved: () => unawaited(_checkWebsiteRequests?.call() ?? Future.value()),
             ),
           ),
         );

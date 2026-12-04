@@ -251,15 +251,17 @@ class _CatalogSettingsScreenState extends State<CatalogSettingsScreen> {
             padding: const EdgeInsets.fromLTRB(12, 2, 12, 6),
             child: Row(
               children: [
-                Text(
-                  _items == null
-                      ? 'Loading catalog...'
-                      : '${items.length} shown • $activeCount active',
-                  style: TextStyle(
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                Expanded(
+                  child: Text(
+                    _items == null
+                        ? 'Loading catalog...'
+                        : '${items.length} shown • $activeCount active',
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    ),
                   ),
                 ),
-                const Spacer(),
+                const SizedBox(width: 8),
                 FilterChip(
                   label: const Text('Include inactive'),
                   labelStyle: const TextStyle(color: _accent),
@@ -610,6 +612,7 @@ class CatalogItemDialogState extends State<CatalogItemDialog> {
                       const SizedBox(height: 12),
                       DropdownButtonFormField<String>(
                         initialValue: _itemType,
+                        isExpanded: true,
                         decoration: const InputDecoration(
                           labelText: 'Type',
                           border: fieldBorder,
