@@ -308,6 +308,8 @@ class _CustomersScreenState extends State<CustomersScreen> {
   @override
   Widget build(BuildContext context) {
     final accent = BriskersPageAccent.of(context) ?? BriskersColors.customersPage;
+    final showNoMatches =
+        _rows?.isEmpty == true && _search.text.trim().isNotEmpty && _error == null;
     return Stack(
       children: [
         Column(
@@ -361,6 +363,7 @@ class _CustomersScreenState extends State<CustomersScreen> {
                     controller: _search,
                     focusNode: _searchFocus,
                     onTapOutside: (_) => _searchFocus.unfocus(),
+                    textInputAction: TextInputAction.search,
                     hintText: tr(
                       BriskersConnectionModeController.instance.forceOnline
                           ? 'searchCustomers'
@@ -369,24 +372,28 @@ class _CustomersScreenState extends State<CustomersScreen> {
                     leading: Icon(Icons.search, color: accent),
                     trailing: [
                       if (_search.text.isNotEmpty)
-                        IconButton(
-                          tooltip: 'Clear customer search',
-                          icon: const Icon(Icons.close),
-                          onPressed: () {
-                            _search.clear();
-                            _onSearchChanged('');
-                          },
+                        TextFieldTapRegion(
+                          child: IconButton(
+                            tooltip: 'Clear customer search',
+                            icon: const Icon(Icons.close),
+                            onPressed: () {
+                              _search.clear();
+                              _onSearchChanged('');
+                            },
+                          ),
                         ),
                       if (_searchFocus.hasFocus)
-                        IconButton(
-                          tooltip: 'Dismiss keyboard',
-                          icon: const Icon(Icons.keyboard_hide_outlined),
-                          onPressed: _dismissSearchKeyboard,
+                        TextFieldTapRegion(
+                          child: IconButton(
+                            tooltip: 'Dismiss keyboard',
+                            icon: const Icon(Icons.keyboard_hide_outlined),
+                            onPressed: _dismissSearchKeyboard,
+                          ),
                         ),
                     ],
                     onChanged: _onSearchChanged,
                     onSubmitted: (_) {
-                      _searchFocus.unfocus();
+                      unawaited(_dismissSearchKeyboard());
                       _searchDebounce?.cancel();
                       _runSearch();
                     },
@@ -413,9 +420,16 @@ class _CustomersScreenState extends State<CustomersScreen> {
                   color: accent,
                   child: ListView.builder(
                     keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+                    physics: const AlwaysScrollableScrollPhysics(),
                     padding: const EdgeInsets.only(bottom: 96),
-                    itemCount: _rows!.length,
+                    itemCount: showNoMatches ? 1 : _rows!.length,
                     itemBuilder: (context, index) {
+                      if (showNoMatches) {
+                        return Padding(
+                          padding: const EdgeInsets.all(16),
+                          child: Center(child: Text(tr('noCustomerSearchMatches'))),
+                        );
+                      }
                       final customer = _rows![index];
                       final rawPhone = '${customer['phone'] ?? ''}';
                       final email = '${customer['email'] ?? ''}';

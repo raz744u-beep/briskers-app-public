@@ -65,6 +65,8 @@ void main() {
   testWidgets('customer search can release a stale Android keyboard inset', (
     tester,
   ) async {
+    await tester.binding.setSurfaceSize(const Size(360, 740));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
     SharedPreferences.setMockInitialValues({
       'briskers_connection_mode': 'offline',
     });
@@ -78,6 +80,12 @@ void main() {
       await connection.setMode(previous);
       await db.close();
     });
+    await tester.runAsync(
+      () => db.customStatement(
+        "INSERT INTO local_customers (id, business_id, display_name, list_phone) "
+        "VALUES ('sample', 'shop', 'Sample Customer', '(504) 555-7113')",
+      ),
+    );
     await tester.pumpWidget(
       const MaterialApp(
         home: MediaQuery(
@@ -99,12 +107,23 @@ void main() {
     final fullHeight = tester.getSize(screen).height;
 
     await tester.tap(search);
+    await tester.enterText(find.byType(EditableText), '7113');
+    await tester.pump(const Duration(milliseconds: 300));
     await tester.pumpAndSettle();
     expect(tester.getSize(screen).height, lessThan(fullHeight));
 
-    await tester.tap(find.byTooltip('Dismiss keyboard'));
+    final dismiss = find.byTooltip('Dismiss keyboard');
+    // A real touch can produce a frame between pressing and releasing.
+    final press = await tester.startGesture(tester.getCenter(dismiss));
+    await tester.pump();
+    expect(dismiss, findsOneWidget);
+    expect(StaleKeyboardInsetGuard.editableTextHasFocus, isTrue);
+    await press.up();
     await tester.pumpAndSettle();
     expect(tester.getSize(screen).height, fullHeight);
+    expect(find.text('7113'), findsOneWidget);
+    expect(tester.testTextInput.isVisible, isFalse);
+    expect(find.text('Sample Customer'), findsOneWidget);
 
     await tester.tap(search);
     await tester.pumpAndSettle();

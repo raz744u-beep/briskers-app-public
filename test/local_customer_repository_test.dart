@@ -30,7 +30,7 @@ void main() {
         'jane@example.com',
         '(504) 555-0100',
         'jane@example.com',
-        '504.555.0101',
+        '504.555.7113',
         jsonEncode({'city': 'Gretna'}),
         'Call before work',
         jsonEncode([
@@ -92,7 +92,8 @@ void main() {
     for (final query in [
       'jane@example.com',
       '+1 (504) 555-0100',
-      '5045550101',
+      '5045557113',
+      '7113',
       '5550102',
       'testvin',
       'abc 123',

@@ -539,6 +539,7 @@ const Map<String, Map<String, String>> _translations = {
     'noAppointments': 'No appointments in this view.',
     'searchCustomers': 'Search customers',
     'searchCustomerDirectory': 'Name, phone, VIN, or plate',
+    'noCustomerSearchMatches': 'No matching customers',
     'savedCustomersOffline':
         'Showing saved customers • editing requires a connection',
     'cars': 'cars',
@@ -1099,6 +1100,7 @@ const Map<String, Map<String, String>> _translations = {
     'noAppointments': 'No hay citas en esta vista.',
     'searchCustomers': 'Buscar clientes',
     'searchCustomerDirectory': 'Nombre, teléfono, VIN o placa',
+    'noCustomerSearchMatches': 'No se encontraron clientes',
     'savedCustomersOffline':
         'Mostrando clientes guardados • editar requiere conexión',
     'cars': 'vehículos',
