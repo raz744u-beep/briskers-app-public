@@ -1,4 +1,6 @@
+import 'package:briskers_app/core/briskers_colors.dart';
 import 'package:briskers_app/core/connection_mode.dart';
+import 'package:briskers_app/screens/settings/catalog_settings_screen.dart';
 import 'package:briskers_app/local/briskers_local_database.dart';
 import 'package:briskers_app/local/local_database_provider.dart';
 import 'package:briskers_app/screens/settings/invoice_statuses_settings_screen.dart';
@@ -24,8 +26,7 @@ void main() {
           '[{"code":"open","name":"Saved Open","icon_key":"receipt"}]',
       'briskers_item_categories_shop':
           '[{"id":"parts","name":"Parts","active":true}]',
-      'briskers_tax_settings_shop':
-          '{"sales_tax_rate":0.0945,"invoice_warranty_message":"Saved warranty"}',
+      'briskers_tax_settings_shop': '{"sales_tax_rate":0.0945,"invoice_warranty_message":"Saved warranty"}',
     });
     await mode.initialize();
     addTearDown(() async {
@@ -61,6 +62,29 @@ void main() {
       find.widgetWithText(FilledButton, 'Save invoicing settings'),
     );
     expect(save.onPressed, isNull);
+    await tester.pumpWidget(
+      const MaterialApp(home: CatalogSettingsScreen(businessId: 'shop')),
+    );
+    await tester.runAsync(() => database.customSelect('SELECT 1').get());
+    await tester.pumpAndSettle();
+    final add = find.byType(FloatingActionButton);
+    expect(
+      tester.widget<FloatingActionButton>(add).backgroundColor,
+      BriskersColors.invoices,
+    );
+    expect(
+      tester.widget<FilterChip>(find.byType(FilterChip)).checkmarkColor,
+      BriskersColors.invoices,
+    );
+    await tester.tap(add);
+    await tester.pumpAndSettle();
+    final saveItem = tester.widget<FilledButton>(
+      find.widgetWithText(FilledButton, 'Save Item'),
+    );
+    expect(
+      saveItem.style?.backgroundColor?.resolve({}),
+      BriskersColors.invoices,
+    );
     expect(tester.takeException(), isNull);
   });
 }

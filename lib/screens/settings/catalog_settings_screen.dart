@@ -4,6 +4,7 @@ import 'package:intl/intl.dart';
 import '../../core/formatters.dart';
 import '../../core/briskers_colors.dart';
 import '../../core/connection_mode.dart';
+import '../../core/module_modal_theme.dart';
 import '../../services/briskers_api.dart';
 import '../../services/catalog_sync_service.dart';
 import '../../services/local_catalog_repository.dart';
@@ -22,6 +23,7 @@ class CatalogSettingsScreen extends StatefulWidget {
 }
 
 class _CatalogSettingsScreenState extends State<CatalogSettingsScreen> {
+  static const _accent = BriskersColors.invoices;
   static const _api = BriskersApi();
   final _localCatalog = LocalCatalogRepository();
   final _catalogSync = CatalogSyncService();
@@ -119,9 +121,13 @@ class _CatalogSettingsScreenState extends State<CatalogSettingsScreen> {
       isScrollControlled: true,
       useSafeArea: true,
       showDragHandle: true,
-      builder: (_) => CatalogItemDialog(
-        item: item,
-        categories: _categories,
+      builder: (context) => Theme(
+        data: moduleModalTheme(Theme.of(context), _accent),
+        child: CatalogItemDialog(
+          item: item,
+          categories: _categories,
+          accent: _accent,
+        ),
       ),
     );
     if (result == null) return;
@@ -194,7 +200,14 @@ class _CatalogSettingsScreenState extends State<CatalogSettingsScreen> {
     final activeCount = items.where((item) => item['active'] == true).length;
 
     return Scaffold(
+      backgroundColor: Color.alphaBlend(
+        _accent.withValues(alpha: .025), Theme.of(context).scaffoldBackgroundColor,
+      ),
       appBar: AppBar(
+        backgroundColor: Color.alphaBlend(
+          _accent.withValues(alpha: .09), Theme.of(context).colorScheme.surface,
+        ),
+        foregroundColor: _accent,
         title: const Text('Items / Catalog'),
         actions: [
           IconButton(
@@ -211,7 +224,11 @@ class _CatalogSettingsScreenState extends State<CatalogSettingsScreen> {
             child: SearchBar(
               controller: _search,
               hintText: 'Search items, descriptions or categories',
-              leading: const Icon(Icons.search),
+              backgroundColor: WidgetStatePropertyAll(
+                Color.alphaBlend(_accent.withValues(alpha: .06),
+                  Theme.of(context).colorScheme.surface),
+              ),
+              leading: const Icon(Icons.search, color: _accent),
               trailing: [
                 if (_search.text.isNotEmpty)
                   IconButton(
@@ -220,7 +237,7 @@ class _CatalogSettingsScreenState extends State<CatalogSettingsScreen> {
                       _search.clear();
                       _load();
                     },
-                    icon: const Icon(Icons.close),
+                    icon: const Icon(Icons.close, color: _accent),
                   ),
               ],
               onSubmitted: (_) => _load(),
@@ -245,6 +262,10 @@ class _CatalogSettingsScreenState extends State<CatalogSettingsScreen> {
                 const Spacer(),
                 FilterChip(
                   label: const Text('Include inactive'),
+                  labelStyle: const TextStyle(color: _accent),
+                  checkmarkColor: _accent,
+                  selectedColor: _accent.withValues(alpha: .15),
+                  side: BorderSide(color: _accent.withValues(alpha: .45)),
                   selected: _includeInactive,
                   onSelected: (value) {
                     setState(() => _includeInactive = value);
@@ -264,9 +285,10 @@ class _CatalogSettingsScreenState extends State<CatalogSettingsScreen> {
             ),
           Expanded(
             child: _items == null
-                ? const Center(child: CircularProgressIndicator())
+                ? const Center(child: CircularProgressIndicator(color: _accent))
                 : RefreshIndicator(
                     onRefresh: _load,
+                    color: _accent,
                     child: items.isEmpty
                         ? ListView(
                             children: const [
@@ -345,6 +367,7 @@ class _CatalogSettingsScreenState extends State<CatalogSettingsScreen> {
                                       ],
                                     ),
                                     PopupMenuButton<String>(
+                                      iconColor: _accent,
                                       onSelected: (value) {
                                         if (value == 'edit') _edit(item);
                                         if (value == 'toggle') {
@@ -377,6 +400,8 @@ class _CatalogSettingsScreenState extends State<CatalogSettingsScreen> {
         ],
       ),
       floatingActionButton: FloatingActionButton.extended(
+        backgroundColor: _accent,
+        foregroundColor: Colors.white,
         onPressed: _busy ? null : () => _edit(),
         icon: const Icon(Icons.add),
         label: const Text('Add Item'),
@@ -391,8 +416,10 @@ class CatalogItemDialog extends StatefulWidget {
     this.item,
     required this.categories,
     this.initialName = '',
+    this.accent = BriskersColors.actionBlue,
   });
 
+  final Color accent;
   final Map<String, dynamic>? item;
   final List<Map<String, dynamic>> categories;
   final String initialName;
@@ -759,7 +786,8 @@ class CatalogItemDialogState extends State<CatalogItemDialog> {
                         child: OutlinedButton(
                           onPressed: () => Navigator.pop(context),
                           style: OutlinedButton.styleFrom(
-                            foregroundColor: BriskersColors.actionBlue,
+                            foregroundColor: widget.accent == BriskersColors.actionBlue
+                                ? widget.accent : Theme.of(context).colorScheme.onSurface,
                           ),
                           child: const Text('Cancel'),
                         ),
@@ -770,7 +798,7 @@ class CatalogItemDialogState extends State<CatalogItemDialog> {
                         child: FilledButton.icon(
                           onPressed: _save,
                           style: FilledButton.styleFrom(
-                            backgroundColor: BriskersColors.actionBlue,
+                            backgroundColor: widget.accent,
                             foregroundColor: Colors.white,
                           ),
                           icon: const Icon(Icons.check),
