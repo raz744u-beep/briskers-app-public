@@ -153,6 +153,14 @@ class _ShellScreenState extends State<ShellScreen> with WidgetsBindingObserver {
   Timer? _websiteRequestTimer;
   VoidCallback? _websiteBannerAction;
   Future<void> Function()? _checkWebsiteRequests;
+  VoidCallback? _openWebsiteRequests;
+  int _websiteAppointmentCount = 0;
+
+  void _setWebsiteAppointmentCount(int count) {
+    if (mounted && count != _websiteAppointmentCount) {
+      setState(() => _websiteAppointmentCount = count);
+    }
+  }
 
   Future<void> _startWebsiteAlerts() async {
     if (!{'owner', 'manager', 'office'}.contains(widget.roleCode)) return;
@@ -165,8 +173,7 @@ class _ShellScreenState extends State<ShellScreen> with WidgetsBindingObserver {
 
     var openingWebsiteInbox = false;
     Future<void> openInbox({String? requestId}) async {
-      if (!await inbox.isEnabled() || !await alerts.isEnabled() ||
-          !mounted || supabase.auth.currentUser?.id != userId) {
+      if (!await inbox.isEnabled() || !mounted || supabase.auth.currentUser?.id != userId) {
         return;
       }
       if (identical(WebsiteRequestBanner.action.value, _websiteBannerAction)) {
@@ -180,7 +187,7 @@ class _ShellScreenState extends State<ShellScreen> with WidgetsBindingObserver {
             builder: (_) => WebsiteAppointmentInboxScreen(
               inbox: inbox,
               requestId: requestId,
-              onBooked: () async {},
+              onBooked: () async => _checkWebsiteRequests?.call(),
             ),
           ),
         );
@@ -189,6 +196,8 @@ class _ShellScreenState extends State<ShellScreen> with WidgetsBindingObserver {
         if (mounted) unawaited(_checkWebsiteRequests?.call() ?? Future.value());
       }
     }
+
+    _openWebsiteRequests = () => unawaited(openInbox());
 
     Future<void> refresh([String? token]) async {
       try {
@@ -203,15 +212,23 @@ class _ShellScreenState extends State<ShellScreen> with WidgetsBindingObserver {
       if (!mounted || !_foreground || checkingWebsiteRequests) return;
       checkingWebsiteRequests = true;
       try {
-        if (!await inbox.isEnabled()) return;
+        if (!await inbox.isEnabled()) {
+          _setWebsiteAppointmentCount(0);
+          return;
+        }
         final requests = await inbox.refresh();
-        if (!await alerts.isEnabled() || !mounted || !_foreground ||
+        if (!mounted || !_foreground ||
             widget.businessId != inbox.businessId ||
             supabase.auth.currentUser?.id != userId) {
           return;
         }
         final booked = await appointmentSync.websiteBookings(inbox.businessId)
             .timeout(const Duration(seconds: 5));
+        if (!mounted || widget.businessId != inbox.businessId ||
+            supabase.auth.currentUser?.id != userId) return;
+        _setWebsiteAppointmentCount(requests.where((request) =>
+            !request.isEstimate && !booked.contains(request.bookingOperationId)).length);
+        if (!await alerts.isEnabled()) return;
         final preferences = await SharedPreferences.getInstance();
         final lastSeen = preferences.getInt(bannerKey) ?? 0;
         final shownKey = '${bannerKey}_request_ids';
@@ -792,6 +809,8 @@ class _ShellScreenState extends State<ShellScreen> with WidgetsBindingObserver {
         return HomeScreen(
           onCustomersTap: () => _goTo(1),
           onAppointmentsTap: () => _goTo(5),
+          websiteAppointmentCount: _websiteAppointmentCount,
+          onWebsiteAppointmentsTap: _openWebsiteRequests,
           onJobsTap: () => _goTo(2),
           onInvoicesTap: () => _goTo(4),
           onMoreTap: () => _goTo(7),
