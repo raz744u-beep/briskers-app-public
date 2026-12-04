@@ -13,10 +13,11 @@ import 'payroll_ui_scope.dart';
 
 /// The same task identity is used by the invoice, Job and employee screens.
 class JobTasksAccess extends StatefulWidget {
-  const JobTasksAccess({super.key,required this.business,required this.job,this.invoice,this.line,this.database,this.onChanged,this.onHours,this.revision=0,this.selectorOnly=false,this.initialJob});
+  const JobTasksAccess({super.key,required this.business,required this.job,this.invoice,this.line,this.database,this.onChanged,this.onHours,this.revision=0,this.selectorOnly=false,this.initialJob,this.defaultMechanicMinutes});
   final Map<String,dynamic>? initialJob;
   final String business,job;
   final int revision;
+  final int? defaultMechanicMinutes;
   /// Render just the same job-level Main Mechanic selector on Invoice Details.
   final bool selectorOnly;
   final String? invoice,line;
@@ -286,6 +287,7 @@ class _JobTasksAccessState extends State<JobTasksAccess> {
   Future<void> open()async{
     await Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>OwnerPayrollScreen(
       businessId:widget.business,jobId:widget.job,invoiceId:widget.invoice,focusLineId:widget.line,
+      defaultMechanicMinutes: widget.defaultMechanicMinutes,
       database:db,unlockOwner:PayrollUiScope.of(context)?.unlock,ownerConnection:PayrollUiScope.of(context)?.connection)));
     if(mounted){await (widget.line==null?load():loadLine());widget.onChanged?.call();}
   }
@@ -326,7 +328,10 @@ class _JobTasksAccessState extends State<JobTasksAccess> {
               onPressed:busy?null:open,
             ),
           ] else ...[
-            Expanded(child:Text(lineAssignment??'Loading assignments…',
+            Expanded(child:Text(
+              lineAssignment == 'Unassigned' && widget.defaultMechanicMinutes != null
+                  ? '${(widget.defaultMechanicMinutes! / 60).toStringAsFixed(2)} h · Unassigned'
+                  : lineAssignment ?? 'Loading assignments…',
               textAlign:TextAlign.end,maxLines:1,
               overflow:TextOverflow.ellipsis,
               style:const TextStyle(fontSize:12,color:Color(0xFF64748B)))),
