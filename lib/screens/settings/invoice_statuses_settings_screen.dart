@@ -68,8 +68,9 @@ class _InvoiceStatusesSettingsScreenState
   }
 
   Future<void> _edit(Map<String, dynamic> status) async {
-    if (!_canEdit || BriskersConnectionModeController.instance.forceOffline)
+    if (!_canEdit || BriskersConnectionModeController.instance.forceOffline) {
       return;
+    }
     final changed = await showModuleDialog<bool>(
       context: context,
       accent: BriskersColors.invoices,

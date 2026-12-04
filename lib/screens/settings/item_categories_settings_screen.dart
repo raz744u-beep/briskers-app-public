@@ -69,8 +69,9 @@ class _ItemCategoriesSettingsScreenState
   }
 
   Future<void> _edit([Map<String, dynamic>? row]) async {
-    if (!_canEdit || BriskersConnectionModeController.instance.forceOffline)
+    if (!_canEdit || BriskersConnectionModeController.instance.forceOffline) {
       return;
+    }
     final controller = TextEditingController(
       text: row?['name']?.toString() ?? '',
     );
@@ -156,8 +157,9 @@ class _ItemCategoriesSettingsScreenState
   }) async {
     if (_busy ||
         !_canEdit ||
-        BriskersConnectionModeController.instance.forceOffline)
+        BriskersConnectionModeController.instance.forceOffline) {
       return;
+    }
     setState(() {
       _busy = true;
       _error = null;
@@ -182,8 +184,9 @@ class _ItemCategoriesSettingsScreenState
     final rows = _rows;
     if (rows == null ||
         !_canEdit ||
-        BriskersConnectionModeController.instance.forceOffline)
+        BriskersConnectionModeController.instance.forceOffline) {
       return;
+    }
     final other = index + delta;
     if (other < 0 || other >= rows.length || _busy) return;
 

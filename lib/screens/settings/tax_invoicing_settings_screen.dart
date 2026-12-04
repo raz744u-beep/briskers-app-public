@@ -80,8 +80,9 @@ class _TaxInvoicingSettingsScreenState
   }
 
   Future<void> _save() async {
-    if (!_canEdit || BriskersConnectionModeController.instance.forceOffline)
+    if (!_canEdit || BriskersConnectionModeController.instance.forceOffline) {
       return;
+    }
     final percent = num.tryParse(_taxPercent.text.trim());
     if (percent == null || percent < 0 || percent > 100) {
       setState(() => _error = 'Enter a tax rate from 0 to 100%.');
