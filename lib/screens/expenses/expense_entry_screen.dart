@@ -1,3 +1,4 @@
+import '../../services/receipt_card_fee.dart';
 import '../../core/formatters.dart';
 import '../../widgets/amount_calculator_dialog.dart';
 import '../../services/local_recurring_expense_edit.dart';
@@ -473,23 +474,18 @@ class _ExpenseEntryScreenState extends State<ExpenseEntryScreen>
     final normalized = _normalizePayee(vendorName);
     if (normalized.isEmpty) return null;
 
-    for (final item in _counterparties) {
-      if (_normalizePayee(item['name']?.toString() ?? '') == normalized) {
-        return item;
-      }
-    }
-
-    if (normalized.length >= 4) {
-      for (final item in _counterparties) {
-        final candidate = _normalizePayee(item['name']?.toString() ?? '');
-        if (candidate.length >= 4 &&
-            (candidate.contains(normalized) ||
-                normalized.contains(candidate))) {
-          return item;
-        }
-      }
-    }
-    return null;
+    final candidates = _counterparties.where((item) => item['active'] != false);
+    String name(Map<String, dynamic> item) =>
+        _normalizePayee(item['name']?.toString() ?? '');
+    final exact = candidates.where((item) => name(item) == normalized).toList();
+    if (exact.isNotEmpty) return exact.length == 1 ? exact.single : null;
+    if (normalized.length < 4) return null;
+    final partial = candidates.where((item) {
+      final candidate = name(item);
+      return candidate.length >= 4 &&
+          (candidate.contains(normalized) || normalized.contains(candidate));
+    }).toList();
+    return partial.length == 1 ? partial.single : null;
   }
 
   num _numValue(Object? value) => num.tryParse(value?.toString() ?? '') ?? 0;
@@ -497,10 +493,9 @@ class _ExpenseEntryScreenState extends State<ExpenseEntryScreen>
   void _setAmountFromReceipt() {
     final base = _receiptBaseAmount;
     if (base == null || base <= 0) return;
-    final factor = _applyReceiptSurcharge
-        ? 1 + (_receiptSurchargePercent / 100)
-        : 1;
-    final amount = num.parse((base * factor).toStringAsFixed(2));
+    final amount = ReceiptCardFee.total(
+      base, _applyReceiptSurcharge ? _receiptSurchargePercent : 0,
+    );
     _amountController.text = amount.toStringAsFixed(2);
   }
 
@@ -736,11 +731,15 @@ class _ExpenseEntryScreenState extends State<ExpenseEntryScreen>
           : _matchCounterparty(vendorName);
 
       final visibleTotal = _numValue(extraction['receipt_total']);
-      // The reviewed printed total already includes tax and fees. Never
-      // reapply a supplier default surcharge or infer total from subtotal.
-      final num? baseAmount = visibleTotal > 0 ? visibleTotal : null;
-      const num surchargePercent = 0;
-      const applySurcharge = false;
+      final num? baseAmount = visibleTotal > 0 && visibleTotal.isFinite
+          ? visibleTotal
+          : null;
+      final surchargePercent = baseAmount == null ? 0 : ReceiptCardFee.percentFor(
+        isExpense: _direction == 'expense',
+        receipt: extraction,
+        payee: matched,
+      );
+      final applySurcharge = surchargePercent > 0;
 
       final receiptDate = DateTime.tryParse(
         extraction['receipt_date']?.toString() ?? '',
@@ -2009,7 +2008,7 @@ class _ExpenseEntryScreenState extends State<ExpenseEntryScreen>
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,
                     title: Text(
-                      'Add ${_receiptSurchargePercent.toStringAsFixed(_receiptSurchargePercent == _receiptSurchargePercent.roundToDouble() ? 0 : 2)}% surcharge',
+                      'Add ${_receiptSurchargePercent.toStringAsFixed(_receiptSurchargePercent == _receiptSurchargePercent.roundToDouble() ? 0 : 2)}% credit card fee',
                     ),
                     subtitle: Text(
                       'Receipt amount \$${_receiptBaseAmount!.toStringAsFixed(2)}'

@@ -13,6 +13,7 @@ import '../../core/recurring_schedule_status.dart';
 import '../../core/supabase_config.dart';
 import '../../services/briskers_api.dart';
 import '../../services/local_financial_cache.dart';
+import '../../services/receipt_card_fee.dart';
 import 'offline_recurring_screen.dart';
 
 class ExpenseSettingsScreen extends StatelessWidget {
@@ -28,6 +29,66 @@ class ExpenseSettingsScreen extends StatelessWidget {
       context,
       MaterialPageRoute(builder: (_) => screen),
     );
+  }
+
+  Future<void> _editDefaultCardFee(BuildContext context) async {
+    final current = await ReceiptCardFee.defaultFor(businessId);
+    if (!context.mounted) return;
+    final form = GlobalKey<FormState>();
+    var input = current.toString();
+    final chosen = await showModuleDialog<double>(
+      context: context,
+      accent: BriskersColors.expenses,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Default credit card fee'),
+        content: Form(
+          key: form,
+          child: TextFormField(
+            initialValue: input,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            decoration: const InputDecoration(
+              labelText: 'Fee percentage',
+              suffixText: '%',
+              helperText: 'Used when you enable a fee for a payee.',
+            ),
+            onChanged: (value) => input = value,
+            validator: (value) {
+              final rate = ReceiptCardFee.parsePercent(value?.trim());
+              return rate == null || rate == 0
+                  ? 'Enter a fee greater than 0 and up to 100%.'
+                  : null;
+            },
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Cancel')),
+          FilledButton(
+            onPressed: () {
+              if (form.currentState?.validate() == true) {
+                Navigator.pop(dialogContext, ReceiptCardFee.parsePercent(input.trim()));
+              }
+            },
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+    if (chosen == null || !context.mounted) return;
+    try {
+      await ReceiptCardFee.saveDefault(businessId, chosen);
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Default credit card fee saved.')),
+        );
+      }
+    } catch (_) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not save the default credit card fee.')),
+        );
+      }
+    }
   }
 
   @override
@@ -89,6 +150,12 @@ class ExpenseSettingsScreen extends StatelessWidget {
               context,
               CounterpartiesSettingsScreen(businessId: businessId),
             ),
+          ),
+          ListTile(
+            leading: const Icon(Icons.credit_card, color: BriskersColors.expenses),
+            title: const Text('Default credit card fee'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => _editDefaultCardFee(context),
           ),
           ListTile(
             leading: const Icon(
@@ -949,12 +1016,16 @@ class _CounterpartiesSettingsScreenState
   }
 
   Future<void> _edit([Map<String, dynamic>? row]) async {
-    final id = await showDialog<String>(
+    final defaultFee = await ReceiptCardFee.defaultFor(widget.businessId);
+    if (!mounted) return;
+    final id = await showModuleDialog<String>(
       context: context,
+      accent: BriskersColors.expenses,
       builder: (_) => _CounterpartyDialog(
         businessId: widget.businessId,
         row: row,
         categories: categories,
+        defaultFee: defaultFee,
       ),
     );
     if (id == null || !mounted) return;
@@ -1020,8 +1091,8 @@ class _CounterpartiesSettingsScreenState
                         0;
                     final surchargeLabel =
                         surcharge == surcharge.roundToDouble()
-                            ? '${surcharge.toInt()}% surcharge'
-                            : '$surcharge% surcharge';
+                            ? '${surcharge.toInt()}% credit card fee'
+                            : '$surcharge% credit card fee';
                     return Card(
                       child: ListTile(
                         leading: CircleAvatar(
@@ -1085,10 +1156,12 @@ class _CounterpartyDialog extends StatefulWidget {
   const _CounterpartyDialog({
     required this.businessId,
     required this.categories,
+    required this.defaultFee,
     this.row,
   });
 
   final String businessId;
+  final double defaultFee;
   final List<Map<String, dynamic>> categories;
   final Map<String, dynamic>? row;
 
@@ -1111,6 +1184,7 @@ class _CounterpartyDialogState extends State<_CounterpartyDialog> {
   late final TextEditingController name;
   late final TextEditingController surchargePercent;
   late bool active;
+  late bool feeEnabled;
   String? defaultCategoryId;
   bool saving = false;
   String? error;
@@ -1119,10 +1193,9 @@ class _CounterpartyDialogState extends State<_CounterpartyDialog> {
   void initState() {
     super.initState();
     name = TextEditingController(text: widget.row?['name']?.toString() ?? '');
-    final rawSurcharge = num.tryParse(
-          widget.row?['default_surcharge_percent']?.toString() ?? '',
-        ) ??
-        0;
+    final savedFee = ReceiptCardFee.parsePercent(widget.row?['default_surcharge_percent']) ?? 0;
+    feeEnabled = savedFee > 0;
+    final rawSurcharge = feeEnabled ? savedFee : widget.defaultFee;
     surchargePercent = TextEditingController(
       text: rawSurcharge == rawSurcharge.roundToDouble()
           ? rawSurcharge.toInt().toString()
@@ -1144,9 +1217,9 @@ class _CounterpartyDialogState extends State<_CounterpartyDialog> {
       setState(() => error = 'Name is required.');
       return;
     }
-    final surcharge = num.tryParse(surchargePercent.text.trim());
-    if (surcharge == null || surcharge < 0 || surcharge > 100) {
-      setState(() => error = 'Surcharge must be between 0 and 100%.');
+    final surcharge = feeEnabled ? ReceiptCardFee.parsePercent(surchargePercent.text.trim()) : 0;
+    if (surcharge == null || (feeEnabled && surcharge == 0)) {
+      setState(() => error = 'Enter a fee greater than 0 and up to 100%.');
       return;
     }
     setState(() {
@@ -1211,16 +1284,20 @@ class _CounterpartyDialogState extends State<_CounterpartyDialog> {
                   : (value) => setState(() => defaultCategoryId = value),
             ),
             const SizedBox(height: 12),
-            TextField(
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Add credit card fee to scanned receipts'),
+              value: feeEnabled,
+              onChanged: saving ? null : (value) => setState(() => feeEnabled = value),
+            ),
+            if (feeEnabled) TextField(
               controller: surchargePercent,
               enabled: !saving,
               keyboardType:
                   const TextInputType.numberWithOptions(decimal: true),
               decoration: const InputDecoration(
-                labelText: 'Default receipt surcharge',
+                labelText: 'Credit card fee',
                 suffixText: '%',
-                helperText:
-                    'Example: enter 3 for vendors that normally add a 3% surcharge.',
               ),
             ),
             if (widget.row != null)

@@ -2,6 +2,7 @@
 import 'package:flutter/material.dart';
 
 import '../../core/formatters.dart';
+import '../../services/receipt_card_fee.dart';
 
 /// Explicit operator confirmation before receipt fields alter expense entry.
 /// Keeps the existing expense editor; it does not create any transaction.
@@ -50,11 +51,13 @@ class _ReceiptReviewSheetState extends State<ReceiptReviewSheet> {
   late final TextEditingController _total;
   final List<_ItemDraft> _items = [];
   String? _validationError;
+  late bool _feeIncluded;
 
   @override
   void initState() {
     super.initState();
     final extraction = widget.extraction;
+    _feeIncluded = ReceiptCardFee.totalIncludesFee(extraction);
     _vendor = TextEditingController(
       text: extraction['vendor_name']?.toString() ?? '',
     );
@@ -173,6 +176,7 @@ class _ReceiptReviewSheetState extends State<ReceiptReviewSheet> {
     if (amount != null) extraction['receipt_total'] = amount;
     extraction['items'] = items;
     extraction['review_confirmed'] = true;
+    extraction['credit_card_fee_included'] = _feeIncluded;
     Navigator.pop(context, extraction);
   }
 
@@ -245,6 +249,12 @@ class _ReceiptReviewSheetState extends State<ReceiptReviewSheet> {
                       keyboard: const TextInputType.numberWithOptions(
                         decimal: true,
                       ),
+                    ),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Total already includes credit card fee'),
+                      value: _feeIncluded,
+                      onChanged: (value) => setState(() => _feeIncluded = value),
                     ),
                     const SizedBox(height: 16),
                     Row(
