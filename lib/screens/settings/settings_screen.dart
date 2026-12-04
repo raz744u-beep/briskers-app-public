@@ -113,8 +113,8 @@ class SettingsScreen extends StatelessWidget {
         title: BriskersPageTitle(title: tr('settings'), logoHeight: 40,
             color: BriskersPageAccent.of(context)),
       ),
-      body: ListView(
-        children: [
+      body: _SettingsSearchList(
+        entries: [
           if (roleCode == 'owner' && Theme.of(context).platform == TargetPlatform.android)
             ListTile(
               leading: const Icon(Icons.backup_outlined, color: BriskersColors.settings),
@@ -126,9 +126,15 @@ class SettingsScreen extends StatelessWidget {
               )),
             ),
           if (roleCode == 'owner')
-            _CustomerNextActionSetting(businessId: businessId),
+            _SettingsSearchEntry(
+              keywords: 'Offer the next action for new customers job invoice estimate',
+              child: _CustomerNextActionSetting(businessId: businessId),
+            ),
           if (roleCode == 'owner')
-            FridayCloseoutSetting(key: ValueKey(businessId), businessId: businessId),
+            _SettingsSearchEntry(
+              keywords: 'Friday Closeout on Home dashboard show starting at time',
+              child: FridayCloseoutSetting(key: ValueKey(businessId), businessId: businessId),
+            ),
           if (roleCode == 'owner')
             ListTile(
               leading: const Icon(Icons.view_week_outlined, color: BriskersColors.settings),
@@ -194,7 +200,9 @@ class SettingsScreen extends StatelessWidget {
             },
           ),
           if (roleCode == 'owner' || roleCode == 'office')
-            AnimatedBuilder(
+            _SettingsSearchEntry(
+              keywords: 'Connection Mode sync auto force online offline',
+              child: AnimatedBuilder(
               animation: BriskersConnectionModeController.instance,
               builder: (context, _) {
                 final controller =
@@ -214,6 +222,7 @@ class SettingsScreen extends StatelessWidget {
                   onTap: () => _chooseConnectionMode(context),
                 );
               },
+              ),
             ),
           if (roleCode == 'owner')
             ListTile(
@@ -402,9 +411,12 @@ class SettingsScreen extends StatelessWidget {
             },
           ),
           if (roleCode == 'owner')
-            InvoiceClosingSetting(
-              key: ValueKey(businessId),
-              businessId: businessId,
+            _SettingsSearchEntry(
+              keywords: 'Finalize payments separately close invoice closing',
+              child: InvoiceClosingSetting(
+                key: ValueKey(businessId),
+                businessId: businessId,
+              ),
             ),
           const Divider(),
           ListTile(
@@ -575,6 +587,91 @@ class SettingsScreen extends StatelessWidget {
           ],
         ],
       ),
+    );
+  }
+}
+
+class _SettingsSearchEntry extends StatelessWidget {
+  const _SettingsSearchEntry({required this.keywords, required this.child});
+
+  final String keywords;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => child;
+}
+
+class _SettingsSearchList extends StatefulWidget {
+  const _SettingsSearchList({required this.entries});
+
+  final List<Widget> entries;
+
+  @override
+  State<_SettingsSearchList> createState() => _SettingsSearchListState();
+}
+
+class _SettingsSearchListState extends State<_SettingsSearchList> {
+  final _search = TextEditingController();
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
+
+  String _text(Widget? widget) => widget is Text
+      ? widget.data ?? widget.textSpan?.toPlainText() ?? ''
+      : '';
+
+  String _terms(Widget entry) => switch (entry) {
+    _SettingsSearchEntry(:final keywords) => keywords,
+    ListTile(:final title, :final subtitle) => [
+      _text(title), _text(subtitle),
+      if (_text(title) == 'Navigation') 'tabs page colors colour reorder',
+      if (_text(title) == 'Receipt AI connection') 'token gateway scan',
+      if (_text(title) == tr('transactionsSetup')) 'payees vendor credit card fee accounts categories recurring quick transactions',
+    ].join(' '),
+    _ => '',
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    final query = _search.text.trim().toLowerCase();
+    final words = query.split(RegExp(r'\s+'));
+    final entries = query.isEmpty ? widget.entries : widget.entries.where((entry) {
+      final terms = _terms(entry).toLowerCase();
+      return words.every(terms.contains);
+    }).toList();
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+          child: SearchBar(
+            controller: _search,
+            hintText: tr('searchSettings'),
+            leading: const Icon(Icons.search),
+            onChanged: (_) => setState(() {}),
+            onTapOutside: (_) => FocusScope.of(context).unfocus(),
+            trailing: [
+              if (_search.text.isNotEmpty)
+                IconButton(
+                  tooltip: tr('clearSettingsSearch'),
+                  icon: const Icon(Icons.close),
+                  onPressed: () => setState(_search.clear),
+                ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: entries.isEmpty
+              ? Center(child: Text(tr('noMatchingSettings')))
+              : ListView(
+                  key: ValueKey(query.isEmpty),
+                  keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+                  children: entries,
+                ),
+        ),
+      ],
     );
   }
 }
