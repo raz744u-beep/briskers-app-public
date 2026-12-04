@@ -42,7 +42,11 @@ void main() {
     (tester) async {
       await tester.binding.setSurfaceSize(const Size(390, 820));
       addTearDown(() => tester.binding.setSurfaceSize(null));
-      final client = SupabaseClient('https://example.test', 'test-key');
+      final client = SupabaseClient(
+        'https://example.test',
+        'test-key',
+        authOptions: const AuthClientOptions(autoRefreshToken: false),
+      );
       addTearDown(client.dispose);
       final db = BriskersLocalDatabase(NativeDatabase.memory());
       debugUseLocalDatabase(db);
