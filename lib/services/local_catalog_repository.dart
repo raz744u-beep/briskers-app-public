@@ -9,6 +9,47 @@ class LocalCatalogRepository {
 
   final BriskersLocalDatabase _database;
 
+  Future<void> _prepareLaborDefaults() => _database.customStatement(
+    'CREATE TABLE IF NOT EXISTS local_catalog_labor_defaults ('
+    'business_id TEXT NOT NULL, item_id TEXT NOT NULL, minutes INTEGER NOT NULL, '
+    'PRIMARY KEY (business_id, item_id))',
+  );
+
+  Future<Map<String, int>> laborDefaults(String businessId) async {
+    await _prepareLaborDefaults();
+    final rows = await _database.customSelect(
+      'SELECT item_id, minutes FROM local_catalog_labor_defaults WHERE business_id=? AND minutes>0',
+      variables: [Variable(businessId)],
+    ).get();
+    return {for (final row in rows) row.read<String>('item_id'): row.read<int>('minutes')};
+  }
+
+  Future<void> saveLaborDefault(String businessId, String id, int minutes) async {
+    if (minutes < 0 || minutes > 600000) {
+      throw ArgumentError.value(minutes, 'minutes');
+    }
+    await _prepareLaborDefaults();
+    await _database.customStatement(
+      'INSERT INTO local_catalog_labor_defaults VALUES (?,?,?) '
+      'ON CONFLICT(business_id,item_id) DO UPDATE SET minutes=excluded.minutes',
+      [businessId, id, minutes],
+    );
+  }
+
+  Future<void> remapLaborDefault(String businessId, String localId, String serverId) async {
+    if (localId == serverId) return;
+    await _prepareLaborDefaults();
+    await _database.customStatement(
+      'INSERT OR REPLACE INTO local_catalog_labor_defaults '
+      'SELECT business_id, ?, minutes FROM local_catalog_labor_defaults WHERE business_id=? AND item_id=?',
+      [serverId, businessId, localId],
+    );
+    await _database.customStatement(
+      'DELETE FROM local_catalog_labor_defaults WHERE business_id=? AND item_id=?',
+      [businessId, localId],
+    );
+  }
+
   Future<bool> hasBootstrap(String businessId) async {
     final rows = await _database.customSelect(
       '''
@@ -39,11 +80,13 @@ class LocalCatalogRepository {
       variables: [Variable<String>(businessId)],
     ).get();
 
+    final labor = await laborDefaults(businessId);
     final mapped = rows.map((row) => <String, dynamic>{
       'id': row.read<String>('id'),
       'name': row.read<String>('name'),
       'description': row.readNullable<String>('description'),
       'item_type': row.read<String>('item_type'),
+      'default_mechanic_minutes': labor[row.read<String>('id')],
       'selling_price': row.read<double>('selling_price'),
       'pricing_unit': row.readNullable<String>('pricing_unit'),
       'cost': row.read<double>('cost'),

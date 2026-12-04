@@ -72,6 +72,7 @@ class OwnerPayrollScreen extends StatefulWidget {
     this.jobId,
     this.invoiceId,
     this.focusLineId,
+    this.defaultMechanicMinutes,
     this.initialTaskId,
     this.invoiceLines = const [],
     this.jobInvoiceLabor = const {},
@@ -95,6 +96,7 @@ class OwnerPayrollScreen extends StatefulWidget {
 
   static const enabled = bool.fromEnvironment('BRISKERS_ENABLE_OWNER_PAYROLL');
 
+  final int? defaultMechanicMinutes;
   final bool reportsOnly;
   final Widget? sharedBottomNavigationBar;
   final String? employeeId;
@@ -623,7 +625,7 @@ class _OwnerPayrollScreenState extends State<OwnerPayrollScreen> with WidgetsBin
     }, verifyPayment: pair);
   }
 
-  Future<void> _assign(String invoiceId, Map<String, dynamic> line, {String? jobId, bool enterHours = false}) async {
+  Future<void> _assign(String invoiceId, Map<String, dynamic> line, {String? jobId, bool enterHours = false, int? initialMinutes}) async {
     final job = jobId ?? widget.jobId;
     if (job == null) return;
     var candidates = <Map<String, dynamic>>[];
@@ -660,7 +662,7 @@ class _OwnerPayrollScreenState extends State<OwnerPayrollScreen> with WidgetsBin
     final rate = employee['rate'] as int? ?? 0;
     int? assignedMinutes;
     if (enterHours) {
-      final value = await showTaskHours(context);
+      final value = await showTaskHours(context, initialMinutes: initialMinutes);
       final hours = double.tryParse(value ?? '');
       if (hours == null || !hours.isFinite || hours < 0 || hours > 10000 || !mounted) {
         return;
@@ -2688,6 +2690,10 @@ class _OwnerPayrollScreenState extends State<OwnerPayrollScreen> with WidgetsBin
       r['invoice_id']==widget.invoiceId && r['source_line_id']==widget.focusLineId,).firstOrNull;
     final rows = _work.where((r)=>r['job_id']==widget.jobId && r['invoice_id']==widget.invoiceId &&
       r['source_line_id']==widget.focusLineId,).toList();
+    final payrollDefault = widget.defaultMechanicMinutes;
+    final canAssign = source != null
+        ? source['source_active'] != 0
+        : payrollDefault != null && !_loadingLocal && _canView;
     return Scaffold(bottomNavigationBar: widget.sharedBottomNavigationBar,
       backgroundColor: taskCanvas,
       appBar: const ApprovedTasksHeader(title: 'Labor Assignments'),
@@ -2726,13 +2732,16 @@ class _OwnerPayrollScreenState extends State<OwnerPayrollScreen> with WidgetsBin
               style: TextButton.styleFrom(foregroundColor: BriskersColors.destructive),
               child:Text('Remove ${_employeeLabel(row['employee_id'] as String)}',),),),
         ],
-        if(source!=null && source['source_active']!=0)
+        if(canAssign && widget.invoiceId != null)
           FilledButton.icon(style: FilledButton.styleFrom(
             backgroundColor: BriskersColors.confirm, foregroundColor: Colors.white,
             padding: const EdgeInsets.symmetric(vertical: 14)),onPressed:_busy?null:()=>_assign(widget.invoiceId!,{
-            'id':widget.focusLineId,'description':source['description'],}),
+            'id':widget.focusLineId,'description':source?['description'],
+            }, enterHours: payrollDefault != null,
+            initialMinutes: rows.isEmpty ? payrollDefault : null),
             icon:const Icon(Icons.person_add_alt_1),label:const Text('Add mechanic'),),
-        if(!_loadingLocal && source==null) const Text('No saved invoice labor is available for this line.'),
+        if(!_loadingLocal && source==null && payrollDefault==null)
+          const Text('No saved invoice labor is available for this line.'),
       ],),),);
   }
 

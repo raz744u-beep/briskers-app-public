@@ -145,6 +145,7 @@ class _CatalogSettingsScreenState extends State<CatalogSettingsScreen> {
         category: result['category']?.toString(),
         barcode: result['barcode']?.toString(),
         active: result['active'] == true,
+        defaultMechanicMinutes: result['default_mechanic_minutes'] as int?,
       );
       await _load();
       // Best-effort background-style flush. The local save is already
@@ -419,6 +420,8 @@ class CatalogItemDialogState extends State<CatalogItemDialog> {
   late String _itemType;
   late bool _taxable;
   late bool _active;
+  late bool _includeMechanicLabor;
+  late final TextEditingController _mechanicHours;
   String? _error;
 
   @override
@@ -442,6 +445,9 @@ class CatalogItemDialogState extends State<CatalogItemDialog> {
     _itemType = item?['item_type']?.toString() ?? 'non_inventory';
     _taxable = item?['taxable'] != false;
     _active = item?['active'] != false;
+    final minutes = item?['default_mechanic_minutes'] as int? ?? 0;
+    _includeMechanicLabor = minutes > 0;
+    _mechanicHours = TextEditingController(text: minutes > 0 ? (minutes / 60).toStringAsFixed(2) : '1.00');
   }
 
   @override
@@ -452,6 +458,7 @@ class CatalogItemDialogState extends State<CatalogItemDialog> {
     _unit.dispose();
     _cost.dispose();
     _barcode.dispose();
+    _mechanicHours.dispose();
     super.dispose();
   }
 
@@ -473,6 +480,13 @@ class CatalogItemDialogState extends State<CatalogItemDialog> {
       return;
     }
 
+    final hours = double.tryParse(_mechanicHours.text.trim());
+    if (_includeMechanicLabor &&
+        (hours == null || !hours.isFinite || hours < 1 / 60 || hours > 10000)) {
+      setState(() => _error = 'Enter valid default mechanic hours.');
+      return;
+    }
+
     Navigator.pop(
       context,
       <String, dynamic>{
@@ -486,6 +500,7 @@ class CatalogItemDialogState extends State<CatalogItemDialog> {
         'category': _category.trim().isEmpty ? null : _category.trim(),
         'barcode': _emptyToNull(_barcode.text),
         'active': _active,
+        'default_mechanic_minutes': _includeMechanicLabor ? (hours! * 60).round() : 0,
       },
     );
   }
@@ -681,6 +696,22 @@ class CatalogItemDialogState extends State<CatalogItemDialog> {
                         ),
                       ),
                       const SizedBox(height: 6),
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('Include mechanic labor'),
+                        subtitle: const Text('For payroll only. The flat price stays the same.'),
+                        value: _includeMechanicLabor,
+                        onChanged: (value) => setState(() => _includeMechanicLabor = value),
+                      ),
+                      if (_includeMechanicLabor)
+                        TextField(
+                          controller: _mechanicHours,
+                          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                          decoration: const InputDecoration(
+                            labelText: 'Default mechanic hours',
+                            border: fieldBorder,
+                          ),
+                        ),
                       SwitchListTile(
                         contentPadding: EdgeInsets.zero,
                         title: const Text('Taxable'),

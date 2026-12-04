@@ -29,6 +29,7 @@ class CatalogSyncService {
     String? category,
     String? barcode,
     required bool active,
+    int? defaultMechanicMinutes,
   }) async {
     final id = itemId ?? 'local-catalog-${DateTime.now().toUtc().microsecondsSinceEpoch}';
     final payload = <String, dynamic>{
@@ -59,6 +60,9 @@ class CatalogSyncService {
         barcode: barcode,
         active: active,
       );
+      if (defaultMechanicMinutes != null) {
+        await _repository.saveLaborDefault(businessId, id, defaultMechanicMinutes);
+      }
       await localDatabase.customStatement(
         '''
         INSERT INTO sync_outbox (
@@ -109,6 +113,7 @@ class CatalogSyncService {
           );
           final localId = row.read<String>('entity_id');
           if (localId != serverId) {
+            await _repository.remapLaborDefault(businessId, localId, serverId);
             await localDatabase.customStatement(
               'DELETE FROM local_catalog_items WHERE business_id = ? AND id = ?',
               [businessId, localId],

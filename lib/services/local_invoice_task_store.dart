@@ -7,6 +7,7 @@ import 'invoice_labor_work_summary.dart';
 import 'local_task_assignment_store.dart';
 import 'local_task_schedule.dart';
 import 'local_job_work_date.dart';
+import 'local_catalog_repository.dart';
 
 /// Derived task identities follow saved invoice identities. This store never
 /// changes an invoice, a document number, or a mechanic's earned work.
@@ -40,6 +41,24 @@ class LocalInvoiceTaskStore {
       '(business_id TEXT NOT NULL,task_id TEXT NOT NULL,invoice_id TEXT,'
       'line_id TEXT,source_kind TEXT NOT NULL,active INTEGER NOT NULL DEFAULT 1,'
       'PRIMARY KEY(business_id,task_id))');
+  }
+
+  Future<Set<String>> activeLines(String business, String document) async {
+    await prepare();
+    final rows = await db.customSelect(
+      'SELECT line_id FROM regular_payroll_task_sources '
+      "WHERE business_id=? AND invoice_id=? AND source_kind='invoice' AND active=1",
+      variables: [Variable(business), Variable(document)],
+    ).get();
+    return rows.map((row) => row.readNullable<String>('line_id')).whereType<String>().toSet();
+  }
+
+  Future<Map<String, int>> _catalogDefaults(String business, Object? status) {
+    if (['closed', 'void', 'voided', 'cancelled', 'canceled', 'deleted']
+        .contains(status?.toString().toLowerCase())) {
+      return Future.value(const {});
+    }
+    return LocalCatalogRepository(database: db).laborDefaults(business);
   }
 
   Future<void> save(String business, String document, Map<String, dynamic> detail, {bool ownerAssignedOpenDocument = false, String? selectedServiceLine}) async {
@@ -89,7 +108,10 @@ class LocalInvoiceTaskStore {
       ).get();
       final selected = linked.map((r) => r.data['line_id']).toSet();
       if (selectedServiceLine != null) selected.add(selectedServiceLine);
-      final taskLines = rows.where((r) => isInvoiceLaborLine(r) || selected.contains(r['id']));
+      final defaults = await _catalogDefaults(business, source.data['document_status'] ?? detail['status']);
+      final taskLines = rows.where((line) => isInvoiceLaborLine(line) ||
+          selected.contains(line['id']) || defaults.containsKey(line['item_id']?.toString()));
+      final taskLineIds = taskLines.map((line) => line['id']).toSet();
       for (final line in taskLines) {
         final id = line['id'] as String;
         final retained = await db.customSelect(
@@ -104,14 +126,19 @@ class LocalInvoiceTaskStore {
         if(canonical.length>1) { throw StateError('Invoice labor identity needs review.'); }
         final task = retained.isNotEmpty ? retained.single.read<String>('task_id')
           : canonical.isNotEmpty ? canonical.single.read<String>('id') : jsonEncode([job, document, id]);
-        final hours = isInvoiceLaborLine(line) ? invoiceLaborHours(line) : null;
+        final billedLabor = isInvoiceLaborLine(line);
+        final hours = billedLabor ? invoiceLaborHours(line) : null;
+        final defaultMinutes = defaults[line['item_id']?.toString()] ?? 0;
+        final planned = billedLabor
+            ? ((hours ?? 0) * 100).round()
+            : (defaultMinutes * 100 + 30) ~/ 60;
         final description = (line['description'] ?? line['name'] ?? 'Invoice labor').toString();
         final newTask = retained.isEmpty && canonical.isEmpty;
         await db.customStatement(
           'INSERT INTO regular_payroll_tasks VALUES(?,?,?,?,?,?) '
-          'ON CONFLICT(business_id,id) DO UPDATE SET description=excluded.description,planned=excluded.planned',
-          [business, task, job, jsonEncode([document, id]), description,
-            hours == null ? 0 : (hours * 100).round()],
+          'ON CONFLICT(business_id,id) DO UPDATE SET description=excluded.description,'
+          'planned=CASE WHEN ? THEN excluded.planned ELSE regular_payroll_tasks.planned END',
+          [business, task, job, jsonEncode([document, id]), description, planned, billedLabor ? 1 : 0],
         );
         if(newTask) await LocalTaskSchedule(db).created(business,task,taskDate,inherited:true);
         await db.customStatement(
@@ -122,7 +149,7 @@ class LocalInvoiceTaskStore {
       }
       for (var position=0;position<rows.length;position++) {
         final line=rows[position];
-        if(!isInvoiceLaborLine(line) && !selected.contains(line['id'])) continue;
+        if (!taskLineIds.contains(line['id'])) continue;
         await db.customStatement('INSERT INTO regular_payroll_task_order(business_id,task_id,line_position) '
           'SELECT business_id,task_id,? FROM regular_payroll_task_sources WHERE business_id=? AND invoice_id=? AND line_id=? '
           'ON CONFLICT(business_id,task_id) DO UPDATE SET line_position=excluded.line_position',
@@ -148,7 +175,13 @@ class LocalInvoiceTaskStore {
       "WHERE s.business_id=? AND s.invoice_id=? AND s.source_kind='invoice' AND s.active=1",
       variables:[Variable(business),Variable(document)]).get();
     final linked=actual.map((r)=>r.data['line_id']).toSet();
-    final expected={for(var i=0;i<rows.length;i++) if(isInvoiceLaborLine(rows[i]) || linked.contains(rows[i]['id'])) rows[i]['id']:i};
+    final defaults = await _catalogDefaults(business, documentRow?.data['status'] ?? detail['status']);
+    final expected = {
+      for (var i = 0; i < rows.length; i++)
+        if (isInvoiceLaborLine(rows[i]) || linked.contains(rows[i]['id']) ||
+            defaults.containsKey(rows[i]['item_id']?.toString()))
+          rows[i]['id']: i,
+    };
     if(actual.length!=expected.length || actual.any((r)=>expected[r.data['line_id']]!=r.data['line_position'])) {
       await save(business,document,detail);
     } else if (detail['job_id'] is String) {

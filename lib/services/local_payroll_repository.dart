@@ -280,7 +280,7 @@ class LocalPayrollRepository {
           lines.every((r)=>r['id'] is String && (r['id'] as String).isNotEmpty) &&
           lines.map((r)=>r['id']).toSet().length==lines.length;
         checked++;
-        if(!usable || lines.where(isInvoiceLaborLine).length!=afterCount) {
+        if(!usable || lines.where(isInvoiceLaborLine).length>afterCount) {
           unavailable++;
         }
         if(afterCount>before)recovered+=afterCount-before;
