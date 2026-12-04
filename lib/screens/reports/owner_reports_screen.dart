@@ -203,12 +203,18 @@ class _OwnerReportsScreenState extends State<OwnerReportsScreen>
                 padding: EdgeInsets.zero, icon: const Icon(Icons.edit_outlined)),
             ]),
             const Spacer(),
-            FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft,
-              child: Text(title, maxLines: 1, softWrap: false,
-                style: const TextStyle(fontSize: 14, height: 1.1, fontWeight: FontWeight.w800))),
+            SizedBox(
+              height: MediaQuery.textScalerOf(context).scale(17),
+              child: FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft,
+                child: Text(title, maxLines: 1, softWrap: false,
+                  style: const TextStyle(fontSize: 14, height: 1.1, fontWeight: FontWeight.w800))),
+            ),
             const SizedBox(height: 4),
-            FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: Text(value,
-              style: const TextStyle(fontSize: 25, height: 1.1, fontWeight: FontWeight.w800, color: Color(0xFF111A31)))),
+            SizedBox(
+              height: MediaQuery.textScalerOf(context).scale(30),
+              child: FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: Text(value,
+                style: const TextStyle(fontSize: 25, height: 1.1, fontWeight: FontWeight.w800, color: Color(0xFF111A31)))),
+            ),
             if (subtitle != null) Text(subtitle, maxLines: 1, overflow: TextOverflow.ellipsis,
               style: const TextStyle(fontSize: 10, height: 1.1, color: BriskersColors.secondaryText)),
           ]))));
@@ -257,7 +263,7 @@ class _OwnerReportsScreenState extends State<OwnerReportsScreen>
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       GridView.builder(shrinkWrap: true, physics: const NeverScrollableScrollPhysics(), itemCount: 4,
         gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: 2,
-          mainAxisExtent: MediaQuery.textScalerOf(context).scale(126),
+          mainAxisExtent: MediaQuery.textScalerOf(context).scale(136),
           crossAxisSpacing: 10, mainAxisSpacing: 10),
         itemBuilder: (context, index) {
           final metric = _tiles[index];

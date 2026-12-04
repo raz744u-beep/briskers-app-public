@@ -287,7 +287,8 @@ class _OwnerReportTransactionsScreenState
                     ),
                   ],
                   onChanged: (v) {
-                    if (v != null) setState(() {
+                    if (v == null) return;
+                    setState(() {
                       _basis = v;
                       _reviewOnly = false;
                     });
