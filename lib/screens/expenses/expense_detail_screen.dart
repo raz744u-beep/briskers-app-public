@@ -35,6 +35,7 @@ import '../payroll/payroll_payment_correction.dart';
 import 'expense_entry_screen.dart';
 import 'transaction_recurring_dialog.dart';
 import '../settings/offline_recurring_screen.dart';
+import '../jobs/job_document_screen.dart';
 import '../../core/recurring_schedule_status.dart';
 
 /// True for Android SAF folder grants that can be restored by user selection.
@@ -69,6 +70,7 @@ class ExpenseDetailScreen extends StatefulWidget {
     super.key,
     required this.businessId,
     required this.transactionId,
+    this.roleCode,
     this.allowRecurring = true,
     this.canDeleteTransaction = false,
     this.cachedDetail,
@@ -85,6 +87,7 @@ class ExpenseDetailScreen extends StatefulWidget {
   final VoidCallback? onChanged;
   final String businessId;
   final String transactionId;
+  final String? roleCode;
   final bool allowRecurring;
   final bool canDeleteTransaction;
   final Map<String, dynamic>? cachedDetail;
@@ -105,6 +108,21 @@ class _ExpenseDetailScreenState extends State<ExpenseDetailScreen>
   @override
   Color get modalAccent => BriskersColors.expenses;
   BriskersApi get _api => widget.api;
+
+  void _openLinkedInvoice(String documentId) {
+    Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => JobDocumentScreen(
+          businessId: widget.businessId,
+          documentId: documentId,
+          isOwner: widget.roleCode == 'owner',
+          roleCode: widget.roleCode,
+          canManageExpenses: const {'owner', 'manager', 'office'}
+              .contains(widget.roleCode),
+        ),
+      ),
+    );
+  }
   final _picker = ImagePicker();
   static const _expenseIqChannel = MethodChannel('com.briskers/expenseiq');
   late LocalAttachmentCache _attachmentCache;
@@ -2041,6 +2059,12 @@ class _ExpenseDetailScreenState extends State<ExpenseDetailScreen>
     final jobTitle = detail['job_title']?.toString().trim() ?? '';
     final customerName = detail['job_customer_name']?.toString().trim() ?? '';
     final documentNumber = detail['document_number']?.toString().trim() ?? '';
+    final documentId = detail['document_id']?.toString().trim() ?? '';
+    final VoidCallback? openInvoice =
+        documentId.isEmpty ? null : () => _openLinkedInvoice(documentId);
+    final invoiceLabel = documentNumber.isNotEmpty
+        ? 'Invoice #$documentNumber'
+        : (openInvoice != null ? 'Open invoice' : '');
     final contextLine = <String>[
       if (customerName.isNotEmpty) customerName,
       if (jobNumber.isNotEmpty || jobTitle.isNotEmpty)
@@ -2048,7 +2072,6 @@ class _ExpenseDetailScreenState extends State<ExpenseDetailScreen>
           if (jobNumber.isNotEmpty) jobNumber,
           if (jobTitle.isNotEmpty) jobTitle,
         ].join(' — '),
-      if (documentNumber.isNotEmpty) 'Invoice #$documentNumber',
     ].join(' • ');
     final recurring = _sourceSchedule ?? detail['recurring_rule'];
     final recurringRule = recurring is Map
@@ -2162,7 +2185,7 @@ class _ExpenseDetailScreenState extends State<ExpenseDetailScreen>
             ),
           ),
           const SizedBox(height: 12),
-          if (contextLine.isNotEmpty) ...[
+          if (contextLine.isNotEmpty || invoiceLabel.isNotEmpty) ...[
             Card(
               margin: EdgeInsets.zero,
               child: ListTile(
@@ -2171,7 +2194,30 @@ class _ExpenseDetailScreenState extends State<ExpenseDetailScreen>
                   'Linked to',
                   style: TextStyle(fontWeight: FontWeight.w700),
                 ),
-                subtitle: Text(contextLine),
+                subtitle: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (contextLine.isNotEmpty) Text(contextLine),
+                    if (invoiceLabel.isNotEmpty)
+                      Text(
+                        invoiceLabel,
+                        style: openInvoice == null
+                            ? null
+                            : const TextStyle(
+                                color: BriskersColors.invoices,
+                                decoration: TextDecoration.underline,
+                              ),
+                      ),
+                  ],
+                ),
+                onTap: openInvoice,
+                trailing: openInvoice == null
+                    ? null
+                    : const Icon(
+                        Icons.chevron_right,
+                        color: BriskersColors.invoices,
+                      ),
               ),
             ),
             const SizedBox(height: 12),
@@ -2218,7 +2264,11 @@ class _ExpenseDetailScreenState extends State<ExpenseDetailScreen>
             _DetailRow(label: 'Payment method', value: method),
           if (jobNumber.isNotEmpty) _DetailRow(label: 'Job', value: jobNumber),
           if (documentNumber.isNotEmpty)
-            _DetailRow(label: 'Invoice', value: documentNumber),
+            _DetailRow(
+              label: 'Invoice',
+              value: documentNumber,
+              onTap: openInvoice,
+            ),
           if (widget.allowRecurring && recurringOccurrence)
             Card(
               margin: const EdgeInsets.only(top: 12),
@@ -2370,15 +2420,16 @@ class _ExpenseDetailScreenState extends State<ExpenseDetailScreen>
 }
 
 class _DetailRow extends StatelessWidget {
-  const _DetailRow({required this.label, required this.value});
+  const _DetailRow({required this.label, required this.value, this.onTap});
 
   final String label;
   final String value;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
     if (value.isEmpty) return const SizedBox.shrink();
-    return Padding(
+    final row = Padding(
       padding: const EdgeInsets.symmetric(vertical: 8),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -2399,10 +2450,22 @@ class _DetailRow extends StatelessWidget {
               textAlign: TextAlign.right,
               maxLines: 3,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontWeight: FontWeight.w700),
+              style: TextStyle(
+                fontWeight: FontWeight.w700,
+                color: onTap == null ? null : BriskersColors.invoices,
+                decoration: onTap == null ? null : TextDecoration.underline,
+              ),
             ),
           ),
         ],
+      ),
+    );
+    if (onTap == null) return row;
+    return InkWell(
+      onTap: onTap,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: kMinInteractiveDimension),
+        child: Align(alignment: Alignment.centerLeft, child: row),
       ),
     );
   }

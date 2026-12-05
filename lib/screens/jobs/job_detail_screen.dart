@@ -4543,6 +4543,7 @@ class _JobDetailScreenState extends State<JobDetailScreen>
         builder: (_) => ExpenseDetailScreen(
           businessId: widget.businessId,
           transactionId: transactionId,
+          roleCode: widget.roleCode,
           // Safe as read-only preview in both Auto and Force Offline.
           cachedDetail: cached,
           allowRecurring:

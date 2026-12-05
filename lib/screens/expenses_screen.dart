@@ -1803,6 +1803,7 @@ class _ExpensesScreenState extends State<ExpensesScreen>
         builder: (_) => ExpenseDetailScreen(
           businessId: widget.businessId,
           transactionId: id,
+          roleCode: widget.roleCode,
           onChanged: () => changed = true,
           allowRecurring: _allowRecurring,
           canDeleteTransaction: widget.roleCode == 'owner',

@@ -1,11 +1,16 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:briskers_app/core/connection_mode.dart';
 import 'package:briskers_app/local/briskers_local_database.dart'
     show BriskersLocalDatabase;
+import 'package:briskers_app/local/local_database_provider.dart';
 import 'package:briskers_app/screens/expenses/expense_detail_screen.dart';
+import 'package:briskers_app/screens/jobs/job_document_screen.dart';
 import 'package:briskers_app/services/briskers_api.dart';
 import 'package:briskers_app/services/expenseiq_local_photo_sync.dart';
+import 'package:briskers_app/services/local_document_detail_cache.dart';
+import 'package:briskers_app/services/local_document_sql_store.dart';
 import 'package:briskers_app/services/local_financial_cache.dart';
 import 'package:briskers_app/services/offline_recurring_repository.dart';
 import 'package:drift/native.dart';
@@ -135,6 +140,7 @@ void main() {
         home: ExpenseDetailScreen(
           businessId: _business,
           transactionId: _transaction,
+          roleCode: 'office',
           canDeleteTransaction: true,
           cachedDetail: summary,
           api: api,
@@ -146,6 +152,71 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
   }
+
+  testWidgets('both invoice links open the saved document ID offline', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 720);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    debugUseLocalDatabase(database);
+    addTearDown(() => debugUseLocalDatabase(null));
+    final sqliteWritesEnabled = LocalDocumentDetailCache.sqliteWritesEnabled;
+    LocalDocumentDetailCache.sqliteWritesEnabled = true;
+    addTearDown(() {
+      LocalDocumentDetailCache.sqliteWritesEnabled = sqliteWritesEnabled;
+    });
+    const invoiceId = 'synthetic-linked-invoice';
+    await tester.runAsync(() => LocalDocumentSqlStore.write(
+      database,
+      LocalDocumentDetailCache.key(_business, invoiceId),
+      jsonEncode({
+        'id': invoiceId,
+        'business_id': _business,
+        'kind': 'invoice',
+        'document_number': '1234',
+        'status': 'issued',
+        'customer_name': 'Synthetic invoice customer',
+        'total_amount': 100,
+        'paid_amount': 0,
+        'lines': <Object>[],
+      }),
+    ));
+    final detail = {
+      ..._fullDetail(),
+      'document_id': invoiceId,
+      'document_number': '1234',
+    };
+    final api = _Api();
+    await open(tester, api: api, cache: _Cache(database, detail: detail));
+
+    for (final label in ['Invoice #1234', '1234']) {
+      final link = find.text(label);
+      await tester.ensureVisible(link);
+      await tester.tap(link);
+      await tester.pumpAndSettle();
+      for (var frame = 0;
+          frame < 20 && find.text('Synthetic invoice customer').evaluate().isEmpty;
+          frame++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      expect(find.text('Synthetic invoice customer'), findsOneWidget);
+      final invoice = find.byType(JobDocumentScreen);
+      final route = tester.widget<JobDocumentScreen>(invoice);
+      expect(route.documentId, invoiceId);
+      expect(route.businessId, _business);
+      expect(route.roleCode, 'office');
+      expect(route.isOwner, isFalse);
+      Navigator.of(tester.element(invoice)).pop();
+      await tester.pumpAndSettle();
+      expect(find.byType(ExpenseDetailScreen), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    }
+    expect(api.detailCalls + api.permissionCalls, 0);
+  });
 
   testWidgets('offline detail opens from disk without a route summary', (
     tester,
