@@ -13,6 +13,7 @@ case "$(basename "$baseline")" in
   Briskers-v0.10.9-b2566.apk) expected=62cb4723999c8767a9af128828837d297d0add476c899f7505ebbdde58c174d9 ;;
   Briskers-v0.10.9-b2567.apk) expected=e92e6d3884aac51d579550acbd0cd13713aa9d17381e5b327be6d7cb1eeee952 ;;
   Briskers-v0.10.9-b2568.apk) expected=b2e86c27dbd822127f74d2e75e56c0828bce85dc95efa88d9c19b2e0d1a51a88 ;;
+  Briskers-v0.10.9-b4863.apk) expected=382839dc39ff3810cf5c6eca3a101218756784486d907516e51f627c1a56efb1 ;;
   *) echo "Unknown signed upgrade baseline" >&2; exit 1 ;;
 esac
 printf '%s  %s\n' "$expected" "$baseline" | sha256sum -c
@@ -132,6 +133,8 @@ if [ -n "$intermediate" ]; then
   launch
   check_records receipt-baseline-launched
 fi
+adb logcat -d > "$evidence/baseline-emulator-logcat.txt"
+adb logcat -c
 adb install -r "$candidate" | tee "$evidence/install-result.txt"
 test "$(adb shell stat -c %u "$state" | tr -d '\r')" = "$uid"
 check_records after-install
@@ -164,7 +167,8 @@ if [[ "${GITHUB_REF_NAME:-}" == candidate/lan-wifi-android ]]; then
   grep -F 'Briskers website alert client initialized' "$evidence/emulator-logcat.txt" > "$evidence/website-alert-startup.txt" ||
     { echo "The signed APK did not initialize its website alert client" >&2; exit 1; }
 fi
-if grep -E 'FATAL EXCEPTION|Fatal signal [0-9]+.*briskers' "$evidence/emulator-logcat.txt"; then
+if grep -E 'FATAL EXCEPTION|Fatal signal [0-9]+.*briskers' \
+    "$evidence/baseline-emulator-logcat.txt" "$evidence/emulator-logcat.txt"; then
   echo "Emulator app crashed" >&2; exit 1
 fi
 printf '%s\n' "baseline=$(basename "$baseline")" "candidate=$(basename "$candidate")" "intermediate=${intermediate##*/}" \
