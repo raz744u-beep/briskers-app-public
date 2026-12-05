@@ -255,6 +255,38 @@ void main() {
     },
   );
   test(
+    'exact saved receipt links retire a stale journal row from the report only',
+    () {
+      final doc = invoice('a')
+        ..['payments'] = [
+          {
+            'id': 'posted-receipt',
+            'client_operation_id': 'original-receipt',
+            'financial_transaction_id': 'ledger',
+          },
+        ];
+      final financial = [
+        cash('ledger'),
+        {...cash('invoice-payment:original-receipt'), 'sync_state': 'pending'},
+      ];
+      final receipts = [
+        receipt('original-receipt', state: 'local_finalized'),
+        receipt('posted-receipt', op: 'original-receipt'),
+      ];
+      final before = jsonEncode([doc, financial, receipts]);
+      final rows = merge(financial, receipts, docs: [doc]);
+      final report = OwnerReportPeriod(
+        data([doc], rows),
+        period,
+        ReportTransactionBasis.payments,
+      );
+      expect(rows.single['id'], 'ledger');
+      expect(report.paymentsNeedingReview, isEmpty);
+      expect(report.verifiedIncome, 11000);
+      expect(jsonEncode([doc, financial, receipts]), before);
+    },
+  );
+  test(
     'legacy entries with no exact payment link cannot silently double income or be guessed away',
     () {
       final f = [cash('financial')],
@@ -263,6 +295,15 @@ void main() {
       final rows = merge(f, r);
       expect(rows, hasLength(2));
       expect(rows.last['_report_payment_review'], isTrue);
+      expect(rows.last['_report_payment_issue'], 'missing_ledger_link');
+      expect(rows.last['_report_payment_candidates'], [
+        {
+          'id': 'financial',
+          'amount': 110,
+          'transaction_date': '2026-11-19',
+          'payment_id': null,
+        },
+      ]);
       expect(
         data([
           invoice('a'),

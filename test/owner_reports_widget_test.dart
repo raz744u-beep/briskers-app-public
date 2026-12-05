@@ -6,7 +6,9 @@ import 'support/handoff_qa_fonts.dart';
 import 'package:briskers_app/core/briskers_colors.dart';
 import 'package:briskers_app/core/owner_report_models.dart';
 import 'package:briskers_app/local/briskers_local_database.dart' show BriskersLocalDatabase;
+import 'package:briskers_app/screens/jobs/job_document_screen.dart';
 import 'package:briskers_app/screens/reports/owner_reports_screen.dart';
+import 'package:briskers_app/screens/reports/owner_report_transactions_screen.dart';
 import 'package:briskers_app/services/local_owner_reports.dart';
 import 'package:briskers_app/widgets/briskers_curved_tabs.dart';
 import 'package:drift/native.dart';
@@ -119,7 +121,49 @@ void main() {
     expect(find.text('Confirmed customer'), findsNothing);
     expect(find.textContaining('Payment reference could not be matched'), findsOneWidget);
     expect(find.text('Verified subtotal'), findsOneWidget);
+    await tester.tap(find.text('Flagged customer'));
+    await tester.pumpAndSettle();
+    expect(find.text('Payment review'), findsOneWidget);
+    expect(find.text('The linked invoice is unavailable in saved records.'), findsOneWidget);
+    expect(find.text('View invoice payments'), findsNothing);
     expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+  testWidgets('linked payment review details open the exact invoice Payment tab', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(360, 820));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final saved = fixture();
+    final report = OwnerReportData(
+      business: 'shop', invoices: saved.invoices, jobs: [], labor: [], expenses: [],
+      transactions: [
+        ...saved.transactions,
+        {
+          'id': 'held', 'document_id': 'invoice', 'amount': 50,
+          'direction': 'income', 'transaction_date': '2026-11-19',
+          '_report_receipt_id': 'saved-reference',
+          '_report_payment_review': true,
+          '_report_payment_issue': 'missing_ledger_link',
+          '_report_payment_candidates': [
+            {'id': 'income', 'amount': 50, 'transaction_date': '2026-11-19'},
+          ],
+        },
+      ],
+    );
+    await tester.pumpWidget(MaterialApp(home: OwnerReportTransactionsScreen(
+      businessId: 'shop', isOwner: true, data: report,
+      period: ReportPeriod(DateTime(2026, 11, 1), DateTime(2026, 11, 30)),
+      initialBasis: ReportTransactionBasis.payments, initialReviewOnly: true,
+    )));
+    await tester.tap(find.text('#6380 · Jennifer'));
+    await tester.pumpAndSettle();
+    expect(find.text('Saved ledger entries to check'), findsOneWidget);
+    expect(find.text('Receipt reference saved-reference'), findsOneWidget);
+    await tester.tap(find.text('View invoice payments'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    final invoice = tester.widget<JobDocumentScreen>(find.byType(JobDocumentScreen));
+    expect(invoice.documentId, 'invoice');
+    expect(invoice.initialTab, 'payment');
     await tester.pumpWidget(const SizedBox());
   });
   testWidgets('overview has four configurable slots and preserves the installed dock', (tester) async {

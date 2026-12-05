@@ -103,7 +103,7 @@ class _OwnerReportTransactionsScreenState
     }
   }
 
-  Future<void> _invoice(ReportPeriodEntry entry) async {
+  Future<void> _invoice(ReportPeriodEntry entry, {bool showPayment = false}) async {
     final doc = entry.invoice;
     if (doc == null || !widget.isOwner) return;
     await Navigator.push<void>(
@@ -115,12 +115,89 @@ class _OwnerReportTransactionsScreenState
           isOwner: true,
           roleCode: 'owner',
           canManageExpenses: true,
+          initialTab: showPayment ? 'payment' : 'items',
           initialDocumentSummary: doc,
           sharedBottomNavigationBar: widget.sharedBottomNavigationBar,
         ),
       ),
     );
     if (mounted) await _refresh();
+  }
+
+  Future<void> _paymentReview(ReportPeriodEntry entry) async {
+    final row = entry.row;
+    final candidates = (row['_report_payment_candidates'] as List? ?? const [])
+        .whereType<Map>().toList();
+    final openInvoice = await showDialog<bool>(
+      context: context,
+      builder: (context) => BriskersDialog(
+        title: 'Payment review',
+        icon: Icons.receipt_long_outlined,
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                entry.invoiceNumber.isEmpty
+                    ? entry.name
+                    : 'Invoice #${entry.invoiceNumber} · ${entry.name}',
+                style: const TextStyle(fontWeight: FontWeight.w700),
+              ),
+              Text([
+                _money(entry.gross),
+                if (entry.date case final date?) DateFormat.yMMMd().format(date),
+                if (row['_report_payment_method'] case final String method) method,
+              ].join(' · ')),
+              const SizedBox(height: 12),
+              Text(entry.paymentReviewReason!),
+              const SizedBox(height: 8),
+              const Text('Held out of the verified subtotal while it needs review.'),
+              if (row['_report_receipt_id'] case final String receipt) ...[
+                const SizedBox(height: 8),
+                SelectableText('Receipt reference $receipt'),
+              ],
+              if (candidates.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                const Text('Saved ledger entries to check',
+                  style: TextStyle(fontWeight: FontWeight.w700)),
+                for (final candidate in candidates)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: Text([
+                      _money(reportCents(candidate['amount'])),
+                      if (reportDate(candidate['transaction_date']) case final date?)
+                        DateFormat.yMMMd().format(date),
+                      if (candidate['payment_id'] case final String id)
+                        'Payment $id'
+                      else
+                        'Payment reference missing',
+                    ].join(' · ')),
+                  ),
+              ],
+              if (entry.invoice == null) ...[
+                const SizedBox(height: 8),
+                const Text('The linked invoice is unavailable in saved records.'),
+              ],
+            ],
+          ),
+        ),
+        actions: [
+          OutlinedButton(
+            style: BriskersDialog.cancelStyle,
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Back'),
+          ),
+          if (entry.invoice != null)
+            FilledButton(
+              style: BriskersDialog.confirmStyle(),
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('View invoice payments'),
+            ),
+        ],
+      ),
+    );
+    if (mounted && openInvoice == true) await _invoice(entry, showPayment: true);
   }
 
   Widget _registerRow(
@@ -367,8 +444,14 @@ class _OwnerReportTransactionsScreenState
                         if (date != null) DateFormat('MMM d, yyyy').format(date),
                         entry.paymentReviewReason!,
                       ].join('\n')),
-                      trailing: Text(_money(entry.gross)),
-                      onTap: entry.invoice == null ? null : () => _invoice(entry),
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(_money(entry.gross)),
+                          const Icon(Icons.chevron_right, size: 18),
+                        ],
+                      ),
+                      onTap: () => _paymentReview(entry),
                     );
                   },
                 ))
@@ -387,7 +470,12 @@ class _OwnerReportTransactionsScreenState
                     entry.invoiceNumber.isEmpty ? '—' : '#${entry.invoiceNumber}', entry.name,
                     status, _money(entry.gross), _money(entry.paid),
                     entry.invoice == null ? '—' : _money(entry.amountDue),
-                  ], alternate: index.isOdd, onTap: entry.invoice == null ? null : () => _invoice(entry));
+                  ], alternate: index.isOdd,
+                    onTap: payments && entry.paymentReviewReason != null
+                        ? () => _paymentReview(entry)
+                        : entry.invoice == null
+                        ? null
+                        : () => _invoice(entry, showPayment: payments));
                   if (!payments && index == paidCount) {
                     return Column(children: [
                       _registerRow(['', '', 'Unpaid / Needs review', '${entries.length - paidCount} invoices', '', '', ''], header: true),

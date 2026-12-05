@@ -46,12 +46,14 @@ class ExpensesScreen extends StatefulWidget {
     required this.roleCode,
     this.showAppBar = true,
     this.dockResetToken = 0,
+    this.invoiceFeed,
   });
 
   final String businessId;
   final String roleCode;
   final bool showAppBar;
   final int dockResetToken;
+  final InvoicePaymentFeed? invoiceFeed;
 
   @override
   State<ExpensesScreen> createState() => _ExpensesScreenState();
@@ -64,7 +66,8 @@ class _ExpensesScreenState extends State<ExpensesScreen>
   static const _api = BriskersApi();
   static const _expenseIqChannel = MethodChannel('com.briskers/expenseiq');
   final LocalFinancialCache _localFinancial = LocalFinancialCache();
-  final InvoicePaymentFeed _invoiceFeed = InvoicePaymentFeed();
+  InvoicePaymentFeed get _invoiceFeed => widget.invoiceFeed ?? _defaultInvoiceFeed;
+  final InvoicePaymentFeed _defaultInvoiceFeed = InvoicePaymentFeed();
   List<Map<String, dynamic>> _invoiceReceipts = const [];
   bool _recoveringCachedReceipts = false;
 
@@ -159,8 +162,9 @@ class _ExpensesScreenState extends State<ExpensesScreen>
     // appear unresponsive, particularly after returning from another module.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      unawaited(_restoreFiltersAndLoad());
-      unawaited(_refreshPhotoCounts());
+      unawaited(_restoreFiltersAndLoad().then<void>((_) async {
+        if (mounted) await _refreshPhotoCounts();
+      }));
     });
     if (_owner && Platform.isAndroid) {
       // Photo totals are informational; avoid rebuilding the entire list
@@ -479,6 +483,55 @@ class _ExpensesScreenState extends State<ExpensesScreen>
 
   PayrollDisplayNames _payrollDisplayNames = const PayrollDisplayNames();
 
+  Future<void> _loadSavedTransactions(
+    int epoch,
+    String businessId, {
+    required bool forceOffline,
+    required bool includeDetails,
+  }) async {
+    var localRows = await _localFinancial.loadTransactions(
+      widget.businessId,
+      startDate: _selectedRangeStart,
+      endDate: _selectedRangeEnd,
+      search: !forceOffline && _searching ? _appliedSearch : null,
+      direction: _filter == 'all' ? null : _filter,
+      accountId: _accountFilterId,
+      categoryId: _categoryFilterId,
+      counterpartyId: _counterpartyFilterId,
+      includeCachedDetails: includeDetails,
+    );
+    if (!_isCurrentLoad(epoch, businessId)) return;
+    if (forceOffline) {
+      final scopeRows = localRows;
+      localRows = _matchOfflineSearch(localRows);
+      if (includeDetails) {
+        _offlineScopeRows = scopeRows;
+        _offlineMatches = localRows;
+      }
+    }
+    if (!includeDetails && localRows.isEmpty) return;
+    // The first offline frame displays at most 50 transactions.
+    // Enrich only those rows. Enriching the entire ~1,000-row snapshot
+    // first can delay the page and unnecessarily process many receipts.
+    final hasMoreLocal = localRows.length > _pageSize;
+    // Display cached transactions immediately; full processor-fee
+    // verification is asynchronous and scoped to this navigation epoch.
+    localRows = localRows.take(_pageSize).map(
+      WarrantyReceiptReporting.unverified).toList();
+    // Paint locally committed transactions before loading account/category
+    // dropdown options. An options query failure must not blank Expenses.
+    if (_isCurrentLoad(epoch, businessId) &&
+        (localRows.isNotEmpty || BriskersConnectionModeController.instance.forceOffline)) {
+      setState(() {
+        _transactions = localRows;
+        _hasMore = includeDetails && hasMoreLocal;
+        _loading = false;
+        _showingLocal = true;
+        _error = null;
+      });
+    }
+  }
+
   Future<void> _load({
     bool showLoading = true,
     bool refreshReceipts = false,
@@ -496,11 +549,6 @@ class _ExpensesScreenState extends State<ExpensesScreen>
       _previousServerTransactionProofs = {};
       _serverConfirmedBusinessId = businessId;
     }
-    // Totals are independent of the visible page; never display stale 50-row
-    // sums as though they represented the selected accounting period.
-    if (_showFinancialSummary) {
-      unawaited(_refreshPeriodTotals(force: forceTotals || refreshReceipts));
-    }
     if (showLoading) {
       setState(() {
         // Never blank a previously displayed financial list while refreshing.
@@ -514,6 +562,26 @@ class _ExpensesScreenState extends State<ExpensesScreen>
         _error = null;
         _transactionRefreshFailed = false;
       });
+    }
+
+    final mode = BriskersConnectionModeController.instance;
+    final forceOffline = mode.forceOffline;
+    final forceOnline = mode.forceOnline;
+    if (!forceOnline && _transactions.isEmpty) {
+      try {
+        await _loadSavedTransactions(
+          epoch, businessId, forceOffline: forceOffline, includeDetails: false,
+        );
+        if (_isCurrentLoad(epoch, businessId) && _transactions.isNotEmpty) {
+          await WidgetsBinding.instance.endOfFrame;
+        }
+      } catch (_) {
+        // The full saved-detail read or online page can still succeed.
+      }
+    }
+    if (!_isCurrentLoad(epoch, businessId)) return;
+    if (_showFinancialSummary) {
+      unawaited(_refreshPeriodTotals(force: forceTotals || refreshReceipts));
     }
 
     if (_owner) {
@@ -536,8 +604,18 @@ class _ExpensesScreenState extends State<ExpensesScreen>
       if (!_isCurrentLoad(epoch, businessId)) return;
     }
 
-    // Cached financial rows paint quickly. Restore separately persisted,
-    // previously authenticated server evidence before those rows render.
+    if (!forceOnline) {
+      try {
+        await _loadSavedTransactions(
+          epoch, businessId, forceOffline: forceOffline, includeDetails: true,
+        );
+      } catch (_) {
+        // Keep any rows shown from the saved snapshot.
+      }
+    }
+    if (!_isCurrentLoad(epoch, businessId)) return;
+
+    // Restore separately persisted server evidence after the first saved page.
     // Absence of a proof remains an unknown gray cloud, never a green guess.
     try {
       final proofs = await _localFinancial.loadServerConfirmedTransactions(
@@ -585,55 +663,14 @@ class _ExpensesScreenState extends State<ExpensesScreen>
         unawaited(_refreshInvoiceReceipts(businessId));
       }
     }
-    final mode = BriskersConnectionModeController.instance;
-    final forceOffline = mode.forceOffline;
-    final forceOnline = mode.forceOnline;
-
     if (!forceOnline) {
       try {
-        var localRows = await _localFinancial.loadTransactions(
-          widget.businessId,
-          startDate: _selectedRangeStart,
-          endDate: _selectedRangeEnd,
-          search: !forceOffline && _searching ? _appliedSearch : null,
-          direction: _filter == 'all' ? null : _filter,
-          accountId: _accountFilterId,
-          categoryId: _categoryFilterId,
-          counterpartyId: _counterpartyFilterId,
-          includeCachedDetails: true,
-        );
-        if (!_isCurrentLoad(epoch, businessId)) return;
-        if (forceOffline) {
-          _offlineScopeRows = localRows;
-          localRows = _matchOfflineSearch(localRows);
-          _offlineMatches = localRows;
-        }
-        // The first offline frame displays at most 50 transactions.
-        // Enrich only those rows. Enriching the entire ~1,000-row snapshot
-        // first can delay the page and unnecessarily process many receipts.
-        final hasMoreLocal = localRows.length > _pageSize;
-        // Display cached transactions immediately; full processor-fee
-        // verification is asynchronous and scoped to this navigation epoch.
-        localRows = localRows.take(_pageSize).map(
-          WarrantyReceiptReporting.unverified).toList();
-        // Paint locally committed transactions before loading account/category
-        // dropdown options. An options query failure must not blank Expenses.
-        if (_isCurrentLoad(epoch, businessId) &&
-            (localRows.isNotEmpty || BriskersConnectionModeController.instance.forceOffline)) {
-          setState(() {
-            _transactions = localRows;
-            _hasMore = hasMoreLocal;
-            _loading = false;
-            _showingLocal = true;
-            _error = null;
-          });
-        }
         final localOptions = await _localFinancial.loadOptions(
           widget.businessId,
         );
 
         if (_isCurrentLoad(epoch, businessId) &&
-            (localRows.isNotEmpty || localOptions.isNotEmpty)) {
+            (_transactions.isNotEmpty || localOptions.isNotEmpty)) {
           setState(() {
             _quickTemplates = List<dynamic>.from(
               localOptions['quick_templates'] ?? const [],

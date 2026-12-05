@@ -47,6 +47,18 @@ class ReportPeriodEntry {
   final bool review;
   String? get paymentReviewReason {
     if (reportDate(row['transaction_date']) == null) return 'Payment date is missing.';
+    switch (row['_report_payment_issue']) {
+      case 'conflicting_receipt_amount':
+        return 'Saved copies of this receipt disagree on the amount.';
+      case 'conflicting_receipt_references':
+        return 'Saved receipt references overlap and need to be checked.';
+      case 'duplicate_ledger_reference':
+        return 'Multiple ledger entries use this payment reference.';
+      case 'multiple_ledger_matches':
+        return 'This receipt points to more than one saved ledger reference.';
+      case 'missing_ledger_link':
+        return 'The invoice has saved income, but this receipt has no exact ledger link.';
+    }
     if (review) return 'Payment reference could not be matched to a separate receipt.';
     if (retained == null) return 'Payment amount is missing or invalid.';
     return null;

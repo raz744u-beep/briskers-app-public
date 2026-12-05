@@ -14,6 +14,12 @@ class OwnerReportPaymentMerge {
       return aliases[id] ?? id;
     }
 
+    const journalPrefix = 'invoice-payment:';
+    bool isPaymentJournal(ReportRow row) =>
+        row['sync_state'] == 'pending' &&
+        (row['id']?.toString().startsWith(journalPrefix) ?? false) &&
+        document(row) != null;
+
     Set<String> paymentKeys(ReportRow r, {bool receipt = false}) => {
       for (final key
           in receipt
@@ -26,6 +32,10 @@ class OwnerReportPaymentMerge {
                   'source_receipt_id',
                 ])
         if ((r[key]?.toString() ?? '').isNotEmpty) r[key].toString(),
+      if (!receipt &&
+          isPaymentJournal(r) &&
+          r['id'].toString().length > journalPrefix.length)
+        r['id'].toString().substring(journalPrefix.length),
     };
     final rows = financial
         .map(
@@ -36,30 +46,47 @@ class OwnerReportPaymentMerge {
         )
         .toList();
     final seenFinancialPayments = <String, ReportRow>{};
-    for (final row in rows.where((r) => r['direction'] == 'income')) {
+    for (final row in rows.where(
+      (r) => r['direction'] == 'income' && !isPaymentJournal(r),
+    )) {
       for (final key in paymentKeys(row)) {
         final identity = '${document(row)}:$key';
         final previous = seenFinancialPayments[identity];
         if (previous != null && previous['id'] != row['id']) {
           previous['_report_payment_review'] = true;
           row['_report_payment_review'] = true;
+          previous['_report_payment_issue'] = 'duplicate_ledger_reference';
+          row['_report_payment_issue'] = 'duplicate_ledger_reference';
         }
         seenFinancialPayments[identity] = row;
       }
     }
     final invoiceById = {for (final i in invoices) i['id'].toString(): i};
-    final links = <String, ReportRow>{};
+    final links = <String, Set<String>>{};
     for (final invoice in invoices) {
       for (final raw
           in (invoice['payments'] as List? ?? const []).whereType<Map>()) {
         final p = Map<String, dynamic>.from(raw);
-        for (final key in ['id', 'operation_id', 'server_payment_id']) {
-          if (p[key] != null) links['${invoice['id']}:${p[key]}'] = p;
+        final transaction =
+            (p['transaction_id'] ?? p['financial_transaction_id'])?.toString();
+        if (transaction == null || transaction.isEmpty) continue;
+        for (final key in [
+          'id',
+          'receipt_id',
+          'operation_id',
+          'client_operation_id',
+          'server_payment_id',
+        ]) {
+          if (p[key] != null) {
+            (links['${invoice['id']}:${p[key]}'] ??= {}).add(transaction);
+          }
         }
       }
     }
     final unique = <ReportRow>[];
     final receiptByKey = <String, ReportRow>{};
+    final receiptKeys = <ReportRow, Set<String>>{};
+    final receiptTransactions = <ReportRow, Set<String>>{};
     for (final original in receipts) {
       final r = <String, dynamic>{
         ...original,
@@ -67,25 +94,37 @@ class OwnerReportPaymentMerge {
       };
       final keys = paymentKeys(r, receipt: true);
       if (keys.isEmpty) continue;
-      final previous = keys
+      final transactionIds = {
+        if (r['transaction_id']?.toString().isNotEmpty == true)
+          r['transaction_id'].toString(),
+        for (final key in keys) ...?links['${document(r)}:$key'],
+      };
+      final overlaps = keys
           .map((key) => receiptByKey['${document(r)}:$key'])
           .nonNulls
-          .firstOrNull;
+          .toSet();
+      final previous = overlaps.firstOrNull;
       if (previous != null) {
+        if (overlaps.length > 1) {
+          for (final item in overlaps) {
+            item['_report_payment_review'] = true;
+            item['_report_payment_issue'] = 'conflicting_receipt_references';
+          }
+        }
         if (reportCents(previous['amount']) != reportCents(r['amount'])) {
           previous['_report_payment_review'] = true;
+          previous['_report_payment_issue'] = 'conflicting_receipt_amount';
         }
+        receiptKeys[previous]!.addAll(keys);
+        receiptTransactions[previous]!.addAll(transactionIds);
         for (final key in keys) {
           receiptByKey['${document(r)}:$key'] = previous;
         }
         continue;
       }
-      for (final key in keys) {
-        final p = links['${document(r)}:$key'];
-        final tx = p?['transaction_id'] ?? p?['financial_transaction_id'];
-        if (tx != null && r['transaction_id'] == null) r['transaction_id'] = tx;
-      }
       unique.add(r);
+      receiptKeys[r] = keys;
+      receiptTransactions[r] = transactionIds;
       for (final key in keys) {
         receiptByKey['${document(r)}:$key'] = r;
       }
@@ -105,16 +144,35 @@ class OwnerReportPaymentMerge {
     }
     final matched = <String, List<ReportRow>>{};
     final supplemental = <ReportRow>[];
+    final supersededJournalRows = <ReportRow>{};
     for (final receipt in unique) {
-      final keys = paymentKeys(receipt, receipt: true);
+      final keys = receiptKeys[receipt]!;
+      final transactionIds = receiptTransactions[receipt]!;
       final candidates = <ReportRow>{
-        ...?financialById[receipt['transaction_id']?.toString()],
+        for (final id in transactionIds) ...?financialById[id],
         for (final key in keys) ...?financialByPayment[key],
       };
       final matches = candidates
-          .where((f) => document(f) == null || document(f) == document(receipt))
+          .where(
+            (f) =>
+                !supersededJournalRows.contains(f) &&
+                (document(f) == null || document(f) == document(receipt)),
+          )
           .toList();
-      if (matches.length == 1) {
+      final posted = matches.where((f) => !isPaymentJournal(f)).toList();
+      final amount = reportCents(receipt['amount']);
+      if (transactionIds.length <= 1 &&
+          receipt['_report_payment_review'] != true &&
+          posted.length == 1 &&
+          amount != null &&
+          matches
+              .where(isPaymentJournal)
+              .every((f) => reportCents(f['amount']) == amount) &&
+          (matches.length == 1 ||
+              reportCents(posted.single['amount']) == amount)) {
+        supersededJournalRows.addAll(matches.where(isPaymentJournal));
+        (matched[posted.single['id'].toString()] ??= []).add(receipt);
+      } else if (matches.length == 1 && transactionIds.length <= 1) {
         (matched[matches.single['id'].toString()] ??= []).add(receipt);
       } else {
         final sameInvoice =
@@ -131,13 +189,32 @@ class OwnerReportPaymentMerge {
                   f['invoice_payment_id'] != null &&
                   f['invoice_payment_id'] != serverId,
             );
+        final issue =
+            receipt['_report_payment_issue'] ??
+            (matches.length > 1 || transactionIds.length > 1
+                ? 'multiple_ledger_matches'
+                : sameInvoice.isNotEmpty &&
+                      !distinctServerPayments &&
+                      receipt['_report_new_local_receipt'] != true
+                ? 'missing_ledger_link'
+                : null);
         supplemental.add({
           ...receipt,
-          if (matches.length > 1 ||
-              (sameInvoice.isNotEmpty &&
-                  !distinctServerPayments &&
-                  receipt['_report_new_local_receipt'] != true))
+          if (issue != null) ...{
             '_report_payment_review': true,
+            '_report_payment_issue': issue,
+            '_report_payment_candidates': [
+              for (final row in (matches.isEmpty ? sameInvoice : matches))
+                if (!supersededJournalRows.contains(row))
+                  {
+                    'id': row['id'],
+                    'amount': row['amount'],
+                    'transaction_date': row['transaction_date'],
+                    'payment_id':
+                        row['invoice_payment_id'] ?? row['payment_id'],
+                  },
+            ],
+          },
         });
       }
     }
@@ -155,13 +232,22 @@ class OwnerReportPaymentMerge {
             doc?['customer_name'] ??
             receipt['customer_name'] ??
             f['counterparty'],
+        '_report_receipt_id': receipt['receipt_id'],
+        '_report_receipt_state': receipt['receipt_state'],
+        '_report_receipt_operation': receipt['operation_id'],
+        '_report_payment_method': receipt['payment_method'],
         if (receipt['_report_payment_review'] == true)
           '_report_payment_review': true,
+        if (receipt['_report_payment_issue'] != null)
+          '_report_payment_issue': receipt['_report_payment_issue'],
+        if (receipt['_report_payment_candidates'] != null)
+          '_report_payment_candidates': receipt['_report_payment_candidates'],
       };
     }
 
     final result = <ReportRow>[];
     for (final row in rows) {
+      if (supersededJournalRows.contains(row)) continue;
       final parts = matched[row['id'].toString()] ?? const <ReportRow>[];
       if (parts.isEmpty) {
         result.add(row);
