@@ -1,0 +1,41 @@
+name: Deliver signed Briskers APK 4869
+on:
+  push:
+    branches: [delivery/briskers-b4869-apk]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  publish-apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Download the successful signed release artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: briskers-android-debug
+          github-token: ${{ github.token }}
+          run-id: 47577078921
+          path: release
+      - name: Check APK identity and signature
+        shell: bash
+        run: |
+          apk=release/Briskers-v0.10.9-b4869.apk
+          evidence=${apk%.apk}.verification.txt
+          grep -Fx 'source_commit=9c35223a9fa45fbdb63b91d7397e86906849b129' "$evidence"
+          digest=$(awk '/^[[:xdigit:]]+  .*\.apk$/ {print $1}' "$evidence")
+          [[ "$digest" =~ ^[a-f0-9]{64}$ ]]
+          printf '%s  %s\n' "$digest" "$apk" | sha256sum -c
+          apksigner=$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -1)
+          aapt=$(find "$ANDROID_HOME/build-tools" -type f -name aapt | sort -V | tail -1)
+          certs=$("$apksigner" verify --print-certs "$apk")
+          printf '%s\n' "$certs" | grep -E 'certificate SHA-256 digest: 82075a34ef748541a270af4172dd3ddc37f3e464d9ac9f20eeef7f40a029ff08$'
+          badging=$("$aapt" dump badging "$apk")
+          grep -F "package: name='com.briskers.briskers_app' versionCode='4869' versionName='0.10.9'" <<< "$badging"
+      - name: Upload standalone APK
+        uses: actions/upload-artifact@v7
+        with:
+          path: release/Briskers-v0.10.9-b4869.apk
+          archive: false
+          if-no-files-found: error
+          retention-days: 30
