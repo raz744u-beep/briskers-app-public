@@ -1,0 +1,252 @@
+import 'package:briskers_app/core/connection_mode.dart';
+import 'package:briskers_app/local/briskers_local_database.dart'
+    show BriskersLocalDatabase;
+import 'package:briskers_app/local/local_database_provider.dart';
+import 'package:briskers_app/screens/documents_screen.dart';
+import 'package:briskers_app/screens/home_screen.dart';
+import 'package:briskers_app/screens/jobs/job_document_screen.dart';
+import 'package:briskers_app/services/local_financial_cache.dart';
+import 'package:drift/native.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+void main() {
+  testWidgets('Owner opens the existing invoice cards and goes to Expenses', (
+    tester,
+  ) async {
+    final (db, cache) = await _offlineShop(tester);
+    await tester.runAsync(() async {
+      await _saveInvoice(db, 'review', 'J-10', '1010', 'Review customer');
+      await _saveInvoice(
+        db,
+        'with-job',
+        'J-11',
+        '1011',
+        'Job expense customer',
+      );
+      await _saveInvoice(
+        db,
+        'with-invoice',
+        'J-12',
+        '1012',
+        'Invoice expense customer',
+      );
+      await _saveInvoice(
+        db,
+        'with-pending',
+        'J-13',
+        '1013',
+        'Pending expense customer',
+      );
+      await _saveInvoice(
+        db,
+        'voided',
+        'J-14',
+        '1014',
+        'Voided customer',
+        status: 'void',
+      );
+      await cache.saveLinkedExpenses('shop', [
+        {
+          'allocation_id': 'a1',
+          'transaction_id': 't1',
+          'job_id': 'job-with-job',
+        },
+        {
+          'allocation_id': 'a2',
+          'transaction_id': 't2',
+          'document_id': 'with-invoice',
+        },
+        {
+          'allocation_id': 'a3',
+          'transaction_id': 't3',
+          'document_id': 'review',
+          'status': 'void',
+        },
+      ]);
+      await cache.saveTransactions('shop', [
+        {
+          'id': 'pending',
+          'direction': 'expense',
+          'document_id': 'with-pending',
+          'sync_state': 'pending',
+        },
+        {'id': 'income', 'direction': 'income', 'document_id': 'review'},
+      ]);
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: HomeScreen(
+            businessId: 'shop',
+            roleCode: 'owner',
+            jobsCount: 4,
+            onCustomersTap: () {},
+            onAppointmentsTap: () {},
+            onJobsTap: () {},
+            onInvoicesTap: () {},
+            onMoreTap: () {},
+          ),
+        ),
+      ),
+    );
+    final entry = find.widgetWithText(ListTile, 'Invoices without expenses');
+    await tester.scrollUntilVisible(
+      entry,
+      160,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(entry);
+    final review = find.text('J-10  Review customer');
+    await _waitFor(tester, review);
+    expect(find.text('Invoice #1010'), findsOneWidget);
+    expect(find.textContaining('Job expense customer'), findsNothing);
+    expect(find.textContaining('Invoice expense customer'), findsNothing);
+    expect(find.textContaining('Pending expense customer'), findsNothing);
+    expect(find.textContaining('Voided customer'), findsNothing);
+    expect(find.textContaining('Linked expense history saved'), findsOneWidget);
+    await tester.tap(review);
+    await _waitFor(tester, find.byType(JobDocumentScreen));
+    final invoice = tester.widget<JobDocumentScreen>(
+      find.byType(JobDocumentScreen),
+    );
+    expect(invoice.documentId, 'review');
+    expect(invoice.initialTab, 'expenses');
+
+    // Simulate saving a linked expense while the invoice is open.
+    await tester.runAsync(
+      () => cache.saveTransactionDetail('shop', 'new-expense', {
+        'id': 'new-expense',
+        'direction': 'expense',
+        'document_id': 'review',
+        'sync_state': 'pending',
+      }),
+    );
+    final back = find.descendant(
+      of: find.byType(JobDocumentScreen),
+      matching: find.byTooltip('Back'),
+    );
+    await _waitFor(tester, back);
+    await tester.tap(back);
+    await _waitFor(
+      tester,
+      find.text('No invoices without saved expenses match these filters.'),
+    );
+    expect(review, findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'offline list labels missing expense coverage and still shows saved invoices',
+    (tester) async {
+      final (db, _) = await _offlineShop(tester);
+      await tester.runAsync(
+        () => _saveInvoice(db, 'unverified', 'J-20', '2020', 'Saved customer'),
+      );
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: DocumentsScreen(
+            businessId: 'shop',
+            kind: 'invoice',
+            roleCode: 'owner',
+            isOwner: true,
+            withoutExpenses: true,
+          ),
+        ),
+      );
+      await _waitFor(tester, find.text('J-20  Saved customer'));
+      expect(
+        find.textContaining('Linked expense history may be incomplete'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('Linked expense history saved'), findsNothing);
+    },
+  );
+
+  test(
+    'saved expense index respects identity aliases and pending relinks',
+    () async {
+      final db = BriskersLocalDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      final cache = LocalFinancialCache(database: db);
+      await db.customStatement(
+        'CREATE TABLE local_document_identity_aliases '
+        '(business_id TEXT, alias_id TEXT, canonical_id TEXT)',
+      );
+      await db.customStatement(
+        "INSERT INTO local_document_identity_aliases VALUES "
+        "('shop','alias','canonical'),('elsewhere','alias','foreign')",
+      );
+      await cache.saveLinkedExpenses('shop', [
+        {'allocation_id': 'a1', 'transaction_id': 't1', 'document_id': 'alias'},
+        {
+          'allocation_id': 'a2',
+          'transaction_id': 't2',
+          'document_id': 'previous',
+        },
+      ]);
+      await cache.saveTransactions('shop', [
+        {
+          'id': 't2',
+          'direction': 'expense',
+          'document_id': 'relinked',
+          'sync_state': 'pending',
+        },
+      ]);
+      final saved = await cache.savedInvoiceExpenseIndex('shop');
+      expect(saved.documentIds, {'alias', 'canonical', 'relinked'});
+      expect(saved.snapshotAt, isNotNull);
+    },
+  );
+}
+
+Future<(BriskersLocalDatabase, LocalFinancialCache)> _offlineShop(
+  WidgetTester tester,
+) async {
+  await tester.binding.setSurfaceSize(const Size(390, 820));
+  SharedPreferences.setMockInitialValues({});
+  final db = BriskersLocalDatabase(NativeDatabase.memory());
+  debugUseLocalDatabase(db);
+  final mode = BriskersConnectionModeController.instance;
+  await mode.setMode(BriskersConnectionMode.offline);
+  addTearDown(() async {
+    await tester.pumpWidget(const SizedBox.shrink());
+    debugUseLocalDatabase(null);
+    await db.close();
+    await mode.setMode(BriskersConnectionMode.auto);
+    await tester.binding.setSurfaceSize(null);
+  });
+  return (db, LocalFinancialCache(database: db));
+}
+
+Future<void> _saveInvoice(
+  BriskersLocalDatabase db,
+  String id,
+  String jobNumber,
+  String invoiceNumber,
+  String customer, {
+  String status = 'open',
+}) async {
+  await db.customStatement(
+    "INSERT INTO local_jobs(id,business_id,access_scope,title,status,job_number,customer_name) "
+    "VALUES (?,'shop','owner','Service','open',?,?)",
+    ['job-$id', jobNumber, customer],
+  );
+  await db.customStatement(
+    "INSERT INTO local_documents(id,business_id,job_id,kind,document_number,document_date,status,total) "
+    "VALUES (?,'shop',?,'invoice',?,'2026-12-04',?,100)",
+    [id, 'job-$id', invoiceNumber, status],
+  );
+}
+
+Future<void> _waitFor(WidgetTester tester, Finder finder) async {
+  for (var i = 0; i < 100; i++) {
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 10)),
+    );
+    await tester.pump(const Duration(milliseconds: 50));
+    if (finder.evaluate().isNotEmpty) return;
+  }
+  expect(finder, findsOneWidget);
+}

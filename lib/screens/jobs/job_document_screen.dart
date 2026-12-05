@@ -8322,7 +8322,11 @@ class _JobDocumentScreenState extends State<JobDocumentScreen>
 
     return DefaultTabController(
       length: tabCount,
-      initialIndex: !_estimate && widget.initialTab == 'payment' ? 1 : 0,
+      initialIndex: _estimate ? 0 : switch (widget.initialTab) {
+        'payment' => 1,
+        'expenses' => 3,
+        _ => 0,
+      },
       child: Scaffold(
         backgroundColor: Colors.white,
         appBar: DocumentIdentityAppBar(

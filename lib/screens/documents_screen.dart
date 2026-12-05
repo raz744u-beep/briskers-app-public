@@ -34,6 +34,7 @@ import '../local/local_database_provider.dart';
 import '../services/invoice_expense_reader.dart';
 import '../services/local_document_repository.dart';
 import '../services/local_document_detail_cache.dart';
+import '../services/local_financial_cache.dart';
 import '../services/verified_invoice_close_events.dart';
 import '../services/verified_invoice_payment_events.dart';
 import '../services/local_invoice_payment_coverage_events.dart';
@@ -134,6 +135,7 @@ class DocumentsScreen extends StatefulWidget {
     this.paymentFeed,
     this.api,
     this.blockedDocumentIds,
+    this.withoutExpenses = false,
   });
 
   final LocalDocumentRepository? localDocuments;
@@ -157,6 +159,7 @@ class DocumentsScreen extends StatefulWidget {
   final String kind;
   final bool isOwner;
   final bool canManageExpenses;
+  final bool withoutExpenses;
 
   @override
   State<DocumentsScreen> createState() => _DocumentsScreenState();
@@ -209,11 +212,23 @@ class _DocumentsScreenState extends State<DocumentsScreen>
   late final InvoicePaymentFeed _paymentFeed =
       widget.paymentFeed ?? InvoicePaymentFeed();
   bool _futureDatedOnly = false;
+  SavedInvoiceExpenseIndex? _expenseIndex;
+  bool _expenseIndexUnavailable = false;
   String? _error;
   final TextEditingController _search = TextEditingController();
   final FocusNode _searchFocus = FocusNode(debugLabel: 'document-search');
 
   bool get _estimate => widget.kind == 'estimate';
+  bool get _withoutExpenses => widget.withoutExpenses && !_estimate &&
+      widget.isOwner && widget.roleCode == 'owner';
+
+  bool _matchesExpenseScope(Map<String, dynamic> row) {
+    if (!_withoutExpenses) return true;
+    final index = _expenseIndex;
+    return index != null &&
+        !DocumentPresentation(row).isVoid &&
+        !index.documentIds.contains(row['id']) && !index.jobIds.contains(row['job_id']);
+  }
 
   String _invoiceStage(Map<String, dynamic> row) {
     if (_estimate) {
@@ -490,7 +505,9 @@ class _DocumentsScreenState extends State<DocumentsScreen>
   void didUpdateWidget(covariant DocumentsScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.businessId != widget.businessId ||
-        oldWidget.kind != widget.kind) {
+        oldWidget.kind != widget.kind ||
+        oldWidget.withoutExpenses != widget.withoutExpenses ||
+        (widget.withoutExpenses && (oldWidget.isOwner != widget.isOwner || oldWidget.roleCode != widget.roleCode))) {
       // Prevent a prior shop/kind's in-flight local row from painting here.
       ++_loadEpoch;
       _rows = null;
@@ -506,6 +523,8 @@ class _DocumentsScreenState extends State<DocumentsScreen>
       _futureDatedOnly = false;
       _invoiceYear = null;
       _invoiceHistoryChecked = null;
+      _expenseIndex = null;
+      _expenseIndexUnavailable = false;
       _search.clear();
       _invoiceStyles = const [];
       _error = null;
@@ -599,6 +618,27 @@ class _DocumentsScreenState extends State<DocumentsScreen>
     final kind = widget.kind;
     final estimate = _estimate;
 
+    if (_withoutExpenses) {
+      final localShown = await _loadLocalRows(epoch, businessId, kind, estimate: false);
+      if (!mounted || epoch != _loadEpoch) return;
+      if (!localShown) {
+        setState(() {
+          _rows ??= const [];
+          _error = 'Saved invoices could not be read. Pull to refresh.';
+        });
+      }
+      await Future.wait([
+        _refreshSavedExpenseIndex(epoch, businessId),
+        _refreshReceiptTotals(epoch, businessId, estimate: false),
+      ]);
+      if (mounted && epoch == _loadEpoch) {
+        final matching = (_rows ?? const <Map<String, dynamic>>[]).where(_matchesExpenseScope).toList();
+        unawaited(_enrichEstimateDescriptions(_descriptionEpoch, matching));
+        unawaited(_refreshMechanicHours(epoch, businessId));
+      }
+      return;
+    }
+
     // On a cold visit, the first protected local document read MUST be
     // ahead of the optional receipt-index hydration on the shared SQLite
     // executor. A large receipt snapshot must never starve the first invoice
@@ -629,8 +669,26 @@ class _DocumentsScreenState extends State<DocumentsScreen>
     }
   }
 
+  Future<void> _refreshSavedExpenseIndex(int epoch, String businessId) async {
+    try {
+      final index = await LocalFinancialCache(database: _localDocuments.database)
+          .savedInvoiceExpenseIndex(businessId);
+      if (!mounted || epoch != _loadEpoch || !_withoutExpenses) return;
+      setState(() {
+        _expenseIndex = index;
+        _expenseIndexUnavailable = false;
+      });
+    } catch (_) {
+      if (!mounted || epoch != _loadEpoch || !_withoutExpenses) return;
+      setState(() {
+        _expenseIndex = null;
+        _expenseIndexUnavailable = true;
+      });
+    }
+  }
+
   Future<void> _refreshMechanicHours(int epoch, String businessId) async {
-    final jobs = (_rows ?? const <Map<String,dynamic>>[]).map((r)=>r['job_id']?.toString()??'').where((id)=>id.isNotEmpty).toSet().toList();
+    final jobs = (_rows ?? const <Map<String,dynamic>>[]).where(_matchesExpenseScope).map((r)=>r['job_id']?.toString()??'').where((id)=>id.isNotEmpty).toSet().toList();
     try {
       final result = <String,Map<String,int>>{};
       for(var start=0; start<jobs.length; start+=300) {
@@ -835,7 +893,7 @@ class _DocumentsScreenState extends State<DocumentsScreen>
           _error = null;
         });
       }
-      if (!sameRows) {
+      if (!sameRows && !_withoutExpenses) {
         unawaited(_enrichEstimateDescriptions(_descriptionEpoch, _rows!));
       }
       return true;
@@ -909,6 +967,32 @@ class _DocumentsScreenState extends State<DocumentsScreen>
   Widget _invoiceHistorySummary(List<Map<String, dynamic>> rows) {
     final years = rows.map(_documentYear).whereType<int>().toSet().toList()
       ..sort((a, b) => b.compareTo(a));
+    final yearPicker = DropdownButton<int>(
+      value: years.contains(_invoiceYear) ? _invoiceYear : null,
+      hint: const Text('All Time'),
+      items: [
+        const DropdownMenuItem(child: Text('All Time')),
+        for (final year in years)
+          DropdownMenuItem(value: year, child: Text('$year')),
+      ],
+      onChanged: (year) => setState(() => _invoiceYear = year),
+    );
+    if (_withoutExpenses) {
+      final snapshotAt = _expenseIndex?.snapshotAt;
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (years.isNotEmpty) yearPicker,
+          if (_expenseIndex != null)
+            Text(
+              snapshotAt == null
+                  ? 'Showing invoices with no expense saved here. Linked expense history may be incomplete.'
+                  : 'Linked expense history saved ${DateFormat.yMMMd().format(snapshotAt)}.',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+        ],
+      );
+    }
     final matching = rows.where(_inInvoiceYear);
     final cents = matching
         .where((row) => !DocumentPresentation(row).isVoid)
@@ -923,16 +1007,7 @@ class _DocumentsScreenState extends State<DocumentsScreen>
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(children: [
-            DropdownButton<int>(
-              value: years.contains(_invoiceYear) ? _invoiceYear : null,
-              hint: const Text('All Time'),
-              items: [
-                const DropdownMenuItem(child: Text('All Time')),
-                for (final year in years)
-                  DropdownMenuItem(value: year, child: Text('$year')),
-              ],
-              onChanged: (year) => setState(() => _invoiceYear = year),
-            ),
+            yearPicker,
             const SizedBox(width: 12),
             Expanded(child: Text('Billed · ${_money(cents / 100)}',
               textAlign: TextAlign.end,
@@ -973,6 +1048,7 @@ class _DocumentsScreenState extends State<DocumentsScreen>
       (_rows ?? const <Map<String, dynamic>>[])
           .where((row) => widget.customerId == null ||
               row['customer_id']?.toString() == widget.customerId)
+          .where(_matchesExpenseScope)
           .where(_hasFutureDateTag).length;
 
   List<Map<String, dynamic>> get _visibleRows {
@@ -983,7 +1059,8 @@ class _DocumentsScreenState extends State<DocumentsScreen>
       _orderedRows = orderDocumentListRows(source, estimate: _estimate);
     }
     final rows = _orderedRows.where((row) => widget.customerId == null ||
-        row['customer_id']?.toString() == widget.customerId).where(_inInvoiceYear).toList();
+        row['customer_id']?.toString() == widget.customerId)
+        .where(_matchesExpenseScope).where(_inInvoiceYear).toList();
 
     var filtered = _selectedStatus == null
         ? rows
@@ -1007,6 +1084,7 @@ class _DocumentsScreenState extends State<DocumentsScreen>
     final rows = _rows ?? const <Map<String, dynamic>>[];
     return rows.where((row) => widget.customerId == null ||
         row['customer_id']?.toString() == widget.customerId)
+        .where(_matchesExpenseScope)
         .where(_inInvoiceYear)
         .where((row) => _matchesStatus(row, status)).length;
   }
@@ -1039,7 +1117,8 @@ class _DocumentsScreenState extends State<DocumentsScreen>
           isOwner: widget.isOwner,
           canManageExpenses: widget.canManageExpenses,
           initialAction: initialAction == 'payment' ? null : initialAction,
-          initialTab: initialAction == 'payment' ? 'payment' : 'items',
+          initialTab: initialAction == 'payment' ? 'payment' :
+              _withoutExpenses && initialAction == null ? 'expenses' : 'items',
         ),
       ),
     );
@@ -1785,12 +1864,16 @@ class _DocumentsScreenState extends State<DocumentsScreen>
         (_estimate ? BriskersColors.estimates : BriskersColors.invoices);
     final scopedRows = (_rows ?? const <Map<String, dynamic>>[])
         .where((row) => widget.customerId == null ||
-            row['customer_id']?.toString() == widget.customerId).toList();
+            row['customer_id']?.toString() == widget.customerId)
+        .where(_matchesExpenseScope).toList();
 
     return StaleKeyboardInsetGuard(
       child: Scaffold(
       backgroundColor: Colors.white,
-      appBar: widget.customerId != null
+      appBar: _withoutExpenses
+          ? AppBar(title: const Text('Invoices without expenses'),
+              backgroundColor: accent.withValues(alpha: 0.08))
+          : widget.customerId != null
           ? AppBar(
               title: Text(widget.customerName?.trim().isNotEmpty == true
                   ? widget.customerName! : _title,
@@ -1843,7 +1926,9 @@ class _DocumentsScreenState extends State<DocumentsScreen>
       // The module dock belongs to Shell. Nested customer views may supply
       // their own dock; never reserve bottom space for New Estimate/Invoice.
       // Creation lives beside Search for every view, just like Customers.
-      bottomNavigationBar: widget.customerId != null &&
+      bottomNavigationBar: _withoutExpenses
+          ? widget.sharedBottomNavigationBar
+          : widget.customerId != null &&
               widget.sharedBottomNavigationBar != null
           ? widget.sharedBottomNavigationBar!
           : widget.showAppBar && _estimate
@@ -1901,7 +1986,7 @@ class _DocumentsScreenState extends State<DocumentsScreen>
 
       // Float above the list, matching Customers. No opaque toolbar or
       // inline New control beside Search. Keep the Shell dock untouched.
-      floatingActionButton: (widget.isOwner || widget.canManageExpenses) &&
+      floatingActionButton: !_withoutExpenses && (widget.isOwner || widget.canManageExpenses) &&
               MediaQuery.viewInsetsOf(context).bottom == 0
           ? FloatingActionButton.extended(
               heroTag: _estimate ? 'estimates-quick-create' : 'invoices-quick-create',
@@ -1932,12 +2017,14 @@ class _DocumentsScreenState extends State<DocumentsScreen>
               children: [
             Row(
               children: [
-                Text(
-                  _title,
-                  style: Theme.of(context).textTheme.headlineSmall
-                      ?.copyWith(fontWeight: FontWeight.w800, color: accent),
-                ),
-                const SizedBox(width: 8),
+                if (!_withoutExpenses) ...[
+                  Text(
+                    _title,
+                    style: Theme.of(context).textTheme.headlineSmall
+                        ?.copyWith(fontWeight: FontWeight.w800, color: accent),
+                  ),
+                  const SizedBox(width: 8),
+                ],
                 PopupMenuButton<String>(
                   tooltip: 'Filter $_title',
                   onSelected: (value) => setState(() {
@@ -2108,7 +2195,12 @@ class _DocumentsScreenState extends State<DocumentsScreen>
                 ),
               ),
             const SizedBox(height: 10),
-            if (_rows == null)
+            if (_withoutExpenses && _expenseIndexUnavailable)
+              const Padding(
+                padding: EdgeInsets.all(18),
+                child: Text('Saved expense links could not be read. Pull to refresh.'),
+              )
+            else if (_rows == null || (_withoutExpenses && _expenseIndex == null))
               const Center(
                 child: Padding(
                   padding: EdgeInsets.all(24),
@@ -2120,7 +2212,9 @@ class _DocumentsScreenState extends State<DocumentsScreen>
                 child: Padding(
                   padding: const EdgeInsets.all(18),
                   child: Text(
-                    _futureDatedOnly
+                    _withoutExpenses
+                        ? 'No invoices without saved expenses match these filters.'
+                        : _futureDatedOnly
                         ? 'No future-dated invoices found. Refresh to check for updates.'
                         : 'No ${_title.toLowerCase()} in this status.',
                   ),

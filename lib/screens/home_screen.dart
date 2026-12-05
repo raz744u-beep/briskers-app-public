@@ -1398,6 +1398,25 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               trailing: Text('${widget.invoicesOpenCount}'),
               onTap: widget.onInvoicesTap,
             ),
+            ListTile(
+              leading: const Icon(Icons.playlist_add_check),
+              title: const Text('Invoices without expenses'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.push<void>(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => DocumentsScreen(
+                    businessId: widget.businessId,
+                    kind: 'invoice',
+                    roleCode: widget.roleCode,
+                    isOwner: true,
+                    canManageExpenses: _canManage,
+                    withoutExpenses: true,
+                    sharedBottomNavigationBar: widget.estimatesNavigationBar,
+                  ),
+                ),
+              ),
+            ),
           ],
         ),
       ),
@@ -1806,14 +1825,15 @@ class _NeedsAttentionPanel extends StatelessWidget {
         children: [
           Row(
             children: [
-              const Text(
-                'Needs Attention',
-                style: TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.w800,
+              const Expanded(
+                child: Text(
+                  'Needs Attention',
+                  style: TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w800,
+                  ),
                 ),
               ),
-              const Spacer(),
               TextButton(
                 onPressed: onViewAll,
                 child: const Text('View All'),

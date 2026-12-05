@@ -7,6 +7,12 @@ import '../local/briskers_local_database.dart';
 import '../local/local_database_provider.dart';
 import 'local_transaction_search.dart';
 
+typedef SavedInvoiceExpenseIndex = ({
+  Set<String> documentIds,
+  Set<String> jobIds,
+  DateTime? snapshotAt,
+});
+
 class LocalFinancialCache {
   LocalFinancialCache({BriskersLocalDatabase? database})
       : _database = database ?? localDatabase;
@@ -764,6 +770,52 @@ class LocalFinancialCache {
     await _save(businessId, _linkedExpensesKey, jsonEncode(rows));
   }
 
+  Future<SavedInvoiceExpenseIndex> savedInvoiceExpenseIndex(String businessId) =>
+      _database.transaction(() async {
+        final rows = await loadLinkedExpenses(businessId, failOnUnreadable: true) ?? [];
+        final documentIds = {for (final row in rows) if (row['document_id'] case final String id when id.isNotEmpty) id};
+        final jobIds = {for (final row in rows) if (row['job_id'] case final String id when id.isNotEmpty) id};
+        final snapshot = await _database.customSelect(
+          'SELECT updated_at FROM local_financial_cache WHERE business_id=? AND cache_key=?',
+          variables: [Variable(businessId), const Variable(_linkedExpensesKey)],
+        ).getSingleOrNull();
+        final savedAt = snapshot?.read<int>('updated_at');
+
+        // The invoice list may display either end of a saved identity pair.
+        final tables = (await _database.customSelect(
+          "SELECT name FROM sqlite_master WHERE type='table' AND name IN "
+          "('local_document_identity_aliases', 'owner_recovery_aliases')",
+        ).get()).map((row) => row.read<String>('name')).toSet();
+        final aliases = [
+          if (tables.contains('local_document_identity_aliases'))
+            ...await _database.customSelect(
+              'SELECT alias_id,canonical_id FROM local_document_identity_aliases WHERE business_id=?',
+              variables: [Variable(businessId)],
+            ).get(),
+          if (tables.contains('owner_recovery_aliases'))
+            ...await _database.customSelect(
+              'SELECT server_invoice_id AS alias_id,local_invoice_id AS canonical_id '
+              'FROM owner_recovery_aliases WHERE business_id=?',
+              variables: [Variable(businessId)],
+            ).get(),
+        ];
+        for (final row in aliases) {
+          if (documentIds.contains(row.read<String>('alias_id'))) {
+            documentIds.add(row.read<String>('canonical_id'));
+          }
+        }
+        for (final row in aliases) {
+          if (documentIds.contains(row.read<String>('canonical_id'))) {
+            documentIds.add(row.read<String>('alias_id'));
+          }
+        }
+        return (
+          documentIds: documentIds,
+          jobIds: jobIds,
+          snapshotAt: savedAt == null ? null : DateTime.fromMillisecondsSinceEpoch(savedAt * 1000),
+        );
+      });
+
   Future<List<Map<String, dynamic>>?> loadLinkedExpenses(
     String businessId, {
     String? jobId,
@@ -784,7 +836,11 @@ class LocalFinancialCache {
       rows = <Map<String, dynamic>>[];
     } else {
       try {
-        rows = (jsonDecode(raw) as List<dynamic>)
+        final decoded = jsonDecode(raw) as List<dynamic>;
+        if (failOnUnreadable && decoded.any((row) => row is! Map)) {
+          throw const FormatException('Invalid saved expense allocation.');
+        }
+        rows = decoded
             .whereType<Map>()
             .map((value) => Map<String, dynamic>.from(value))
             .toList();
