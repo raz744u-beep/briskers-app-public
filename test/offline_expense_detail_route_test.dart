@@ -7,6 +7,7 @@ import 'package:briskers_app/screens/expenses/expense_detail_screen.dart';
 import 'package:briskers_app/services/briskers_api.dart';
 import 'package:briskers_app/services/expenseiq_local_photo_sync.dart';
 import 'package:briskers_app/services/local_financial_cache.dart';
+import 'package:briskers_app/services/offline_recurring_repository.dart';
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -266,6 +267,97 @@ void main() {
       if (withSummary) expect(api.detailCalls, 0);
     });
   }
+
+  testWidgets('Owner schedules a posted expense offline and sees it after reopening', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(360, 800));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final api = _Api();
+    final cache = LocalFinancialCache(database: database);
+    final repo = OfflineRecurringRepository(
+      database: database,
+      businessId: _business,
+      userId: 'owner',
+      currentUserId: () => 'owner',
+      canRead: () => true,
+      canWrite: () => true,
+      projectOccurrence: (_, _, _) async => fail('Scheduling must not post an expense'),
+    );
+    final source = {
+      'id': _transaction,
+      'business_id': _business,
+      'direction': 'expense',
+      'status': 'posted',
+      'account_id': 'account',
+      'category_id': 'software',
+      'counterparty_id': 'vendor',
+      'counterparty': 'Example Software',
+      'amount': 1200,
+      'date': '2024-10-21',
+      'remarks': 'Subscription',
+      'attachments': <dynamic>[],
+    };
+    await tester.runAsync(() => cache.saveTransactionDetail(_business, _transaction, source));
+
+    Future<void> waitFor(Finder finder) async {
+      for (var i = 0; i < 100 && finder.evaluate().isEmpty; i++) {
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
+        await tester.pump(const Duration(milliseconds: 20));
+      }
+      expect(finder, findsOneWidget);
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> openSavedExpense(Finder ready) async {
+      await tester.pumpWidget(MaterialApp(
+        home: ExpenseDetailScreen(
+          businessId: _business,
+          transactionId: _transaction,
+          canDeleteTransaction: true,
+          financialCache: cache,
+          localPhotoSync: _Photos(database),
+          recurringRepository: repo,
+          api: api,
+        ),
+      ));
+      await waitFor(ready);
+    }
+
+    final makeRecurring = find.text('Make recurring');
+    await openSavedExpense(makeRecurring);
+    await tester.ensureVisible(makeRecurring);
+    await tester.pumpAndSettle();
+    await tester.tap(makeRecurring);
+    final start = find.text('Start repeating');
+    await waitFor(start);
+    await tester.tap(start);
+    final next = find.textContaining('Monthly · Last saved next');
+    await waitFor(next);
+    expect(makeRecurring, findsNothing);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await openSavedExpense(next);
+    await tester.ensureVisible(find.text('Change'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Change'));
+    final stop = find.text('Stop repeating');
+    await waitFor(stop);
+    await tester.tap(stop);
+    await waitFor(find.text('Stopped'));
+    expect(find.text('Resume'), findsOneWidget);
+    final state = await tester.runAsync(() async => (
+      await repo.rules(),
+      await repo.occurrences(),
+      await cache.loadTransactionDetail(_business, _transaction),
+    ));
+    expect(state!.$1.single['source_transaction_id'], _transaction);
+    expect(state.$1.single['amount_minor'], 120000);
+    expect(state.$1.single['is_repeating'], isFalse);
+    expect(state.$2, isEmpty);
+    expect(state.$3, source);
+    expect(api.detailCalls + api.permissionCalls, 0);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 
   test(
     'Job and invoice routes pass safe visible previews in Auto and Offline',

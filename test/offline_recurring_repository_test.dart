@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:briskers_app/local/briskers_local_database.dart';
+import 'package:briskers_app/services/local_financial_cache.dart' as financial;
 import 'package:briskers_app/services/offline_recurring_repository.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -69,6 +70,53 @@ void main() {
   tearDown(() async {
     await db.close();
     await directory.delete(recursive: true);
+  });
+
+  test('source recurrence rejects its posted date and retries keep one schedule', () async {
+    final cache = financial.LocalFinancialCache(database: db);
+    await cache.saveTransactionDetail('shop', 'seed', {
+      'id': 'seed',
+      'business_id': 'shop',
+      'direction': 'expense',
+      'status': 'posted',
+      'amount': 105.29,
+      'date': '2026-11-04',
+      'account_id': 'checking',
+      'category_id': 'supplies',
+      'counterparty_id': 'vendor',
+    });
+    Future<RecurringRow> save(String id, String nextDate) => repo.saveRuleForSource(
+      transactionId: 'seed',
+      newRuleId: id,
+      changes: {
+        'next_date': nextDate,
+        'frequency': 'weekly',
+        'interval_count': 1,
+        'is_repeating': true,
+      },
+    );
+    await expectLater(save('first', '2026-11-04'), throwsStateError);
+    expect(await repo.rules(), isEmpty);
+    final saved = await Future.wait([
+      save('first', '2026-11-11'),
+      save('second', '2026-11-11'),
+    ]);
+    expect(saved.map((row) => row['id']).toSet(), hasLength(1));
+    final schedule = (await repo.rules()).single;
+    final remote = rule(id: schedule['id'] as String, next: '2026-11-11')
+      ..['source_transaction_id'] = null;
+    expect(await repo.acknowledge(
+      rule: true,
+      key: schedule['id'] as String,
+      revision: schedule['_revision'] as int,
+      canonical: remote,
+    ), isTrue);
+    await repo.importSnapshot(rules: [remote], occurrences: []);
+    expect((await repo.ruleForSource('seed'))?['id'], schedule['id']);
+    expect(await repo.generateThrough('2026-11-04'), 0);
+    expect(await repo.generateThrough('2026-11-11'), 1);
+    expect((await repo.occurrences()).single['amount_minor'], 10529);
+    expect((await cache.loadTransactionDetail('shop', 'seed'))?['amount'], 105.29);
   });
 
   test('recurring copies receive separate identities and keep the original seed intact', () async {

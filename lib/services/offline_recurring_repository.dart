@@ -180,6 +180,124 @@ class OfflineRecurringRepository {
   Future<List<RecurringRow>> rules() => _atomic(() => _rows('rule'));
   Future<List<RecurringRow>> occurrences() => _atomic(() => _rows('occurrence'));
 
+  Future<RecurringRow?> ruleForSource(String transactionId, {String? ruleId}) =>
+      _atomic(() => _sourceRule(transactionId, ruleId));
+
+  Future<RecurringRow?> _sourceRule(
+    String transactionId,
+    String? ruleId,
+  ) async {
+    final matches = (await _rows('rule'))
+        .where(
+          (row) =>
+              row['source_transaction_id'] == transactionId ||
+              row['id'] == ruleId,
+        )
+        .toList();
+    if (matches.length > 1 ||
+        (matches.isNotEmpty &&
+            ((ruleId != null && matches.single['id'] != ruleId) ||
+                (matches.single['source_transaction_id'] != null &&
+                    matches.single['source_transaction_id'] != transactionId)))) {
+      throw StateError(
+        'More than one schedule identity was found. Review recurring transactions before editing.',
+      );
+    }
+    return matches.singleOrNull;
+  }
+
+  /// Schedule future entries from the exact saved transaction. The source is
+  /// neither generated nor rewritten, and retries reuse the same schedule.
+  Future<RecurringRow> saveRuleForSource({
+    required String transactionId,
+    required String newRuleId,
+    required RecurringRow changes,
+    String? knownRuleId,
+  }) => _atomic(() async {
+    final source = await LocalFinancialCache(
+      database: database,
+    ).loadTransactionForEdit(businessId, transactionId);
+    if (source == null ||
+        !const {'expense', 'income'}.contains(source['direction']) ||
+        !const {null, 'posted'}.contains(source['status']) ||
+        LocalFinancialCache.requiresOwnerAccountEdit(source) ||
+        LocalFinancialCache.isRecurringOccurrence(source) ||
+        (source['job_id']?.toString().trim().isNotEmpty ?? false) ||
+        (source['document_id']?.toString().trim().isNotEmpty ?? false) ||
+        source['invoice_payment_id'] != null ||
+        source['transfer_group_id'] != null) {
+      throw StateError(
+        'A saved standalone transaction with an amount, account and category is required.',
+      );
+    }
+    final embedded = source['recurring_rule'];
+    final savedRule = embedded is Map
+        ? Map<String, dynamic>.from(embedded)
+        : null;
+    final savedRuleId = (savedRule?['id'] ?? source['recurring_rule_id'])
+        ?.toString();
+    if (savedRuleId != null &&
+        knownRuleId != null &&
+        savedRuleId != knownRuleId) {
+      throw StateError(
+        'The saved schedule changed. Reopen the transaction to review it.',
+      );
+    }
+    final ruleId = savedRuleId ?? knownRuleId;
+    final existing = await _sourceRule(transactionId, ruleId);
+    if (existing == null &&
+        ruleId != null &&
+        savedRule?['row_version'] is! int) {
+      throw StateError(
+        'Download the existing schedule in Recurring Transactions before changing it.',
+      );
+    }
+    final previous = existing ?? savedRule;
+    final id = existing?['id'] as String? ?? ruleId ?? newRuleId;
+    final repeating = changes['is_repeating'];
+    if (repeating == false && previous == null) {
+      throw StateError('There is no saved schedule to stop.');
+    }
+    final schedule = repeating == false ? previous! : changes;
+    final amountMinor = (source['amount'] as num) * 100;
+    final rule = <String, dynamic>{
+      'business_id': businessId,
+      'id': id,
+      'direction': source['direction'],
+      'vendor_id': source['counterparty_id'],
+      'account_id': source['account_id'],
+      'category_id': source['category_id'],
+      'amount_minor': amountMinor.round(),
+      for (final field in ['account', 'category', 'counterparty', 'remarks'])
+        field: source[field],
+      ...?previous,
+      'source_transaction_id': transactionId,
+      for (final field in [
+        'frequency',
+        'interval_count',
+        'next_date',
+        'end_date',
+      ])
+        field: schedule[field],
+      'is_repeating': repeating,
+    };
+    _validate(rule, rule: true);
+    final next = day(rule['next_date'] as String);
+    final end = rule['end_date'] as String?;
+    final sourceDay = day(dateText(DateTime.parse(source['date'].toString())));
+    if (rule['is_repeating'] == true && !next.isAfter(sourceDay)) {
+      throw StateError(
+        'Choose a next occurrence after the original transaction date.',
+      );
+    }
+    if (rule['is_repeating'] == true &&
+        end != null &&
+        day(end).isBefore(next)) {
+      throw StateError('End date cannot precede the next occurrence.');
+    }
+    return _saveRule(rule, previous);
+  }, write: true);
+
   /// Adopt a complete already-saved expense using its original identity. This
   /// is a local migration, never a new expense, historical delete or network call.
   Future<void> adoptSavedExpense(RecurringRow detail) => _atomic(() async {
@@ -238,18 +356,31 @@ class OfflineRecurringRepository {
   /// Create, edit, or stop a rule. Persisted offline edits are never erased by
   /// a later snapshot. Existing occurrence amounts/receipts remain unchanged.
   Future<void> saveRule(RecurringRow rule) => _atomic(() async {
+    final previous = (await _rows(
+      'rule',
+    )).where((r) => r['id'] == rule['id']).singleOrNull;
+    await _saveRule(rule, previous);
+  }, write: true);
+
+  Future<RecurringRow> _saveRule(
+    RecurringRow rule,
+    RecurringRow? previous,
+  ) async {
     _validate(rule, rule: true);
-    final old = (await _rows('rule')).where((r) => r['id'] == rule['id']);
-    final previous = old.isEmpty ? null : old.single;
     if (previous?['_state'] == 'conflict') {
       throw StateError('Resolve the schedule conflict before editing.');
     }
-    await _put('rule', rule['id'] as String, {
-      ...rule,
-      // Keep the downloaded base revision, not a caller-supplied revision.
+    final id = rule['id'] as String;
+    final revision = (previous?['_revision'] as int? ?? 0) + 1;
+    final saved = {
+      ..._payload(rule),
       'row_version': previous?['row_version'],
-    }, (previous?['_revision'] as int? ?? 0) + 1, 'pending');
-  }, write: true);
+      if (previous?['source_transaction_id'] != null)
+        'source_transaction_id': previous!['source_transaction_id'],
+    };
+    await _put('rule', id, saved, revision, 'pending');
+    return {...saved, '_key': id, '_revision': revision, '_state': 'pending'};
+  }
 
   Future<String> copyOccurrence({
     required String originalId,
@@ -326,6 +457,9 @@ class OfflineRecurringRepository {
           continue;
         }
         final merged = {...incoming,
+          if (isRule && incoming['source_transaction_id'] == null &&
+              old?['source_transaction_id'] != null)
+            'source_transaction_id': old!['source_transaction_id'],
           if (!isRule && old?['attachments'] != null)
             'attachments': old!['attachments'],
         };
@@ -444,7 +578,12 @@ class OfflineRecurringRepository {
     }
     final server = Map<String, dynamic>.from(old['_server'] as Map);
     _validate(server, rule: rule);
-    final chosen = useServer ? server : <String, dynamic>{
+    final chosen = useServer ? <String, dynamic>{
+      ...server,
+      if (rule && server['source_transaction_id'] == null &&
+          old['source_transaction_id'] != null)
+        'source_transaction_id': old['source_transaction_id'],
+    } : <String, dynamic>{
       ...old, 'id': server['id'], 'row_version': server['row_version'],
     };
     final state = useServer ? 'synced' : 'pending';
@@ -478,6 +617,9 @@ class OfflineRecurringRepository {
       return false;
     }
     final merged = {..._payload(old), ...canonical,
+      if (rule && canonical['source_transaction_id'] == null &&
+          old['source_transaction_id'] != null)
+        'source_transaction_id': old['source_transaction_id'],
       if (!rule && old['attachments'] != null) 'attachments': old['attachments'],
     };
     await _put(kind, key, merged, revision + 1, 'synced');

@@ -25,6 +25,9 @@ import '../../services/local_attachment_cache.dart';
 import '../../services/local_financial_cache.dart';
 import '../../services/device_owner_authorization.dart';
 import '../../services/expenseiq_local_photo_sync.dart';
+import '../../services/offline_invoice_finalization.dart';
+import '../../services/offline_recurring_repository.dart';
+import '../../services/recurring_financial_projection.dart';
 import '../../local/local_database_provider.dart';
 import '../../services/local_payroll_repository.dart';
 import '../payroll/owner_payroll_connection.dart';
@@ -76,6 +79,7 @@ class ExpenseDetailScreen extends StatefulWidget {
     this.receiptReporting,
     this.localPhotoReader,
     this.onChanged,
+    this.recurringRepository,
   });
 
   final VoidCallback? onChanged;
@@ -90,6 +94,7 @@ class ExpenseDetailScreen extends StatefulWidget {
   final ExpenseIqLocalPhotoSync? localPhotoSync;
   final WarrantyReceiptReporting? receiptReporting;
   final Future<Uint8List> Function(String uri)? localPhotoReader;
+  final OfflineRecurringRepository? recurringRepository;
 
   @override
   State<ExpenseDetailScreen> createState() => _ExpenseDetailScreenState();
@@ -108,6 +113,7 @@ class _ExpenseDetailScreenState extends State<ExpenseDetailScreen>
   Map<String, dynamic>? _localExpenseIqPhoto;
 
   Map<String, dynamic>? _detail;
+  RecurringRow? _sourceSchedule;
   bool _loading = true;
   bool _canDeleteRecords = false;
   bool _canEditPayrollAccount = false;
@@ -175,6 +181,9 @@ class _ExpenseDetailScreenState extends State<ExpenseDetailScreen>
     if (oldWidget.businessId != widget.businessId ||
         oldWidget.transactionId != widget.transactionId ||
         oldWidget.api != widget.api ||
+        oldWidget.allowRecurring != widget.allowRecurring ||
+        oldWidget.canDeleteTransaction != widget.canDeleteTransaction ||
+        oldWidget.recurringRepository != widget.recurringRepository ||
         oldWidget.financialCache != widget.financialCache ||
         oldWidget.localPhotoSync != widget.localPhotoSync ||
         oldWidget.receiptReporting != widget.receiptReporting ||
@@ -193,6 +202,7 @@ class _ExpenseDetailScreenState extends State<ExpenseDetailScreen>
     _localFinancial = widget.financialCache ?? LocalFinancialCache();
     _localExpenseIq = widget.localPhotoSync ?? ExpenseIqLocalPhotoSync();
     _detail = null;
+    _sourceSchedule = null;
     _localExpenseIqPhoto = null;
     _attachmentUrls.clear();
     _attachmentFiles.clear();
@@ -216,6 +226,9 @@ class _ExpenseDetailScreenState extends State<ExpenseDetailScreen>
       unawaited(_loadOffline());
     } else {
       unawaited(_load());
+    }
+    if (widget.allowRecurring && widget.canDeleteTransaction) {
+      unawaited(_loadSourceSchedule());
     }
   }
 
@@ -1638,9 +1651,10 @@ class _ExpenseDetailScreenState extends State<ExpenseDetailScreen>
   }
 
   String _repeatLabel(Map<String, dynamic>? rule) {
-    if (rule == null || rule['is_repeating'] != true) {
-      return 'Not recurring';
-    }
+    if (rule == null) return 'Not recurring';
+    if (rule['_state'] == 'conflict') return 'Schedule needs review';
+    if (rule['is_repeating'] == false) return 'Stopped';
+    if (rule['is_repeating'] != true) return 'Schedule status unavailable';
     final frequency = rule['frequency']?.toString() ?? '';
     final interval =
         int.tryParse(rule['interval_count']?.toString() ?? '') ?? 1;
@@ -1654,7 +1668,9 @@ class _ExpenseDetailScreenState extends State<ExpenseDetailScreen>
     final status = recurringScheduleStatus(
       rule,
       today: DateTime.now(),
-      cached: BriskersConnectionModeController.instance.forceOffline,
+      cached:
+          rule['_state'] != null ||
+          BriskersConnectionModeController.instance.forceOffline,
     );
     return '$label · $status';
   }
@@ -1662,12 +1678,65 @@ class _ExpenseDetailScreenState extends State<ExpenseDetailScreen>
   bool _isRecurringOccurrence(Map<String, dynamic>? detail) {
     bool hasOccurrence(Map<String, dynamic>? row) =>
         row != null &&
-        LocalFinancialCache.matchesTransaction(row, widget.businessId, widget.transactionId) &&
+        LocalFinancialCache.matchesTransaction(
+          row,
+          widget.businessId,
+          widget.transactionId,
+        ) &&
         LocalFinancialCache.isRecurringOccurrence(row);
 
     return widget.transactionId.startsWith('local-recurring-') ||
         hasOccurrence(detail) ||
         hasOccurrence(widget.cachedDetail);
+  }
+
+  Future<OfflineRecurringRepository?> _sourceScheduleRepository(
+    String business, {
+    required bool write,
+  }) async {
+    if (widget.recurringRepository case final repository?) return repository;
+    final owner = DeviceOwnerAuthorization.instance;
+    final identity = owner.currentIdentity();
+    if (identity == null) {
+      if (write) throw StateError('Open the saved Owner account first.');
+      return null;
+    }
+    final grant = write ? await owner.authority.authorizeLocal(business) : null;
+    if (!write && !await owner.isSavedOwner(business)) return null;
+    bool authorized() {
+      if (grant != null) {
+        grant.assertValid(business, owner.currentIdentity()?.actorId ?? '');
+      }
+      return identity.matches(owner.currentIdentity());
+    }
+
+    return OfflineRecurringRepository(
+      database: localDatabase,
+      businessId: business,
+      userId: identity.actorId,
+      currentUserId: () => owner.currentIdentity()?.actorId,
+      canRead: authorized,
+      canWrite: () => write && authorized(),
+      projectOccurrence: RecurringFinancialProjection(business).call,
+    );
+  }
+
+  Future<void> _loadSourceSchedule() async {
+    final generation = _recordGeneration;
+    final business = widget.businessId;
+    final transaction = widget.transactionId;
+    try {
+      final repository = await _sourceScheduleRepository(
+        business,
+        write: false,
+      );
+      final schedule = await repository?.ruleForSource(transaction);
+      if (mounted && generation == _recordGeneration && !_busy) {
+        setState(() => _sourceSchedule = schedule);
+      }
+    } catch (_) {
+      // The editor rechecks the saved schedule before any change.
+    }
   }
 
   Future<void> _manageRecurring() async {
@@ -1679,18 +1748,25 @@ class _ExpenseDetailScreenState extends State<ExpenseDetailScreen>
         (_isRecurringOccurrence(detail) && !widget.canDeleteTransaction)) {
       return;
     }
-    if (widget.canDeleteTransaction ||
-        BriskersConnectionModeController.instance.forceOffline) {
+    if (_isRecurringOccurrence(detail)) {
       await Navigator.push<void>(
         context,
-        MaterialPageRoute(builder: (_) => OfflineRecurringScreen(
-          businessId: widget.businessId, transactionId: widget.transactionId,
-        )),
+        MaterialPageRoute(
+          builder: (_) => OfflineRecurringScreen(
+            businessId: widget.businessId,
+            transactionId: widget.transactionId,
+          ),
+        ),
       );
       if (mounted) {
         widget.onChanged?.call();
         await _load();
       }
+      return;
+    }
+    if (widget.canDeleteTransaction ||
+        BriskersConnectionModeController.instance.forceOffline) {
+      await _editSourceSchedule(detail);
       return;
     }
     final generation = _loadGeneration;
@@ -1700,11 +1776,77 @@ class _ExpenseDetailScreenState extends State<ExpenseDetailScreen>
         businessId: widget.businessId,
         transactionId: widget.transactionId,
         transaction: detail,
+        api: _api,
       ),
     );
     if (changed == true && _isCurrent(generation)) {
       widget.onChanged?.call();
       await _load();
+    }
+  }
+
+  Future<void> _editSourceSchedule(Map<String, dynamic> detail) async {
+    final generation = _recordGeneration;
+    final business = widget.businessId;
+    final transaction = widget.transactionId;
+    bool current() => mounted && generation == _recordGeneration;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final repo = await _sourceScheduleRepository(business, write: false);
+      if (!current()) return;
+      if (repo == null) {
+        throw StateError(
+          'Open the saved Owner account to manage recurring transactions.',
+        );
+      }
+      final embedded = detail['recurring_rule'];
+      final knownId =
+          (embedded is Map ? embedded['id'] : detail['recurring_rule_id'])
+              ?.toString();
+      final schedule = await repo.ruleForSource(transaction, ruleId: knownId);
+      if (!current()) return;
+      if (schedule != null) setState(() => _sourceSchedule = schedule);
+      RecurringRow? committed;
+      final changed = await showDialog<bool>(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => TransactionRecurringDialog(
+          businessId: business,
+          transactionId: transaction,
+          transaction: {
+            ...detail,
+            if (schedule != null) 'recurring_rule': schedule,
+          },
+          saveLocally: (changes) async {
+            final writable = await _sourceScheduleRepository(
+              business,
+              write: true,
+            );
+            if (!current() || writable == null) {
+              throw StateError(
+                'The selected transaction changed. Reopen it to save a schedule.',
+              );
+            }
+            committed = await writable.saveRuleForSource(
+              transactionId: transaction,
+              newRuleId: OfflineInvoiceFinalization.operationId(),
+              changes: changes,
+              knownRuleId: schedule?['id']?.toString() ?? knownId,
+            );
+          },
+        ),
+      );
+      if (current() && changed == true && committed != null) {
+        setState(() => _sourceSchedule = committed);
+        widget.onChanged?.call();
+      }
+    } catch (error) {
+      if (current()) setState(() => _error = error.toString());
+    } finally {
+      if (current()) setState(() => _busy = false);
     }
   }
 
@@ -1908,7 +2050,7 @@ class _ExpenseDetailScreenState extends State<ExpenseDetailScreen>
         ].join(' — '),
       if (documentNumber.isNotEmpty) 'Invoice #$documentNumber',
     ].join(' • ');
-    final recurring = detail['recurring_rule'];
+    final recurring = _sourceSchedule ?? detail['recurring_rule'];
     final recurringRule = recurring is Map
         ? Map<String, dynamic>.from(recurring)
         : null;
@@ -2100,11 +2242,13 @@ class _ExpenseDetailScreenState extends State<ExpenseDetailScreen>
                 title: const Text('Recurring transaction'),
                 subtitle: Text(_repeatLabel(recurringRule)),
                 trailing: TextButton(
-                  onPressed: _manageRecurring,
+                  onPressed: _busy ? null : _manageRecurring,
                   child: Text(
                     recurringRule?['is_repeating'] == true
                         ? 'Change'
-                        : 'Make recurring',
+                        : recurringRule == null
+                            ? 'Make recurring'
+                            : 'Resume',
                   ),
                 ),
                 onTap: _manageRecurring,

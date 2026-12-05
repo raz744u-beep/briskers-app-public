@@ -11,11 +11,15 @@ class TransactionRecurringDialog extends StatefulWidget {
     required this.businessId,
     required this.transactionId,
     required this.transaction,
+    this.saveLocally,
+    this.api = const BriskersApi(),
   });
 
   final String businessId;
   final String transactionId;
   final Map<String, dynamic> transaction;
+  final Future<void> Function(Map<String, dynamic> changes)? saveLocally;
+  final BriskersApi api;
 
   @override
   State<TransactionRecurringDialog> createState() =>
@@ -24,8 +28,6 @@ class TransactionRecurringDialog extends StatefulWidget {
 
 class _TransactionRecurringDialogState
     extends State<TransactionRecurringDialog> {
-  static const _api = BriskersApi();
-
   String _frequency = 'monthly';
   DateTime _nextDate = DateTime.now().add(const Duration(days: 30));
   DateTime? _endDate;
@@ -45,27 +47,48 @@ class _TransactionRecurringDialogState
     final rule = _rule;
     if (rule == null) return;
     final frequency = rule['frequency']?.toString() ?? 'monthly';
-    final interval = int.tryParse(
-      rule['interval_count']?.toString() ?? '',
-    ) ?? 1;
+    final interval =
+        int.tryParse(rule['interval_count']?.toString() ?? '') ?? 1;
     _frequency = frequency == 'weekly' && interval == 2
-        ? 'biweekly' : frequency;
-    _nextDate = DateTime.tryParse(
-      rule['next_date']?.toString() ?? '',
-    ) ?? _nextDate;
+        ? 'biweekly'
+        : frequency;
+    _nextDate =
+        DateTime.tryParse(rule['next_date']?.toString() ?? '') ?? _nextDate;
     _endDate = DateTime.tryParse(rule['end_date']?.toString() ?? '');
   }
 
-  (String, int) get _repeatParts => switch (_frequency) {
-        'daily' => ('daily', 1),
-        'weekly' => ('weekly', 1),
-        'biweekly' => ('weekly', 2),
-        'yearly' => ('yearly', 1),
-        _ => ('monthly', 1),
-      };
+  (String, int) get _repeatParts {
+    final rule = _rule;
+    final (frequency, interval) = _frequency == 'biweekly'
+        ? ('weekly', 2)
+        : (_frequency, 1);
+    final savedInterval = int.tryParse(rule?['interval_count']?.toString() ?? '');
+    return (
+      frequency,
+      _frequency != 'biweekly' &&
+          frequency == rule?['frequency'] &&
+          savedInterval != null &&
+          savedInterval > 0
+          ? savedInterval
+          : interval,
+    );
+  }
 
   String _displayDate(DateTime date) =>
       '${date.month}/${date.day}/${date.year}';
+
+  Future<void> _saveLocal({required bool repeating}) {
+    final (frequency, interval) = _repeatParts;
+    return widget.saveLocally!({
+      'frequency': frequency,
+      'interval_count': interval,
+      'next_date': DateUtils.dateOnly(
+        _nextDate,
+      ).toIso8601String().substring(0, 10),
+      'end_date': _endDate?.toIso8601String().substring(0, 10),
+      'is_repeating': repeating,
+    });
+  }
 
   Future<void> _pickNext() async {
     final picked = await showDatePicker(
@@ -97,13 +120,16 @@ class _TransactionRecurringDialogState
     if (_saving) return;
     final accountId = widget.transaction['account_id']?.toString() ?? '';
     final categoryId = widget.transaction['category_id']?.toString() ?? '';
-    final amount = num.tryParse(
-      widget.transaction['amount']?.toString() ?? '',
-    );
-    if (accountId.isEmpty || categoryId.isEmpty ||
-        amount == null || amount <= 0) {
+    final amount = num.tryParse(widget.transaction['amount']?.toString() ?? '');
+    if (widget.saveLocally == null &&
+        (accountId.isEmpty ||
+            categoryId.isEmpty ||
+            amount == null ||
+            !amount.isFinite ||
+            amount <= 0)) {
       setState(() {
-        _error = 'A valid amount, account and category are required '
+        _error =
+            'A valid amount, account and category are required '
             'to schedule this transaction.';
       });
       return;
@@ -117,24 +143,31 @@ class _TransactionRecurringDialogState
       _error = null;
     });
     try {
-      final parts = _repeatParts;
-      await _api.saveRecurringTransaction(
-        widget.businessId,
-        ruleId: _rule?['id']?.toString(),
-        sourceTransactionId: widget.transactionId,
-        direction: widget.transaction['direction']?.toString() == 'income'
-            ? 'income' : 'expense',
-        vendorId: widget.transaction['counterparty_id']?.toString(),
-        accountId: accountId,
-        categoryId: categoryId,
-        amount: amount,
-        remarks: widget.transaction['remarks']?.toString(),
-        frequency: parts.$1,
-        intervalCount: parts.$2,
-        nextDate: _nextDate,
-        endDate: _endDate,
-      );
-      if (mounted) Navigator.pop(context, true);
+      if (widget.saveLocally != null) {
+        await _saveLocal(repeating: true);
+      } else {
+        final parts = _repeatParts;
+        await widget.api.saveRecurringTransaction(
+          widget.businessId,
+          ruleId: _rule?['id']?.toString(),
+          sourceTransactionId: widget.transactionId,
+          direction: widget.transaction['direction']?.toString() == 'income'
+              ? 'income'
+              : 'expense',
+          vendorId: widget.transaction['counterparty_id']?.toString(),
+          accountId: accountId,
+          categoryId: categoryId,
+          amount: amount!,
+          remarks: widget.transaction['remarks']?.toString(),
+          frequency: parts.$1,
+          intervalCount: parts.$2,
+          nextDate: _nextDate,
+          endDate: _endDate,
+        );
+      }
+      if (mounted && ModalRoute.isCurrentOf(context) != false) {
+        Navigator.pop(context, true);
+      }
     } catch (error) {
       if (mounted) setState(() => _error = error.toString());
     } finally {
@@ -150,8 +183,14 @@ class _TransactionRecurringDialogState
       _error = null;
     });
     try {
-      await _api.stopRecurringTransaction(widget.businessId, ruleId);
-      if (mounted) Navigator.pop(context, true);
+      if (widget.saveLocally != null) {
+        await _saveLocal(repeating: false);
+      } else {
+        await widget.api.stopRecurringTransaction(widget.businessId, ruleId);
+      }
+      if (mounted && ModalRoute.isCurrentOf(context) != false) {
+        Navigator.pop(context, true);
+      }
     } catch (error) {
       if (mounted) setState(() => _error = error.toString());
     } finally {
@@ -161,7 +200,8 @@ class _TransactionRecurringDialogState
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
+    final dialog = AlertDialog(
+      insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
       title: Text(_active
           ? 'Manage recurring transaction'
           : _rule == null
@@ -180,6 +220,7 @@ class _TransactionRecurringDialogState
             const SizedBox(height: 14),
             DropdownButtonFormField<String>(
               initialValue: _frequency,
+              isExpanded: true,
               decoration: const InputDecoration(
                 labelText: 'Repeat',
                 border: OutlineInputBorder(),
@@ -188,7 +229,8 @@ class _TransactionRecurringDialogState
                 DropdownMenuItem(value: 'daily', child: Text('Daily')),
                 DropdownMenuItem(value: 'weekly', child: Text('Weekly')),
                 DropdownMenuItem(
-                  value: 'biweekly', child: Text('Every 2 weeks'),
+                  value: 'biweekly',
+                  child: Text('Every 2 weeks', overflow: TextOverflow.ellipsis),
                 ),
                 DropdownMenuItem(value: 'monthly', child: Text('Monthly')),
                 DropdownMenuItem(value: 'yearly', child: Text('Yearly')),
@@ -252,5 +294,6 @@ class _TransactionRecurringDialogState
         ),
       ],
     );
+    return PopScope(canPop: !_saving, child: dialog);
   }
 }
