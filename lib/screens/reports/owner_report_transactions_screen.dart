@@ -55,7 +55,11 @@ class _OwnerReportTransactionsScreenState
   late ReportTransactionBasis _basis;
   late ReportPeriod _period;
   late bool _reviewOnly;
-  _InvoiceDateOrder _invoiceDateOrder = _InvoiceDateOrder.oldest;
+  final _invoiceDateOrders = {
+    ReportTransactionBasis.invoices: _InvoiceDateOrder.oldest,
+    ReportTransactionBasis.unpaid: _InvoiceDateOrder.newest,
+  };
+  _InvoiceDateOrder get _invoiceDateOrder => _invoiceDateOrders[_basis]!;
   bool _loading = false;
   bool _savingMatch = false;
   String? _error;
@@ -338,7 +342,7 @@ class _OwnerReportTransactionsScreenState
   Widget _dateSortControl() => PopupMenuButton<_InvoiceDateOrder>(
     tooltip: 'Sort by date · ${_invoiceDateOrder.label}',
     position: PopupMenuPosition.under,
-    onSelected: (order) => setState(() => _invoiceDateOrder = order),
+    onSelected: (order) => setState(() => _invoiceDateOrders[_basis] = order),
     itemBuilder: (context) => [
       for (final order in _InvoiceDateOrder.values)
         CheckedPopupMenuItem(
@@ -546,7 +550,8 @@ class _OwnerReportTransactionsScreenState
     }
     final report = OwnerReportPeriod(_data, _period, _basis);
     final payments = _basis == ReportTransactionBasis.payments;
-    final sortInvoices = _basis == ReportTransactionBasis.invoices;
+    final unpaid = _basis == ReportTransactionBasis.unpaid;
+    final sortInvoices = !payments;
     final reviewEntries = payments
         ? report.paymentsNeedingReview
         : const <ReportPeriodEntry>[];
@@ -612,8 +617,8 @@ class _OwnerReportTransactionsScreenState
                 Text(
                   payments
                       ? 'Payments are selected by payment date. They may include older invoices or other income.'
-                      : _basis == ReportTransactionBasis.unpaid
-                      ? 'Outstanding invoices through the selected end date, with their current saved payments.'
+                      : unpaid
+                      ? 'Invoices dated in this period with a balance due or a payment status to verify.'
                       : 'Invoices by invoice date. Paid and balance reflect current saved payments. Swipe sideways for all columns.',
                   style: const TextStyle(
                     fontSize: 12,
@@ -696,6 +701,18 @@ class _OwnerReportTransactionsScreenState
                     );
                   },
                 ))
+          else if (unpaid && entries.isEmpty)
+            const Expanded(
+              child: Center(
+                child: Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 16),
+                  child: Text(
+                    'No invoices need payment or review in this period.',
+                    textAlign: TextAlign.center,
+                  ),
+                ),
+              ),
+            )
           else Expanded(child: SingleChildScrollView(scrollDirection: Axis.horizontal,
             child: SizedBox(width: 910, child: Column(children: [
               _registerRow(
@@ -714,7 +731,7 @@ class _OwnerReportTransactionsScreenState
                   final status = entry.confirmedPaymentMatch != null ? 'Matched'
                     : entry.paid == null || entry.amountDue == null ? 'Needs review'
                     : entry.amountDue == 0 ? 'Paid' : entry.paid! > 0 ? 'Partly paid' : 'Open';
-                  final row = _registerRow([
+                  return _registerRow([
                     entry.date == null ? 'Date missing' : DateFormat('MMM d, yyyy').format(entry.date!),
                     entry.invoiceNumber.isEmpty ? '—' : '#${entry.invoiceNumber}', entry.name,
                     status, _money(entry.gross), _money(entry.paid),
@@ -725,13 +742,6 @@ class _OwnerReportTransactionsScreenState
                         : entry.invoice == null
                         ? null
                         : () => _invoice(entry, showPayment: payments));
-                  if (_basis == ReportTransactionBasis.unpaid && index == 0) {
-                    return Column(children: [
-                      _registerRow(['', '', 'Unpaid / Needs review', '${entries.length} invoices', '', '', ''], header: true),
-                      row,
-                    ]);
-                  }
-                  return row;
                 },
               )),
             ])),

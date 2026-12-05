@@ -179,14 +179,7 @@ class OwnerReportPeriod {
 
   List<ReportPeriodEntry> _entries() {
     if (basis != ReportTransactionBasis.payments) {
-      final docs = basis == ReportTransactionBasis.invoices
-          ? data.invoicesIn(period)
-          : data.invoices.where((d) {
-              final date = data.dateOf(d['document_date']);
-              return date == null ||
-                  !date.isAfter(ReportPeriod.day(period.end));
-            }).toList();
-      return [for (final doc in docs) _invoiceEntry(doc)]
+      return [for (final doc in data.invoicesIn(period)) _invoiceEntry(doc)]
           .where(
             (r) =>
                 basis != ReportTransactionBasis.unpaid ||

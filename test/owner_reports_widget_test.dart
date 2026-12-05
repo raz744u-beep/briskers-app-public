@@ -327,6 +327,7 @@ void main() {
                 invoice('6010', '2026-01-02', 0),
                 invoice('6100', '2026-06-12', 100),
                 invoice('6200', '2026-12-04', 50),
+              invoice('1226', '2011-09-28', 0),
                 invoice('6300', '2027-01-01', 100),
               ],
               transactions: [],
@@ -357,6 +358,16 @@ void main() {
       await tester.tap(find.text('Oldest first'));
       await tester.pumpAndSettle();
       expect(rowY('#6010'), lessThan(rowY('#6200')));
+
+      await tester.tap(find.byKey(const ValueKey('report-transaction-basis')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Unpaid / Needs Review').last);
+      await tester.pumpAndSettle();
+      expect(rowY('#6200'), lessThan(rowY('#6010')));
+      expect(find.text('#1226'), findsNothing);
+      expect(find.text('#6100'), findsNothing);
+      expect(find.text('#6300'), findsNothing);
+      expect(find.byTooltip('Sort by date · Newest first'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );

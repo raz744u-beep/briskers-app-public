@@ -687,6 +687,23 @@ void main() {
     expect(register.totals.tax, isNull);
   });
 
+  test('unpaid review scope uses both ends of the selected invoice period', () {
+    final d = data([
+      {...invoice('legacy', date: '2011-09-28'), '_balance_known': false},
+      invoice('before', date: '2026-10-31'),
+      invoice('unpaid', date: '2026-11-01'),
+      {...invoice('review', date: '2026-11-20'), '_balance_known': false},
+      {...invoice('paid', date: '2026-11-19'), 'paid_amount': 110},
+      invoice('after', date: '2026-11-21'),
+    ], []);
+    final unpaid = OwnerReportPeriod(d, period, ReportTransactionBasis.unpaid);
+    expect(unpaid.entries.map((entry) => entry.invoiceNumber), ['unpaid', 'review']);
+    expect(unpaid.entries.first.amountDue, 11000);
+    expect(unpaid.entries.last.amountDue, isNull);
+    expect(unpaid.totals.gross, 22000);
+    expect(unpaid.totals.amountDue, isNull);
+  });
+
   test('Overview tax and sales match current paid invoices for an earlier invoice month despite unlinked income', () {
     final october = ReportPeriod(DateTime(2026, 10), DateTime(2026, 10, 31));
     final d = data([
