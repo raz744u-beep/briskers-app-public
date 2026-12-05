@@ -30,6 +30,7 @@ import '../services/invoice_payment_feed.dart';
 import '../services/financial_history_recovery.dart';
 import '../services/job_task_summary.dart';
 import '../services/local_job_retirement.dart';
+import '../services/local_job_work_date.dart';
 import '../local/local_database_provider.dart';
 import '../services/invoice_expense_reader.dart';
 import '../services/local_document_repository.dart';
@@ -205,6 +206,7 @@ class _DocumentsScreenState extends State<DocumentsScreen>
   List<Map<String, dynamic>> _invoiceStyles = const [];
   String? _selectedStatus;
   int? _invoiceYear;
+  String _expenseReviewDate = '30d';
   DateTime? _invoiceHistoryChecked;
   bool _downloadingInvoices = false;
   Map<String, num> _receiptTotals = const {};
@@ -522,6 +524,7 @@ class _DocumentsScreenState extends State<DocumentsScreen>
       _selectedStatus = widget.dockDefaultsToOpen ? 'Open' : null;
       _futureDatedOnly = false;
       _invoiceYear = null;
+      _expenseReviewDate = '30d';
       _invoiceHistoryChecked = null;
       _expenseIndex = null;
       _expenseIndexUnavailable = false;
@@ -908,6 +911,29 @@ class _DocumentsScreenState extends State<DocumentsScreen>
   bool _inInvoiceYear(Map<String, dynamic> row) =>
       _estimate || _invoiceYear == null || _documentYear(row) == _invoiceYear;
 
+  List<Map<String, dynamic>> _scopeExpenseReviewDates(
+    List<Map<String, dynamic>> rows,
+  ) {
+    if (!_withoutExpenses || _expenseReviewDate == 'all') return rows;
+    final year = int.tryParse(_expenseReviewDate);
+    if (year != null) {
+      return rows.where((row) => _documentYear(row) == year).toList();
+    }
+    final days = switch (_expenseReviewDate) {
+      '60d' => 60,
+      '90d' => 90,
+      _ => 30,
+    };
+    final today = LocalJobWorkDate.today();
+    final firstDay = DateUtils.addDaysToDate(today, 1 - days);
+    return rows.where((row) {
+      final date = DateTime.tryParse(row['document_date']?.toString() ?? '');
+      if (date == null) return false;
+      final invoiceDay = DateUtils.dateOnly(date);
+      return !invoiceDay.isBefore(firstDay) && !invoiceDay.isAfter(today);
+    }).toList();
+  }
+
   Future<void> _downloadInvoices() async {
     if (_downloadingInvoices || !widget.isOwner) return;
     final business = widget.businessId;
@@ -965,24 +991,49 @@ class _DocumentsScreenState extends State<DocumentsScreen>
   );
 
   Widget _invoiceHistorySummary(List<Map<String, dynamic>> rows) {
-    final years = rows.map(_documentYear).whereType<int>().toSet().toList()
-      ..sort((a, b) => b.compareTo(a));
-    final yearPicker = DropdownButton<int>(
-      value: years.contains(_invoiceYear) ? _invoiceYear : null,
-      hint: const Text('All Time'),
-      items: [
-        const DropdownMenuItem(child: Text('All Time')),
-        for (final year in years)
-          DropdownMenuItem(value: year, child: Text('$year')),
-      ],
-      onChanged: (year) => setState(() => _invoiceYear = year),
-    );
+    final reviewYear = _withoutExpenses
+        ? int.tryParse(_expenseReviewDate)
+        : null;
+    final years = {
+      ...rows.map(_documentYear).whereType<int>(),
+      if (reviewYear != null) reviewYear,
+    }.toList()..sort((a, b) => b.compareTo(a));
     if (_withoutExpenses) {
       final snapshotAt = _expenseIndex?.snapshotAt;
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          if (years.isNotEmpty) yearPicker,
+          Row(
+            children: [
+              const Icon(
+                Icons.date_range_outlined,
+                size: 18,
+                color: BriskersColors.invoices,
+              ),
+              const SizedBox(width: 8),
+              Flexible(
+                child: DropdownButton<String>(
+                  value: _expenseReviewDate,
+                  items: [
+                    for (final (value, label) in const [
+                      ('30d', 'Last 30 days'),
+                      ('60d', 'Last 60 days'),
+                      ('90d', 'Last 90 days'),
+                      ('all', 'All Time'),
+                    ])
+                      DropdownMenuItem(value: value, child: Text(label)),
+                    for (final year in years)
+                      DropdownMenuItem(value: '$year', child: Text('$year')),
+                  ],
+                  onChanged: (range) {
+                    if (range != null) {
+                      setState(() => _expenseReviewDate = range);
+                    }
+                  },
+                ),
+              ),
+            ],
+          ),
           if (_expenseIndex != null)
             Text(
               snapshotAt == null
@@ -993,6 +1044,16 @@ class _DocumentsScreenState extends State<DocumentsScreen>
         ],
       );
     }
+    final yearPicker = DropdownButton<int>(
+      value: years.contains(_invoiceYear) ? _invoiceYear : null,
+      hint: const Text('All Time'),
+      items: [
+        const DropdownMenuItem(child: Text('All Time')),
+        for (final year in years)
+          DropdownMenuItem(value: year, child: Text('$year')),
+      ],
+      onChanged: (year) => setState(() => _invoiceYear = year),
+    );
     final matching = rows.where(_inInvoiceYear);
     final cents = matching
         .where((row) => !DocumentPresentation(row).isVoid)
@@ -1044,24 +1105,18 @@ class _DocumentsScreenState extends State<DocumentsScreen>
   bool _hasFutureDateTag(Map<String, dynamic> row) =>
       isFutureDatedDocument(row);
 
-  int get _futureDatedCount =>
-      (_rows ?? const <Map<String, dynamic>>[])
-          .where((row) => widget.customerId == null ||
-              row['customer_id']?.toString() == widget.customerId)
-          .where(_matchesExpenseScope)
-          .where(_hasFutureDateTag).length;
-
-  List<Map<String, dynamic>> get _visibleRows {
+  List<Map<String, dynamic>> get _sortedRows {
     final source = _rows ?? const <Map<String, dynamic>>[];
     if (!identical(_orderedSource, source) || _orderedEstimate != _estimate) {
       _orderedSource = source;
       _orderedEstimate = _estimate;
       _orderedRows = orderDocumentListRows(source, estimate: _estimate);
     }
-    final rows = _orderedRows.where((row) => widget.customerId == null ||
-        row['customer_id']?.toString() == widget.customerId)
-        .where(_matchesExpenseScope).where(_inInvoiceYear).toList();
+    return _orderedRows;
+  }
 
+  List<Map<String, dynamic>> _visibleRows(List<Map<String, dynamic>> source) {
+    final rows = source.where(_inInvoiceYear).toList();
     var filtered = _selectedStatus == null
         ? rows
         : rows.where((row) => _matchesStatus(row, _selectedStatus!)).toList();
@@ -1080,11 +1135,8 @@ class _DocumentsScreenState extends State<DocumentsScreen>
     return filtered;
   }
 
-  int _statusCount(String status) {
-    final rows = _rows ?? const <Map<String, dynamic>>[];
-    return rows.where((row) => widget.customerId == null ||
-        row['customer_id']?.toString() == widget.customerId)
-        .where(_matchesExpenseScope)
+  int _statusCount(List<Map<String, dynamic>> rows, String status) {
+    return rows
         .where(_inInvoiceYear)
         .where((row) => _matchesStatus(row, status)).length;
   }
@@ -1854,7 +1906,6 @@ class _DocumentsScreenState extends State<DocumentsScreen>
         source: _serverRows == null ? 'local-or-retained' : 'server-or-retained',
       );
     }
-    final visible = _visibleRows;
     final selectedLabel = _futureDatedOnly
         ? 'Future-dated'
         : (_selectedStatus == null
@@ -1862,10 +1913,12 @@ class _DocumentsScreenState extends State<DocumentsScreen>
               : _localizedStatusLabel(_selectedStatus!));
     final accent = BriskersPageAccent.of(context) ??
         (_estimate ? BriskersColors.estimates : BriskersColors.invoices);
-    final scopedRows = (_rows ?? const <Map<String, dynamic>>[])
+    final scopedRows = _sortedRows
         .where((row) => widget.customerId == null ||
             row['customer_id']?.toString() == widget.customerId)
         .where(_matchesExpenseScope).toList();
+    final dateRows = _scopeExpenseReviewDates(scopedRows);
+    final visible = _visibleRows(dateRows);
 
     return StaleKeyboardInsetGuard(
       child: Scaffold(
@@ -2042,7 +2095,7 @@ class _DocumentsScreenState extends State<DocumentsScreen>
                           const Icon(Icons.all_inclusive),
                           const SizedBox(width: 10),
                           Expanded(child: Text(tr('all'))),
-                          _menuCount(scopedRows.length, alwaysShow: true),
+                          _menuCount(dateRows.length, alwaysShow: true),
                         ],
                       ),
                     ),
@@ -2057,12 +2110,15 @@ class _DocumentsScreenState extends State<DocumentsScreen>
                             ),
                             const SizedBox(width: 10),
                             const Expanded(child: Text('Future-dated')),
-                            _menuCount(_futureDatedCount, alwaysShow: true),
+                            _menuCount(
+                              dateRows.where(_hasFutureDateTag).length,
+                              alwaysShow: true,
+                            ),
                           ],
                         ),
                       ),
                     ..._statuses.map((status) {
-                      final count = _statusCount(status);
+                      final count = _statusCount(dateRows, status);
                       return PopupMenuItem<String>(
                         value: status,
                         child: Row(
@@ -2137,7 +2193,7 @@ class _DocumentsScreenState extends State<DocumentsScreen>
                 const Spacer(),
                 if (_rows != null)
                   Text(
-                    '${tr('total')} ${scopedRows.where(_inInvoiceYear).length}',
+                    '${tr('total')} ${dateRows.where(_inInvoiceYear).length}',
                     style: TextStyle(
                       color: accent,
                       fontWeight: FontWeight.w800,

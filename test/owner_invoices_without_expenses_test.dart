@@ -6,6 +6,7 @@ import 'package:briskers_app/screens/documents_screen.dart';
 import 'package:briskers_app/screens/home_screen.dart';
 import 'package:briskers_app/screens/jobs/job_document_screen.dart';
 import 'package:briskers_app/services/local_financial_cache.dart';
+import 'package:briskers_app/services/local_job_work_date.dart';
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -164,6 +165,87 @@ void main() {
     },
   );
 
+  testWidgets(
+    'expense review defaults to 30 shop calendar days and can be widened',
+    (tester) async {
+      final (db, _) = await _offlineShop(tester);
+      await tester.binding.setSurfaceSize(const Size(360, 800));
+      final today = LocalJobWorkDate.today();
+      await tester.runAsync(() async {
+        await _saveInvoice(db, 'recent', 'J-20', '2020', 'Recent');
+        await _saveInvoice(
+          db,
+          'boundary',
+          'J-21',
+          '2021',
+          'Boundary',
+          date: DateUtils.addDaysToDate(today, -29),
+        );
+        await _saveInvoice(
+          db,
+          'previous',
+          'J-22',
+          '2022',
+          'Previous',
+          date: DateUtils.addDaysToDate(today, -30),
+        );
+        await _saveInvoice(
+          db,
+          'historic',
+          'J-23',
+          '2023',
+          'Historic',
+          date: DateUtils.addDaysToDate(today, -120),
+        );
+        await _saveInvoice(
+          db,
+          'future',
+          'J-24',
+          '2024',
+          'Future',
+          date: DateUtils.addDaysToDate(today, 1),
+        );
+      });
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: DocumentsScreen(
+            businessId: 'shop',
+            kind: 'invoice',
+            roleCode: 'owner',
+            isOwner: true,
+            withoutExpenses: true,
+          ),
+        ),
+      );
+      await _waitFor(tester, find.text('J-20  Recent'));
+      expect(find.text('Last 30 days'), findsOneWidget);
+      expect(find.text('J-21  Boundary'), findsOneWidget);
+      expect(find.text('J-22  Previous'), findsNothing);
+      expect(find.text('J-24  Future'), findsNothing);
+      expect(find.text('Total 2'), findsOneWidget);
+
+      Future<void> selectRange(String label) async {
+        await tester.tap(find.byType(DropdownButton<String>));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(label).last);
+        await tester.pumpAndSettle();
+      }
+
+      await selectRange('Last 60 days');
+      expect(find.text('J-22  Previous'), findsOneWidget);
+      expect(find.text('Total 3'), findsOneWidget);
+      await selectRange('All Time');
+      expect(find.text('Total 5'), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.text('J-23  Historic'),
+        150,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(find.text('J-23  Historic'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   test(
     'saved expense index respects identity aliases and pending relinks',
     () async {
@@ -227,6 +309,7 @@ Future<void> _saveInvoice(
   String invoiceNumber,
   String customer, {
   String status = 'open',
+  DateTime? date,
 }) async {
   await db.customStatement(
     "INSERT INTO local_jobs(id,business_id,access_scope,title,status,job_number,customer_name) "
@@ -235,8 +318,14 @@ Future<void> _saveInvoice(
   );
   await db.customStatement(
     "INSERT INTO local_documents(id,business_id,job_id,kind,document_number,document_date,status,total) "
-    "VALUES (?,'shop',?,'invoice',?,'2026-12-04',?,100)",
-    [id, 'job-$id', invoiceNumber, status],
+    "VALUES (?,'shop',?,'invoice',?,?,?,100)",
+    [
+      id,
+      'job-$id',
+      invoiceNumber,
+      (date ?? LocalJobWorkDate.today()).toIso8601String().split('T').first,
+      status,
+    ],
   );
 }
 
