@@ -297,6 +297,69 @@ void main() {
     expect(reports.reads, reads);
     await tester.pumpWidget(const SizedBox());
   });
+  testWidgets(
+    'Sales Register sorts all invoice statuses by date in either direction',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(340, 780));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      Map<String, dynamic> invoice(String number, String date, int paid) => {
+        'id': number,
+        'kind': 'invoice',
+        'document_number': number,
+        'document_date': date,
+        'total_amount': 100,
+        'tax_amount': 0,
+        'paid_amount': paid,
+      };
+      await tester.pumpWidget(
+        MaterialApp(
+          home: OwnerReportTransactionsScreen(
+            businessId: 'shop',
+            isOwner: true,
+            period: ReportPeriod(
+              DateTime(2026),
+              DateTime(2026, 12, 31),
+              preset: 'thisYear',
+            ),
+            data: OwnerReportData(
+              business: 'shop',
+              invoices: [
+                invoice('6010', '2026-01-02', 0),
+                invoice('6100', '2026-06-12', 100),
+                invoice('6200', '2026-12-04', 50),
+                invoice('6300', '2027-01-01', 100),
+              ],
+              transactions: [],
+              jobs: [],
+              expenses: [],
+              labor: [],
+            ),
+          ),
+        ),
+      );
+
+      double rowY(String invoice) => tester.getTopLeft(find.text(invoice)).dy;
+      expect(rowY('#6010'), lessThan(rowY('#6100')));
+      expect(rowY('#6100'), lessThan(rowY('#6200')));
+      expect(find.text('#6300'), findsNothing);
+
+      await tester.tap(find.byTooltip('Sort by date · Oldest first'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Newest first'));
+      await tester.pumpAndSettle();
+      expect(rowY('#6200'), lessThan(rowY('#6100')));
+      expect(rowY('#6100'), lessThan(rowY('#6010')));
+      expect(find.text('This Year'), findsOneWidget);
+      expect(find.text('#6300'), findsNothing);
+
+      await tester.tap(find.byTooltip('Sort by date · Newest first'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Oldest first'));
+      await tester.pumpAndSettle();
+      expect(rowY('#6010'), lessThan(rowY('#6200')));
+      expect(tester.takeException(), isNull);
+    },
+  );
   for (final width in [320.0, 400.0]) {
     testWidgets('transaction totals are available without horizontal scrolling at $width pixels', (tester) async {
       tester.view.physicalSize = Size(width, 950); tester.view.devicePixelRatio = 1;

@@ -9,6 +9,16 @@ import '../payroll/approved_tasks_ui.dart';
 
 enum _PaymentReviewAction { invoice, confirm, undo }
 
+enum _InvoiceDateOrder {
+  oldest('Oldest first', Icons.arrow_upward),
+  newest('Newest first', Icons.arrow_downward);
+
+  const _InvoiceDateOrder(this.label, this.icon);
+
+  final String label;
+  final IconData icon;
+}
+
 class OwnerReportTransactionsScreen extends StatefulWidget {
   const OwnerReportTransactionsScreen({
     super.key,
@@ -45,6 +55,7 @@ class _OwnerReportTransactionsScreenState
   late ReportTransactionBasis _basis;
   late ReportPeriod _period;
   late bool _reviewOnly;
+  _InvoiceDateOrder _invoiceDateOrder = _InvoiceDateOrder.oldest;
   bool _loading = false;
   bool _savingMatch = false;
   String? _error;
@@ -271,40 +282,99 @@ class _OwnerReportTransactionsScreenState
     bool header = false,
     bool alternate = false,
     VoidCallback? onTap,
+    Widget? dateControl,
   }) {
     const widths = [110.0, 100.0, 210.0, 130.0, 120.0, 120.0, 120.0];
     const gridLine = BorderSide(color: Color(0xFFCCD7E5), width: 0.7);
     final background = header
         ? const Color(0xFFE1EEFD)
-        : alternate ? const Color(0xFFF1F6FC) : Colors.white;
+        : alternate
+        ? const Color(0xFFF1F6FC)
+        : Colors.white;
     return Material(
       color: background,
       child: InkWell(
         onTap: onTap,
         child: DecoratedBox(
           decoration: const BoxDecoration(border: Border(bottom: gridLine)),
-          child: Row(children: [
-            for (var i = 0; i < values.length; i++)
-              Container(
-                width: widths[i],
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 14),
-                decoration: BoxDecoration(border: Border(
-                  left: i == 0 ? gridLine : BorderSide.none,
-                  right: gridLine,
-                )),
-                child: Text(
-                  values[i],
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  textAlign: i >= 4 ? TextAlign.right : TextAlign.left,
-                  style: TextStyle(fontWeight: header ? FontWeight.w700 : FontWeight.w500),
+          child: Row(
+            children: [
+              for (var i = 0; i < values.length; i++)
+                Container(
+                  width: widths[i],
+                  padding: i == 0 && dateControl != null
+                      ? EdgeInsets.zero
+                      : const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 14,
+                        ),
+                  decoration: BoxDecoration(
+                    border: Border(
+                      left: i == 0 ? gridLine : BorderSide.none,
+                      right: gridLine,
+                    ),
+                  ),
+                  child: i == 0 && dateControl != null
+                      ? dateControl
+                      : Text(
+                          values[i],
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          textAlign: i >= 4 ? TextAlign.right : TextAlign.left,
+                          style: TextStyle(
+                            fontWeight: header
+                                ? FontWeight.w700
+                                : FontWeight.w500,
+                          ),
+                        ),
                 ),
-              ),
-          ]),
+            ],
+          ),
         ),
       ),
     );
   }
+
+  Widget _dateSortControl() => PopupMenuButton<_InvoiceDateOrder>(
+    tooltip: 'Sort by date · ${_invoiceDateOrder.label}',
+    position: PopupMenuPosition.under,
+    onSelected: (order) => setState(() => _invoiceDateOrder = order),
+    itemBuilder: (context) => [
+      for (final order in _InvoiceDateOrder.values)
+        CheckedPopupMenuItem(
+          value: order,
+          checked: order == _invoiceDateOrder,
+          child: Text(order.label),
+        ),
+    ],
+    child: Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 14),
+      child: Row(
+        children: [
+          const Text('Date', style: TextStyle(fontWeight: FontWeight.w700)),
+          const SizedBox(width: 6),
+          Icon(_invoiceDateOrder.icon, size: 16, color: BriskersColors.reports),
+        ],
+      ),
+    ),
+  );
+
+  int _compareInvoiceDates(ReportPeriodEntry a, ReportPeriodEntry b) {
+    final first = a.date;
+    final second = b.date;
+    if (first == null && second != null) return 1;
+    if (second == null && first != null) return -1;
+    final dateOrder = first == null || second == null
+        ? 0
+        : first.compareTo(second);
+    if (dateOrder != 0) {
+      return _invoiceDateOrder == _InvoiceDateOrder.oldest
+          ? dateOrder
+          : -dateOrder;
+    }
+    return a.invoiceNumber.compareTo(b.invoiceNumber);
+  }
+
   void _showTotals(OwnerReportPeriod report) {
     final payments = report.basis == ReportTransactionBasis.payments;
     final totals = report.totals;
@@ -476,9 +546,15 @@ class _OwnerReportTransactionsScreenState
     }
     final report = OwnerReportPeriod(_data, _period, _basis);
     final payments = _basis == ReportTransactionBasis.payments;
-    final reviewEntries = payments ? report.paymentsNeedingReview : const <ReportPeriodEntry>[];
-    final entries = payments && _reviewOnly ? reviewEntries : report.entries;
-    final paidCount = report.paidInvoices.length;
+    final sortInvoices = _basis == ReportTransactionBasis.invoices;
+    final reviewEntries = payments
+        ? report.paymentsNeedingReview
+        : const <ReportPeriodEntry>[];
+    final entries = sortInvoices
+        ? ([...report.entries]..sort(_compareInvoiceDates))
+        : payments && _reviewOnly
+        ? reviewEntries
+        : report.entries;
     final range =
         '${DateFormat('MMM d').format(_period.start)} – ${DateFormat('MMM d, yyyy').format(_period.end)}';
     return Scaffold(
@@ -622,9 +698,16 @@ class _OwnerReportTransactionsScreenState
                 ))
           else Expanded(child: SingleChildScrollView(scrollDirection: Axis.horizontal,
             child: SizedBox(width: 910, child: Column(children: [
-              _registerRow(['Date', 'Invoice', 'Customer', 'Status', payments ? 'Received' : 'Amount', 'Paid', 'Balance'], header: true),
+              _registerRow(
+                ['Date', 'Invoice', 'Customer', 'Status', payments ? 'Received' : 'Amount', 'Paid', 'Balance'],
+                header: true,
+                dateControl: sortInvoices ? _dateSortControl() : null,
+              ),
               Expanded(child: ListView.builder(
-                key: ValueKey('period-transaction-list-${_basis.name}-${_period.start}-${_period.end}'),
+                key: ValueKey((
+                  _basis, _period.start, _period.end,
+                  sortInvoices ? _invoiceDateOrder : null,
+                )),
                 itemCount: entries.length,
                 itemBuilder: (context, index) {
                   final entry = entries[index];
@@ -642,9 +725,9 @@ class _OwnerReportTransactionsScreenState
                         : entry.invoice == null
                         ? null
                         : () => _invoice(entry, showPayment: payments));
-                  if (!payments && index == paidCount) {
+                  if (_basis == ReportTransactionBasis.unpaid && index == 0) {
                     return Column(children: [
-                      _registerRow(['', '', 'Unpaid / Needs review', '${entries.length - paidCount} invoices', '', '', ''], header: true),
+                      _registerRow(['', '', 'Unpaid / Needs review', '${entries.length} invoices', '', '', ''], header: true),
                       row,
                     ]);
                   }
