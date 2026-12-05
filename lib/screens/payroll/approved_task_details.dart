@@ -46,7 +46,7 @@ class ApprovedTaskDetails extends StatefulWidget {
 }
 
 class _ApprovedTaskDetailsState extends State<ApprovedTaskDetails> {
-  static const double _recordLinkFontSize = 16;
+  static const double _recordLinkFontSize = 17;
 
   late Map<String, dynamic> task = widget.initialTask;
   late List<Map<String, dynamic>> allocations = widget.allocations;

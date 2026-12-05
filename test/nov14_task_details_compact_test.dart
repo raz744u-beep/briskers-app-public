@@ -106,7 +106,7 @@ void main() {
         find.descendant(of: customerLink, matching: find.byType(Text)),
         find.text('Invoice #6376'),
       ]) {
-        expect(t.widget<Text>(label).style!.fontSize, 16);
+        expect(t.widget<Text>(label).style!.fontSize, 17);
       }
       final jobStatus = find.byKey(const ValueKey('task-summary-job-status'));
       final vehicle = find.text('2016 Mercedes C300');
@@ -197,6 +197,12 @@ void main() {
       expect(find.text('Finish Task'), findsNothing);
       t.view.physicalSize = const Size(360, 640);
       await t.pumpAndSettle();
+      final narrowCustomer = t.widget<Text>(
+        find.descendant(of: customerLink, matching: find.byType(Text)),
+      );
+      expect(narrowCustomer.maxLines, 1);
+      expect(narrowCustomer.overflow, TextOverflow.ellipsis);
+      expect(t.getRect(jobStatus).right, lessThan(t.getRect(customerLink).left));
       await Scrollable.ensureVisible(
         t.element(find.text('Edit Task')),
         alignment: 0.5,
