@@ -1241,6 +1241,9 @@ class _ExpenseDetailScreenState extends State<ExpenseDetailScreen>
     String? accountId = detail['account_id']?.toString();
     String? categoryId = detail['category_id']?.toString();
     String? counterpartyId = detail['counterparty_id']?.toString();
+    if (counterpartyId != null && !counterparties.any((row) => row['id'] == counterpartyId)) {
+      counterparties.add({'id': counterpartyId, 'name': detail['counterparty'] ?? 'Saved payee / payer'});
+    }
     var date =
         DateTime.tryParse(detail['date']?.toString() ?? '') ?? DateTime.now();
 

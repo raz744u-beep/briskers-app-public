@@ -551,6 +551,7 @@ class SettingsScreen extends StatelessWidget {
                 MaterialPageRoute(
                   builder: (_) => ExpenseSettingsScreen(
                     businessId: businessId,
+                    canDeletePayees: roleCode == 'owner',
                   ),
                 ),
               );

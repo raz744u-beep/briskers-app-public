@@ -1134,20 +1134,40 @@ class OfflineFinancialWriteService {
         jsonDecode(current.read<String>('payload_json')) as Map,
       );
 
-      // Keep dependent expenses queued until the payee's permanent ID is acknowledged.
-      if (payload['counterparty_id'] != null) {
-        final options = await _cache.loadOptions(businessId);
-        if ((options['counterparties'] as List? ?? const []).whereType<Map>().any(
-            (r) => r['id'] == payload['counterparty_id'] && r['sync_state'] == 'pending')) {
-          break;
-        }
-      }
       try {
         await LocalJobQuarantine.assertReplayAllowed(
           _database,
           businessId,
           outboxId: outboxId,
         );
+        // A hidden payee still has to be acknowledged before an existing
+        // queued expense can make use of its permanent ID.
+        if (payload['counterparty_id'] != null) {
+          final options = await _cache.loadOptions(businessId, includeDeletedPayees: true);
+          final pending = (options['counterparties'] as List? ?? const [])
+              .whereType<Map<String, dynamic>>().where((row) =>
+                row['id'] == payload['counterparty_id'] && row['sync_state'] == 'pending')
+              .firstOrNull;
+          if (pending != null) {
+            if (!LocalFinancialCache.isDeletedPayee(pending)) break;
+            await _cache.reconcileCounterparty(
+              businessId, pending, () => LocalJobQuarantine.guardReplay(
+                _database,
+                businessId,
+                () => _api.reconcileCounterparty(businessId, pending),
+              ),
+            );
+            // Reload the dependency before replaying the transaction.
+            final refreshed = await _cache.loadOptions(businessId, includeDeletedPayees: true);
+            if ((refreshed['counterparties'] as List? ?? const []).whereType<Map>().any(
+                (row) => row['id'] == pending['id'] && row['sync_state'] == 'pending')) {
+              break;
+            }
+            await LocalJobQuarantine.assertReplayAllowed(
+              _database, businessId, outboxId: outboxId,
+            );
+          }
+        }
         if (type == 'financial_create') {
           await _flushCreate(businessId, outboxId, payload);
         } else if (type == 'financial_update') {

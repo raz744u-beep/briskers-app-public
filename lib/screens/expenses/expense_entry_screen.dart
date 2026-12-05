@@ -268,7 +268,12 @@ class _ExpenseEntryScreenState extends State<ExpenseEntryScreen>
       for(final spec in [(accounts,'account_id','account'),(categories,'category_id','category'),(counterparties,'counterparty_id','counterparty')]) {
         final id=detail[spec.$2]?.toString();
         if(id!=null && id.isNotEmpty && !spec.$1.any((r)=>r['id']==id)) {
-          spec.$1.add({'id':id,'name':detail[spec.$3]?.toString()??'Saved selection'});
+          if (spec.$2 == 'counterparty_id' && !_editing) continue;
+          spec.$1.add({
+            'id': id,
+            'name': detail[spec.$3]?.toString() ?? 'Saved selection',
+            if (spec.$2 == 'counterparty_id') 'active': false,
+          });
         }
       }
     }
@@ -928,6 +933,7 @@ class _ExpenseEntryScreenState extends State<ExpenseEntryScreen>
             final normalized = query.toLowerCase();
             final matches = _counterparties
                 .where((item) {
+                  if (item['active'] == false) return false;
                   final name = item['name']?.toString() ?? '';
                   return normalized.isEmpty ||
                       name.toLowerCase().contains(normalized);
@@ -937,6 +943,7 @@ class _ExpenseEntryScreenState extends State<ExpenseEntryScreen>
 
             final exactMatch = _counterparties.any(
               (item) =>
+                  item['active'] != false &&
                   (item['name']?.toString() ?? '').trim().toLowerCase() ==
                   normalized,
             );

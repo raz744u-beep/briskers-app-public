@@ -8,6 +8,7 @@ import '../core/supabase_config.dart';
 import '../local/local_database_provider.dart';
 import 'sync_replay_fence.dart';
 import 'local_server_invoice_allocation_guard.dart';
+import 'local_financial_cache.dart';
 
 /// A queued replay can checkpoint each mutation within a multi-stage upload.
 /// Keeping the actual response inside the guard also preserves late receipts.
@@ -1482,7 +1483,9 @@ class BriskersApi {
       'briskers_transaction_options',
       params: {'p_business_id': businessId},
     );
-    return Map<String, dynamic>.from(result as Map);
+    return LocalFinancialCache().excludeDeletedPayees(
+      businessId, Map<String, dynamic>.from(result as Map),
+    );
   }
 
   Future<Map<String, dynamic>> expenseLinkIntegrity(
@@ -1865,7 +1868,24 @@ class BriskersApi {
       'briskers_transaction_settings',
       params: {'p_business_id': businessId},
     );
-    return Map<String, dynamic>.from(result as Map);
+    return LocalFinancialCache().excludeDeletedPayees(
+      businessId, Map<String, dynamic>.from(result as Map),
+    );
+  }
+
+  Future<String> reconcileCounterparty(
+    String businessId, Map<String, dynamic> row,
+  ) async {
+    final id = await networkSupabase.rpc(
+      'briskers_reconcile_counterparty_v1',
+      params: {
+        'p_business_id': businessId,
+        'p_id': row['id'],
+        'p_edit': row,
+        'p_base': row['base'],
+      },
+    ).timeout(const Duration(seconds: 15));
+    return id.toString();
   }
 
   Future<String> saveTransactionCategory(

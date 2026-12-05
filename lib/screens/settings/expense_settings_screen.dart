@@ -13,6 +13,7 @@ import '../../core/recurring_schedule_status.dart';
 import '../../core/supabase_config.dart';
 import '../../services/briskers_api.dart';
 import '../../services/local_financial_cache.dart';
+import '../../services/local_financial_totals_journal.dart';
 import '../../services/receipt_card_fee.dart';
 import 'offline_recurring_screen.dart';
 
@@ -20,9 +21,11 @@ class ExpenseSettingsScreen extends StatelessWidget {
   const ExpenseSettingsScreen({
     super.key,
     required this.businessId,
+    this.canDeletePayees = false,
   });
 
   final String businessId;
+  final bool canDeletePayees;
 
   void _push(BuildContext context, Widget screen) {
     Navigator.push(
@@ -148,7 +151,10 @@ class ExpenseSettingsScreen extends StatelessWidget {
             trailing: const Icon(Icons.chevron_right),
             onTap: () => _push(
               context,
-              CounterpartiesSettingsScreen(businessId: businessId),
+              CounterpartiesSettingsScreen(
+                businessId: businessId,
+                canDeletePayees: canDeletePayees,
+              ),
             ),
           ),
           ListTile(
@@ -949,9 +955,11 @@ class CounterpartiesSettingsScreen extends StatefulWidget {
   const CounterpartiesSettingsScreen({
     super.key,
     required this.businessId,
+    this.canDeletePayees = false,
   });
 
   final String businessId;
+  final bool canDeletePayees;
 
   @override
   State<CounterpartiesSettingsScreen> createState() =>
@@ -962,6 +970,7 @@ class _CounterpartiesSettingsScreenState
     extends _SettingsState<CounterpartiesSettingsScreen> {
   List<Map<String, dynamic>>? rows;
   List<Map<String, dynamic>> categories = const [];
+  Map<String, int>? transactionCounts;
   String query = '';
 
   @override
@@ -973,9 +982,11 @@ class _CounterpartiesSettingsScreenState
   final cache = LocalFinancialCache();
   int _epoch = 0;
 
-  void _display(Map<String, dynamic> data) {
-    rows = [for (final row in data['counterparties'] as List? ?? const [])
-      Map<String, dynamic>.from(row as Map)];
+  void _display(Map<String, dynamic> data, List<Map<String, dynamic>>? history) {
+    final people = (data['counterparties'] as List? ?? const [])
+        .whereType<Map<String, dynamic>>().toList();
+    rows = people.where((row) => !LocalFinancialCache.isDeletedPayee(row)).toList();
+    transactionCounts = history == null ? null : _countPayeeTransactions(people, history);
     categories = [for (final row in data['categories'] as List? ?? const [])
       if (row['normal_direction'] == 'expense' && row['active'] != false)
         Map<String, dynamic>.from(row as Map)];
@@ -983,19 +994,69 @@ class _CounterpartiesSettingsScreenState
     if (rows!.isEmpty && error == null) error = 'No saved payees or payers.';
   }
 
-  Future<void> _load() async {
+  Map<String, int> _countPayeeTransactions(
+    List<Map<String, dynamic>> people, List<Map<String, dynamic>> history,
+  ) {
+    String nameKey(String name) => name.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
+    final payeeIds = <String>{};
+    final idsByName = <String, Set<String>>{};
+    for (final payee in people) {
+      final id = payee['id']?.toString() ?? '';
+      final name = nameKey(payee['name']?.toString() ?? '');
+      if (id.isEmpty) continue;
+      payeeIds.add(id);
+      if (name.isNotEmpty) (idsByName[name] ??= {}).add(id);
+    }
+    final counts = <String, int>{};
+    for (final transaction in history) {
+      final transactionId = transaction['id']?.toString() ?? '';
+      if (!LocalFinancialCache.matchesTransaction(transaction, widget.businessId, transactionId)) continue;
+      final linkedId = transaction['counterparty_id']?.toString().trim();
+      final legacyId = transaction['vendor_id']?.toString().trim();
+      final id = (linkedId?.isNotEmpty ?? false) ? linkedId : legacyId;
+      if (id != null && payeeIds.contains(id)) {
+        counts.update(id, (count) => count + 1, ifAbsent: () => 1);
+        continue;
+      }
+      final savedName = [
+        transaction['counterparty'], transaction['payee_text'],
+        transaction['counterparty_name'], transaction['vendor_name'], transaction['vendor'],
+      ].whereType<String>().map(nameKey).firstWhere((name) => name.isNotEmpty, orElse: () => '');
+      final matches = idsByName[savedName];
+      if (matches?.length == 1) {
+        counts.update(matches!.single, (count) => count + 1, ifAbsent: () => 1);
+      }
+    }
+    return counts;
+  }
+
+  Future<List<Map<String, dynamic>>?> _readHistory() async {
+    try {
+      final saved = await cache.loadTransactions(widget.businessId, includeCachedDetails: true);
+      return await LocalFinancialTotalsJournal().overlayCachedRows(widget.businessId, saved);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _load({bool localOnly = false}) async {
     final epoch = ++_epoch;
     try {
-      final local = await cache.loadOptions(widget.businessId);
+      final history = await _readHistory();
+      final local = await cache.loadOptions(widget.businessId, includeDeletedPayees: true);
       if (!mounted || epoch != _epoch) return;
-      setState(() => _display(local));
-      if (BriskersConnectionModeController.instance.forceOffline) return;
+      setState(() => _display(local, history));
+      if (localOnly || BriskersConnectionModeController.instance.forceOffline) return;
       final remote = await loadSettings(widget.businessId);
       if (!mounted || epoch != _epoch) return;
       if (remote['counterparties'] is! List) throw StateError('Payee list unavailable.');
       await cache.saveOptions(widget.businessId, {'counterparties':remote['counterparties']});
-      final merged = await cache.loadOptions(widget.businessId);
-      if (mounted && epoch == _epoch) setState(() => _display({...merged,'categories':remote['categories'] ?? merged['categories']}));
+      final merged = await cache.loadOptions(widget.businessId, includeDeletedPayees: true);
+      if (mounted && epoch == _epoch) {
+        setState(() => _display(
+          {...merged, 'categories': remote['categories'] ?? merged['categories']}, history,
+        ));
+      }
     } catch (e) {
       if (mounted && epoch == _epoch) setState(() { rows ??= []; error = e.toString(); });
     }
@@ -1004,13 +1065,9 @@ class _CounterpartiesSettingsScreenState
   Future<void> _sync(Map<String, dynamic> row) async {
     if (BriskersConnectionModeController.instance.forceOffline) return;
     try {
-      await cache.reconcileCounterparty(widget.businessId, row, () async {
-        final id = await networkSupabase.rpc('briskers_reconcile_counterparty_v1', params: {
-          'p_business_id': widget.businessId, 'p_id': row['id'],
-          'p_edit': row, 'p_base': row['base'],
-        }).timeout(const Duration(seconds: 15));
-        return id.toString();
-      });
+      await cache.reconcileCounterparty(
+        widget.businessId, row, () => api.reconcileCounterparty(widget.businessId, row),
+      );
       await _load();
     } catch (e) { await showError(e); }
   }
@@ -1029,12 +1086,56 @@ class _CounterpartiesSettingsScreenState
       ),
     );
     if (id == null || !mounted) return;
-    final saved = await cache.loadOptions(widget.businessId);
+    await _load(localOnly: true);
     if (!mounted) return;
-    setState(() => _display(saved));
     if (!BriskersConnectionModeController.instance.forceOffline) {
-      await _sync(rows!.singleWhere((entry) => entry['id'] == id));
+      final row = rows?.where((entry) => entry['id'] == id).firstOrNull;
+      if (row != null) await _sync(row);
     }
+  }
+
+  Future<void> _delete(Map<String, dynamic> row) async {
+    if (!widget.canDeletePayees || row['id'] is! String) return;
+    final confirm = await showModuleDialog<bool>(
+      context: context,
+      accent: BriskersColors.expenses,
+      builder: (dialogContext) => AlertDialog(
+        title: Text('Delete ${row['name']}?'),
+        content: const Text(
+          'This removes the saved name from payee and payer lists on this device. '
+          'Existing transactions and scheduled expenses keep their history.',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Cancel')),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true), child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirm != true || !mounted) return;
+    try {
+      await cache.deleteLocalCounterparty(widget.businessId, row['id'] as String);
+      await _load(localOnly: true);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('${row['name']} deleted on this device.')),
+        );
+      }
+    } catch (e) {
+      await showError(e);
+    }
+  }
+
+  String _transactionCountLabel(Object? id) {
+    final counts = transactionCounts;
+    if (counts == null) return 'Transaction count unavailable';
+    final count = counts[id] ?? 0;
+    return switch (count) {
+      0 => 'No transactions found on this device',
+      1 => '1 transaction on this device',
+      _ => '$count transactions on this device',
+    };
   }
 
   @override
@@ -1071,10 +1172,6 @@ class _CounterpartiesSettingsScreenState
                     onChanged: (value) => setState(() => query = value),
                   ),
                   const SizedBox(height: 10),
-                  const Text(
-                    'Used names stay in history. Make them inactive instead of removing them.',
-                  ),
-                  const SizedBox(height: 10),
                   if (error != null)
                     Text(
                       error!,
@@ -1084,7 +1181,6 @@ class _CounterpartiesSettingsScreenState
                     ),
                   ...visible.map((row) {
                     final active = row['active'] != false;
-                    final count = usage(row);
                     final surcharge = num.tryParse(
                           row['default_surcharge_percent']?.toString() ?? '',
                         ) ??
@@ -1119,7 +1215,7 @@ class _CounterpartiesSettingsScreenState
                                 .isNotEmpty)
                               'Default: ${row['default_category']}',
                             if (surcharge > 0) surchargeLabel,
-                            '$count transaction(s)',
+                            _transactionCountLabel(row['id']),
                             if (!active) 'Inactive',
                             if (row['sync_state'] == 'pending') 'Saved on this device',
                           ].join(' • '),
@@ -1128,6 +1224,7 @@ class _CounterpartiesSettingsScreenState
                           onSelected: (value) {
                             if (value == 'edit') _edit(row);
                             if (value == 'sync') _sync(row);
+                            if (value == 'delete') _delete(row);
                           },
                           itemBuilder: (_) => [
                             const PopupMenuItem(
@@ -1138,6 +1235,11 @@ class _CounterpartiesSettingsScreenState
                               const PopupMenuItem(
                                 value: 'sync',
                                 child: Text('Sync saved change'),
+                              ),
+                            if (widget.canDeletePayees && row['id'] is String)
+                              const PopupMenuItem(
+                                value: 'delete',
+                                child: Text('Delete'),
                               ),
                           ],
                         ),
@@ -1227,12 +1329,12 @@ class _CounterpartyDialogState extends State<_CounterpartyDialog> {
       error = null;
     });
     try {
-      await LocalFinancialCache().saveLocalCounterparty(widget.businessId, {
+      final id = await LocalFinancialCache().saveLocalCounterparty(widget.businessId, {
         'id': _id, 'name': name.text.trim(), 'active': active,
         'default_category_id': defaultCategoryId, 'default_surcharge_percent': surcharge,
         'default_category': widget.categories.where((c) => c['id'] == defaultCategoryId).firstOrNull?['name'],
       });
-      if (mounted) Navigator.pop(context, _id);
+      if (mounted) Navigator.pop(context, id);
     } catch (e) {
       if (mounted) {
         setState(() {
@@ -2370,6 +2472,11 @@ class _RecurringDialogState extends State<_RecurringDialog> {
                   value: null,
                   child: Text('None'),
                 ),
+                if (vendorId != null && !counterparties.any((row) => row['id'] == vendorId))
+                  DropdownMenuItem<String?>(
+                    value: vendorId,
+                    child: Text(widget.row?['counterparty']?.toString() ?? 'Saved payee / payer'),
+                  ),
                 ...counterparties.map(
                   (x) => DropdownMenuItem<String?>(
                     value: x['id']?.toString(),

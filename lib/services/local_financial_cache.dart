@@ -13,6 +13,7 @@ class LocalFinancialCache {
 
   static const _transactionsKey = 'transactions_snapshot';
   static const _optionsKey = 'transaction_options';
+  static const _deletedPayeeKey = 'deleted_on_device';
   static const _invoiceReceiptsKey = 'invoice_receipts_v1';
   static const _serverTransactionProofKey = 'server_transaction_proof_v1';
   static const _proofTtl = Duration(days: 7);
@@ -1110,7 +1111,7 @@ class LocalFinancialCache {
     Map<String, dynamic> options,
   ) async {
     await _database.transaction(() async {
-      final previous = await loadOptions(businessId);
+      final previous = await loadOptions(businessId, includeDeletedPayees: true);
       final people = <String, Map<String, dynamic>>{};
       for (final source in [previous, options]) {
         for (final item in (source['counterparties'] as List? ?? const []).whereType<Map>()) {
@@ -1128,33 +1129,81 @@ class LocalFinancialCache {
     });
   }
 
-  Future<Map<String, dynamic>> loadOptions(String businessId) async {
+  Future<Map<String, dynamic>> loadOptions(
+    String businessId, {
+    bool includeDeletedPayees = false,
+  }) async {
     final raw = await _load(businessId, _optionsKey);
     if (raw == null || raw.isEmpty) return const {};
     final decoded = jsonDecode(raw);
     if (decoded is! Map) throw const FormatException('Unreadable transaction settings.');
-    return Map<String, dynamic>.from(decoded);
+    final options = Map<String, dynamic>.from(decoded);
+    if (options['counterparties'] case final List people when !includeDeletedPayees) {
+      options['counterparties'] = people.where((row) => !isDeletedPayee(row)).toList();
+    }
+    return options;
   }
 
-  Future<void> saveLocalCounterparty(String business, Map<String, dynamic> edit) async {
+  static bool isDeletedPayee(Object? row) =>
+      row is Map && row[_deletedPayeeKey] == true;
+
+  Future<Map<String, dynamic>> excludeDeletedPayees(
+    String businessId, Map<String, dynamic> options,
+  ) async {
+    final people = options['counterparties'];
+    if (people is! List || people.isEmpty) return options;
+    final saved = await loadOptions(businessId, includeDeletedPayees: true);
+    final deletedIds = {
+      for (final row in (saved['counterparties'] as List? ?? const []).whereType<Map>())
+        if (isDeletedPayee(row)) row['id'],
+    };
+    if (deletedIds.isEmpty) return options;
+    return {...options, 'counterparties': [
+      for (final row in people.whereType<Map>())
+        if (!deletedIds.contains(row['id'])) row,
+    ]};
+  }
+
+  Future<void> deleteLocalCounterparty(String business, String id) async {
     await _database.transaction(() async {
-      final options = await loadOptions(business);
+      final options = await loadOptions(business, includeDeletedPayees: true);
+      final rows = (options['counterparties'] as List? ?? const []).whereType<Map>();
+      if (!rows.any((row) => row['id'] == id)) {
+        throw StateError('This payee or payer is no longer available.');
+      }
+      // Retain the identity for saved expenses, scheduled items and pending sync.
+      await _save(business, _optionsKey, jsonEncode({...options, 'counterparties': [
+        for (final row in rows)
+          if (row['id'] == id) {...row, _deletedPayeeKey: true} else row,
+      ]}));
+    });
+  }
+
+  Future<String> saveLocalCounterparty(String business, Map<String, dynamic> edit) async {
+    return _database.transaction(() async {
+      final options = await loadOptions(business, includeDeletedPayees: true);
       final rows = [for (final raw in options['counterparties'] as List? ?? const [])
         Map<String, dynamic>.from(raw as Map)];
-      final id = edit['id'] as String;
+      var id = edit['id'] as String;
       final name = (edit['name'] as String).trim();
       if (business.isEmpty || id.isEmpty || name.isEmpty) throw ArgumentError('Missing payee identity.');
-      if (rows.any((row) => row['id'] != id &&
-          row['name'].toString().trim().toLowerCase() == name.toLowerCase())) {
-        throw StateError('This name is already saved. Edit the existing payee or payer.');
+      final sameName = rows.where((row) => row['id'] != id &&
+          row['name'].toString().trim().toLowerCase() == name.toLowerCase()).toList();
+      if (sameName.isNotEmpty) {
+        if (sameName.length != 1 || !isDeletedPayee(sameName.single) ||
+            rows.any((row) => row['id'] == id)) {
+          throw StateError('This name is already saved. Edit the existing payee or payer.');
+        }
+        id = sameName.single['id'] as String;
       }
       final index = rows.indexWhere((row) => row['id'] == id);
       final old = index < 0 ? null : rows[index];
-      final next = {...?old, ...edit, 'name': name, 'sync_state': 'pending',
+      final next = {...?old, ...edit, 'id': id, 'name': name, 'sync_state': 'pending',
         'base': old != null && old['sync_state'] == 'pending' ? old['base'] : old,
-      };
+      }..remove(_deletedPayeeKey);
       if (index < 0) { rows.add(next); } else { rows[index] = next; }
       await _save(business, _optionsKey, jsonEncode({...options, 'counterparties': rows}));
+      return id;
     });
   }
 
@@ -1162,14 +1211,17 @@ class LocalFinancialCache {
       Future<String> Function() submit) async {
     if (await submit() != sent['id']) throw StateError('Payee identity changed.');
     await _database.transaction(() async {
-      final options = await loadOptions(business);
+      final options = await loadOptions(business, includeDeletedPayees: true);
       final rows = [for (final raw in options['counterparties'] as List? ?? const [])
         Map<String, dynamic>.from(raw as Map)];
       final index = rows.indexWhere((row) => row['id'] == sent['id']);
       if (index < 0 || rows[index]['sync_state'] != 'pending') return;
       final clean = Map<String, dynamic>.from(sent)..remove('base')..remove('sync_state');
-      if (jsonEncode(rows[index]) == jsonEncode(sent)) {
-        rows[index] = clean;
+      final currentEdit = Map<String, dynamic>.from(rows[index])..remove(_deletedPayeeKey);
+      final sentEdit = Map<String, dynamic>.from(sent)..remove(_deletedPayeeKey);
+      clean.remove(_deletedPayeeKey);
+      if (jsonEncode(currentEdit) == jsonEncode(sentEdit)) {
+        rows[index] = {...clean, if (isDeletedPayee(rows[index])) _deletedPayeeKey: true};
       } else if (jsonEncode(rows[index]['base']) == jsonEncode(sent['base'])) {
         rows[index]['base'] = clean;
       }

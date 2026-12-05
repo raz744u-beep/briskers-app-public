@@ -1435,14 +1435,22 @@ class _ExpensesScreenState extends State<ExpensesScreen>
     if (_restoringFilters) return;
     final filterScope = (widget.businessId, widget.roleCode);
     FocusManager.instance.primaryFocus?.unfocus();
+    final options = await _localFinancial.excludeDeletedPayees(
+      filterScope.$1, {'counterparties': _counterparties},
+    );
+    if (!mounted || filterScope != (widget.businessId, widget.roleCode)) return;
     var accountId = _accountFilterId;
     var categoryId = _categoryFilterId;
     var counterpartyId = _counterpartyFilterId;
     final payees = [
-      for (final row in _counterparties)
+      for (final row in (options['counterparties'] as List).whereType<Map>())
         if (row['id'] case final String id when id.isNotEmpty)
           (id: id, name: row['name']?.toString() ?? ''),
     ];
+    if (_counterparties.any((row) => row['id'] == counterpartyId) &&
+        !payees.any((payee) => payee.id == counterpartyId)) {
+      counterpartyId = null;
+    }
     String payeeName(String? id) => id == null
         ? ''
         : payees.where((payee) => payee.id == id).firstOrNull?.name ??
