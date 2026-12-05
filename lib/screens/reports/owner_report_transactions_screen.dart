@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import '../../core/briskers_colors.dart';
+import '../../core/module_modal_theme.dart';
 import '../../core/owner_report_models.dart';
 import '../../widgets/briskers_dialog.dart';
 import '../jobs/job_document_screen.dart';
@@ -308,60 +309,155 @@ class _OwnerReportTransactionsScreenState
     final payments = report.basis == ReportTransactionBasis.payments;
     final totals = report.totals;
     final paidTotals = report.paidInvoiceTotals;
+    final showVerifiedIncome =
+        payments &&
+        (report.paymentsNeedingReview.isNotEmpty || totals.gross == null);
+    final theme = moduleModalTheme(Theme.of(context), BriskersColors.reports);
+    const receivedColor = BriskersColors.tabGreen;
     showModalBottomSheet<void>(
       context: context,
       useSafeArea: true,
       isScrollControlled: true,
-      showDragHandle: true,
-      builder: (context) => FractionallySizedBox(
-        heightFactor: 0.80,
-        child: ListView(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
-          children: [
-            Text(payments ? 'Payments received totals' : 'Register totals',
-              style: Theme.of(context).textTheme.titleLarge),
-            const SizedBox(height: 12),
-            if (report.basis == ReportTransactionBasis.invoices)
-              _totalsCard('${report.paidInvoices.length} paid invoices', [
-                ('Paid excluding tax', paidTotals.net),
-                ('Tax on paid invoices', paidTotals.tax),
-                ('Paid including tax', paidTotals.gross),
-              ]),
-            _totalsCard(
-              '${report.entries.length} ${payments ? 'payments' : 'invoices'}',
-              [
-                ('Total excluding tax', totals.net),
-                (payments ? 'Tax collected' : 'Tax billed', totals.tax),
-                (payments ? 'Total received' : 'Total including tax', totals.gross),
-                if (payments && (report.paymentsNeedingReview.isNotEmpty || totals.gross == null))
-                  ('Verified income subtotal', report.verifiedIncome),
-                if (!payments) ('Total paid', totals.paid),
-                ('Outstanding balance', totals.amountDue),
+      backgroundColor: theme.colorScheme.surface,
+      clipBehavior: Clip.antiAlias,
+      builder: (context) => Theme(
+        data: theme,
+        child: SafeArea(
+          top: false,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Container(
+                  decoration: const BoxDecoration(
+                    gradient: BriskersColors.blueHeader,
+                  ),
+                  padding: const EdgeInsets.fromLTRB(20, 12, 8, 12),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          payments
+                              ? 'Payments received totals'
+                              : 'Register totals',
+                          style: Theme.of(context).textTheme.titleLarge
+                              ?.copyWith(
+                                color: Colors.white,
+                                fontWeight: FontWeight.w800,
+                              ),
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: MaterialLocalizations.of(
+                          context,
+                        ).closeButtonTooltip,
+                        color: Colors.white,
+                        onPressed: () => Navigator.pop(context),
+                        icon: const Icon(Icons.close),
+                      ),
+                    ],
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (report.basis == ReportTransactionBasis.invoices)
+                        _totalsCard(
+                          '${report.paidInvoices.length} paid invoices',
+                          [
+                            (
+                              'Paid excluding tax',
+                              paidTotals.net,
+                              receivedColor,
+                            ),
+                            ('Tax on paid invoices', paidTotals.tax, null),
+                            (
+                              'Paid including tax',
+                              paidTotals.gross,
+                              receivedColor,
+                            ),
+                          ],
+                        ),
+                      _totalsCard(
+                        '${report.entries.length} ${payments ? 'payments' : 'invoices'}',
+                        [
+                          ('Total excluding tax', totals.net, null),
+                          (
+                            payments ? 'Tax collected' : 'Tax billed',
+                            totals.tax,
+                            null,
+                          ),
+                          (
+                            payments ? 'Total received' : 'Total including tax',
+                            totals.gross,
+                            payments ? receivedColor : null,
+                          ),
+                          if (showVerifiedIncome)
+                            (
+                              'Verified income subtotal',
+                              report.verifiedIncome,
+                              receivedColor,
+                            ),
+                          if (!payments)
+                            ('Total paid', totals.paid, receivedColor),
+                          (
+                            'Outstanding balance',
+                            totals.amountDue,
+                            totals.amountDue == 0
+                                ? receivedColor
+                                : BriskersColors.destructive,
+                          ),
+                        ],
+                      ),
+                      if (payments && totals.tax == null)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(8, 8, 8, 0),
+                          child: Text(
+                            showVerifiedIncome
+                                ? 'The tax breakdown is unavailable for this period while payments need review.'
+                                : 'Some payments in this period lack a verifiable tax breakdown.',
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
               ],
             ),
-          ],
+          ),
         ),
       ),
     );
   }
 
-  Widget _totalsCard(String title, List<(String, int?)> rows) => Card(
+  Widget _totalsCard(String title, List<(String, int?, Color?)> rows) => Card(
     child: Padding(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(title, style: const TextStyle(fontWeight: FontWeight.w800)),
-          for (final (label, amount) in rows)
+          for (final (label, amount, color) in rows)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 6),
               child: Row(
                 children: [
                   Expanded(child: Text(label)),
                   const SizedBox(width: 12),
-                  Flexible(
-                    child: Text(_money(amount), textAlign: TextAlign.right,
-                      style: const TextStyle(fontWeight: FontWeight.w700)),
+                  Expanded(
+                    child: Text(
+                      _money(amount),
+                      textAlign: TextAlign.right,
+                      style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        color: amount == null
+                            ? BriskersColors.secondaryText
+                            : color,
+                      ),
+                    ),
                   ),
                 ],
               ),
@@ -460,8 +556,12 @@ class _OwnerReportTransactionsScreenState
                   ),
                 if (payments && report.verifiedIncome != null)
                   _totalsCard('Income by payment date', [
-                    (reviewEntries.isEmpty && !report.unavailable
-                        ? 'Income received' : 'Verified subtotal', report.verifiedIncome),
+                    (
+                      reviewEntries.isEmpty && !report.unavailable
+                          ? 'Income received' : 'Verified subtotal',
+                      report.verifiedIncome,
+                      BriskersColors.tabGreen,
+                    ),
                   ]),
                 if (reviewEntries.isNotEmpty)
                   PaymentReviewNotice(count: reviewEntries.length,

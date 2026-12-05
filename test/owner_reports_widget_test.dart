@@ -301,6 +301,12 @@ void main() {
     testWidgets('transaction totals are available without horizontal scrolling at $width pixels', (tester) async {
       tester.view.physicalSize = Size(width, 950); tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.resetPhysicalSize); addTearDown(tester.view.resetDevicePixelRatio);
+      reports.snapshot.transactions.add({
+        'id': 'other-income',
+        'direction': 'income',
+        'amount': 12.50,
+        'transaction_date': '2026-11-20',
+      });
       await open(tester);
       await tester.ensureVisible(find.byKey(const ValueKey('view-period-transactions')));
       await tester.tap(find.byKey(const ValueKey('view-period-transactions')));
@@ -325,9 +331,9 @@ void main() {
       expect(total('Register totals'), findsOneWidget);
       expect(total('Total paid'), findsOneWidget);
       expect(total(r'$108.00'), findsOneWidget);
-      expect(total(r'$50.00'), findsOneWidget);
-      expect(total(r'$58.00'), findsOneWidget);
-      Navigator.of(tester.element(total('Register totals'))).pop();
+      expect(tester.widget<Text>(total(r'$50.00')).style?.color, BriskersColors.tabGreen);
+      expect(tester.widget<Text>(total(r'$58.00')).style?.color, BriskersColors.destructive);
+      await tester.tap(find.byTooltip('Close'));
       await tester.pumpAndSettle();
 
       await tester.tap(find.byKey(const ValueKey('report-transaction-basis')));
@@ -338,6 +344,21 @@ void main() {
       await tester.pumpAndSettle();
       expect(total('Tax billed'), findsOneWidget);
       expect(total(r'$108.00'), findsOneWidget);
+      await tester.tap(find.byTooltip('Close'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('report-transaction-basis')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Payments received').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('View totals'));
+      await tester.pumpAndSettle();
+      expect(total('Payments received totals'), findsOneWidget);
+      expect(total('Tax collected'), findsOneWidget);
+      expect(total('Not recorded'), findsNWidgets(2));
+      expect(total('Some payments in this period lack a verifiable tax breakdown.'), findsOneWidget);
+      expect(tester.widget<Text>(total(r'$62.50')).style?.color, BriskersColors.tabGreen);
+      expect(tester.widget<Text>(total(r'$58.00')).style?.color, BriskersColors.destructive);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
     });
