@@ -383,4 +383,63 @@ void main() {
     await expectLater(setMatch(mismatch), throwsStateError);
   });
 
+  test('Owner can match legacy journal income using finalized or closed receipts', () async {
+    final db = BriskersLocalDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+    final reports = LocalOwnerReports(database: db);
+    final journal = LocalFinancialTotalsJournal(database: db);
+    final cache = LocalFinancialCache(database: db);
+    final closure = LocalInvoiceClosureStore(db);
+    await closure.prepare();
+    final receipts = <ReportRow>[];
+    for (final (id, date, receiptAmount, incomeAmount, state) in [
+      ('first', '2026-11-13', 3500, 3500, 'local_finalized'),
+      ('second', '2026-11-03', 1637.63, 1637.62, 'local'),
+    ]) {
+      await db.customStatement(
+        "INSERT INTO local_documents(id,business_id,kind,total,document_date,status,document_number) "
+        "VALUES (?,'shop','invoice',?,?,'closed',?)",
+        [id, receiptAmount, date, id],
+      );
+      await db.customStatement(
+        "INSERT INTO local_invoice_closures(business_id,invoice_id,closed_at,operation_id,payload) "
+        "VALUES ('shop',?,?,'close','{}')", [id, date],
+      );
+      final receiptId = 'receipt-$id';
+      if (state == 'local') {
+        await closure.saveFinalized('shop', id, {receiptId: reportCents(receiptAmount)!});
+      }
+      receipts.add({
+        'receipt_id': receiptId, 'invoice_id': id, 'amount': receiptAmount,
+        'transaction_date': date, 'receipt_state': state,
+      });
+      final transactionId = 'invoice-payment:older-$id';
+      await journal.record('shop', transactionId, after: {
+        'id': transactionId, 'operation_id': 'older-$id', 'document_id': id,
+        'amount': incomeAmount, 'direction': 'income', 'transaction_date': date,
+        'sync_state': 'pending',
+      });
+    }
+    await cache.saveInvoiceReceipts('shop', receipts);
+    final savedJournal = await journal.overlayCachedRows('shop', []);
+    Future<OwnerReportPeriod> payments() async => OwnerReportPeriod(
+      await reports.load('shop', isOwner: true), period,
+      ReportTransactionBasis.payments,
+    );
+    final pending = await payments();
+    expect(pending.paymentsNeedingReview, hasLength(2));
+    for (final entry in pending.paymentsNeedingReview) {
+      final match = entry.paymentMatchCandidate;
+      expect(match, isNotNull);
+      await reports.setPaymentMatch('shop', match!, confirm: true,
+        ownerId: 'owner', assertAuthorized: () {});
+    }
+    final confirmed = await payments();
+    expect(confirmed.paymentsNeedingReview, isEmpty);
+    expect(confirmed.verifiedIncome, pending.verifiedIncome);
+    expect(confirmed.verifiedIncome, 513762);
+    expect(await cache.loadInvoiceReceipts('shop'), receipts);
+    expect(await journal.overlayCachedRows('shop', []), savedJournal);
+  });
+
 }

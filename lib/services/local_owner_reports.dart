@@ -244,6 +244,21 @@ class LocalOwnerReports {
       }
       final localNewOperations = {for(final batch in queued.values) for(final p in batch)
         if(p['replay_attempted']!=true && p['operation_id']!=null) p['operation_id'].toString()};
+      final closedReceiptCents = <String, Map<String, int>>{};
+      if (names.containsAll({'local_invoice_closures', 'local_invoice_closed_receipts'})) {
+        final rows = await db.customSelect('''
+          SELECT r.invoice_id, r.receipt_id, r.amount_cents
+          FROM local_invoice_closed_receipts r
+          JOIN local_invoice_closures c
+            ON c.business_id = r.business_id AND c.invoice_id = r.invoice_id
+          WHERE r.business_id = ? AND c.reopened_at IS NULL
+        ''', variables: [Variable(business)]).get();
+        for (final row in rows) {
+          final invoiceId = row.read<String>('invoice_id');
+          (closedReceiptCents[invoiceId] ??= {})[row.read<String>('receipt_id')] =
+              row.read<int>('amount_cents');
+        }
+      }
       final confirmedMatches = <ReportPaymentMatch>{
         if (names.contains('owner_report_payment_matches_v1'))
           for (final row in await db.customSelect(
@@ -262,7 +277,8 @@ class LocalOwnerReports {
       final financial = OwnerReportPaymentMerge.combine(
         financial: ledger.where((r) => inScope(r) && r['locally_finalized_invoice_receipt'] != true).toList(),
         receipts: [for(final r in receipts) {...r, if(localNewOperations.contains(r['operation_id'])) '_report_new_local_receipt':true}],
-        invoices: invoices, aliases: invoiceAliases, confirmedMatches: confirmedMatches);
+        invoices: invoices, aliases: invoiceAliases, confirmedMatches: confirmedMatches,
+        closedReceiptCents: closedReceiptCents);
       final receiptsByInvoice = <String, int>{};
       for (final r in receipts) {
         final rawId = r['invoice_id']?.toString();

@@ -1,3 +1,4 @@
+import 'document_presentation.dart';
 import 'owner_report_models.dart';
 
 /// Read-only reconciliation using saved identities or a previously confirmed
@@ -9,6 +10,7 @@ class OwnerReportPaymentMerge {
     required List<ReportRow> invoices,
     Map<String, String> aliases = const {},
     Set<ReportPaymentMatch> confirmedMatches = const {},
+    Map<String, Map<String, int>> closedReceiptCents = const {},
   }) {
     String? document(ReportRow r) {
       final id = (r['invoice_id'] ?? r['document_id'])?.toString();
@@ -222,6 +224,11 @@ class OwnerReportPaymentMerge {
     // Compare both current records against the exact pair the Owner reviewed.
     // Any changed amount/date or stronger payment evidence invalidates the
     // old confirmation. Only the supplemental report copy is suppressed.
+    final receiptCountByInvoiceDay = <(String?, DateTime?), int>{};
+    for (final receipt in unique) {
+      final key = (document(receipt), reportDate(receipt['transaction_date']));
+      receiptCountByInvoiceDay.update(key, (count) => count + 1, ifAbsent: () => 1);
+    }
     final proposals = <ReportRow, ReportPaymentMatch>{};
     for (final receipt in supplemental) {
       if (receipt['_report_payment_issue'] != 'missing_ledger_link') continue;
@@ -229,7 +236,8 @@ class OwnerReportPaymentMerge {
       final receiptId = receipt['receipt_id']?.toString();
       final date = reportDate(receipt['transaction_date']);
       final receiptCents = reportCents(receipt['amount']);
-      if (invoiceId == null || !invoiceById.containsKey(invoiceId)) {
+      final invoice = invoiceById[invoiceId];
+      if (invoiceId == null || invoice == null) {
         receipt['_report_payment_match_blocker'] =
             'The linked invoice must be available on this device.';
         continue;
@@ -273,14 +281,35 @@ class OwnerReportPaymentMerge {
             'The saved income entry is reversed, voided or needs its own review.';
         continue;
       }
-      // A locally finalized receipt can be reconciled against a separate
-      // saved income entry without cloud access. A journal posting is a
-      // projection of a specific receipt and cannot serve as that entry.
-      if (id.startsWith(journalPrefix) ||
-          (const {'pending', 'pending_sync', 'queued'}.contains(syncState) &&
-              receipt['receipt_state'] != 'local_finalized')) {
+      final closedReceipt = closedReceiptCents[invoiceId];
+      final isFinalized = const {'local_finalized', 'posted'}.contains(receipt['receipt_state']) ||
+          paymentKeys(receipt, receipt: true).any((key) => closedReceipt?[key] == receiptCents);
+      // Legacy local income can survive under an older journal operation ID.
+      // Let the Owner link it for reporting only when the invoice is closed,
+      // the receipt is finalized, and no other receipt shares this date.
+      if (id.startsWith(journalPrefix)) {
+        final blocker = switch (id) {
+          _ when id.length == journalPrefix.length =>
+            'The older income entry has no saved operation reference.',
+          _ when !isFinalized =>
+            'This device has no finalization proof for this receipt.',
+          _ when reportVoided(invoice) || !DocumentPresentation(invoice).isClosed =>
+            'Briskers could not verify that this invoice is closed.',
+          _ when receiptCountByInvoiceDay[(invoiceId, date)] != 1 =>
+            'More than one receipt on this invoice has this payment date.',
+          _ when (ledgerCents - receiptCents).abs() > 1 =>
+            'The receipt and older income entry differ by more than one cent.',
+          _ => null,
+        };
+        if (blocker != null) {
+          receipt['_report_payment_match_blocker'] = blocker;
+          continue;
+        }
+      }
+      if (const {'pending', 'pending_sync', 'queued'}.contains(syncState) &&
+          !isFinalized) {
         receipt['_report_payment_match_blocker'] =
-            'The saved income entry and receipt are still awaiting reconciliation.';
+            'The income entry is pending and this device has no finalization proof for the receipt.';
         continue;
       }
       proposals[receipt] = (

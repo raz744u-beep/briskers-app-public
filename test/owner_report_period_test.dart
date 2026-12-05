@@ -328,7 +328,7 @@ void main() {
       for (final (ledger, reason) in [
         (
           {...cash('invoice-payment:another-receipt'), 'sync_state': 'pending'},
-          'The saved income entry and receipt are still awaiting reconciliation.',
+          'Briskers could not verify that this invoice is closed.',
         ),
         (
           {...cash('financial'), 'source_receipt_id': 'another-receipt'},
@@ -347,6 +347,24 @@ void main() {
       expect(ambiguous.last['_report_payment_match_candidate'], isNull);
       expect(ambiguous.last['_report_payment_match_blocker'],
         'More than one saved income entry on this invoice has this payment date.');
+
+      final journal = {...cash('invoice-payment:older'), 'sync_state': 'pending'};
+      final closed = {...invoice('a'), 'status': 'closed'};
+      final competing = merge(
+        [journal],
+        [offlineReceipt, receipt('other', state: 'local_finalized')],
+        docs: [closed],
+      );
+      expect(competing.every((row) => row['_report_payment_match_candidate'] == null), isTrue);
+      expect(competing.last['_report_payment_match_blocker'],
+        'More than one receipt on this invoice has this payment date.');
+      final differentAmount = merge(
+        [journal], [receipt('saved', amount: 110.02, state: 'local_finalized')],
+        docs: [closed],
+      );
+      expect(differentAmount.last['_report_payment_match_candidate'], isNull);
+      expect(differentAmount.last['_report_payment_match_blocker'],
+        'The receipt and older income entry differ by more than one cent.');
     },
   );
   test(
