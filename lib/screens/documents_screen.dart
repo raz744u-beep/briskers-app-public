@@ -1926,11 +1926,11 @@ class _DocumentsScreenState extends State<DocumentsScreen>
       // The module dock belongs to Shell. Nested customer views may supply
       // their own dock; never reserve bottom space for New Estimate/Invoice.
       // Creation lives beside Search for every view, just like Customers.
-      bottomNavigationBar: _withoutExpenses
-          ? widget.sharedBottomNavigationBar
-          : widget.customerId != null &&
+      bottomNavigationBar: widget.customerId != null &&
               widget.sharedBottomNavigationBar != null
           ? widget.sharedBottomNavigationBar!
+          : _withoutExpenses
+          ? widget.sharedBottomNavigationBar
           : widget.showAppBar && _estimate
           ? (widget.sharedBottomNavigationBar ??
                 NavigationBar(
