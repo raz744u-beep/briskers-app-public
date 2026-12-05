@@ -996,7 +996,7 @@ class _DocumentsScreenState extends State<DocumentsScreen>
         : null;
     final years = {
       ...rows.map(_documentYear).whereType<int>(),
-      if (reviewYear != null) reviewYear,
+      ?reviewYear,
     }.toList()..sort((a, b) => b.compareTo(a));
     if (_withoutExpenses) {
       final snapshotAt = _expenseIndex?.snapshotAt;

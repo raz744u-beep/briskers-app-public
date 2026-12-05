@@ -1807,7 +1807,7 @@ class _ExpenseDetailScreenState extends State<ExpenseDetailScreen>
           (embedded is Map ? embedded['id'] : detail['recurring_rule_id'])
               ?.toString();
       final schedule = await repo.ruleForSource(transaction, ruleId: knownId);
-      if (!current()) return;
+      if (!mounted || generation != _recordGeneration) return;
       if (schedule != null) setState(() => _sourceSchedule = schedule);
       RecurringRow? committed;
       final changed = await showDialog<bool>(
@@ -1818,7 +1818,7 @@ class _ExpenseDetailScreenState extends State<ExpenseDetailScreen>
           transactionId: transaction,
           transaction: {
             ...detail,
-            if (schedule != null) 'recurring_rule': schedule,
+            'recurring_rule': ?schedule,
           },
           saveLocally: (changes) async {
             final writable = await _sourceScheduleRepository(
