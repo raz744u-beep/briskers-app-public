@@ -302,6 +302,15 @@ void main() {
     expect(OfflineRecurringRepository.nextDate('2026-02-28', 'monthly', 1), '2026-03-28');
     expect(OfflineRecurringRepository.nextDate('2024-02-29', 'yearly', 1), '2025-02-28');
     expect(OfflineRecurringRepository.nextDate('2026-10-28', 'weekly', 2), '2026-11-11');
+    expect(OfflineRecurringRepository.nextDate(
+      '2026-10-21', 'monthly', 1, onOrAfter: '2026-12-05',
+    ), '2026-12-21');
+    expect(OfflineRecurringRepository.nextDate(
+      '2026-01-31', 'monthly', 1, onOrAfter: '2026-03-01',
+    ), '2026-03-31');
+    expect(OfflineRecurringRepository.nextDate(
+      '2026-10-21', 'weekly', 2, onOrAfter: '2026-12-02',
+    ), '2026-12-02');
     expect(() => OfflineRecurringRepository.day('2026-02-30'), throwsFormatException);
     expect(() => OfflineRecurringRepository.nextDate('2026-11-04', 'weekly', 0), throwsArgumentError);
   });

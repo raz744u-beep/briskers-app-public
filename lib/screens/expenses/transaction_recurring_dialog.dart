@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/briskers_colors.dart';
 import '../../services/briskers_api.dart';
+import '../../services/offline_recurring_repository.dart';
 
 /// Edit recurrence of an existing, general expense without modifying the
 /// posted transaction or its receipt. Stopping affects only future entries.
@@ -29,7 +30,8 @@ class TransactionRecurringDialog extends StatefulWidget {
 class _TransactionRecurringDialogState
     extends State<TransactionRecurringDialog> {
   String _frequency = 'monthly';
-  DateTime _nextDate = DateTime.now().add(const Duration(days: 30));
+  late final DateTime? _sourceDate;
+  DateTime? _nextDate;
   DateTime? _endDate;
   bool _saving = false;
   String? _error;
@@ -44,17 +46,20 @@ class _TransactionRecurringDialogState
   @override
   void initState() {
     super.initState();
+    final sourceDate = widget.transaction['date'] ??
+        widget.transaction['transaction_date'];
+    _sourceDate = DateTime.tryParse(sourceDate?.toString() ?? '');
     final rule = _rule;
-    if (rule == null) return;
-    final frequency = rule['frequency']?.toString() ?? 'monthly';
+    final frequency = rule?['frequency']?.toString() ?? 'monthly';
     final interval =
-        int.tryParse(rule['interval_count']?.toString() ?? '') ?? 1;
+        int.tryParse(rule?['interval_count']?.toString() ?? '') ?? 1;
     _frequency = frequency == 'weekly' && interval == 2
         ? 'biweekly'
         : frequency;
     _nextDate =
-        DateTime.tryParse(rule['next_date']?.toString() ?? '') ?? _nextDate;
-    _endDate = DateTime.tryParse(rule['end_date']?.toString() ?? '');
+        DateTime.tryParse(rule?['next_date']?.toString() ?? '') ??
+        _nextFromSource();
+    _endDate = DateTime.tryParse(rule?['end_date']?.toString() ?? '');
   }
 
   (String, int) get _repeatParts {
@@ -74,6 +79,18 @@ class _TransactionRecurringDialogState
     );
   }
 
+  DateTime? _nextFromSource() {
+    final sourceDate = _sourceDate;
+    if (sourceDate == null) return null;
+    final (frequency, interval) = _repeatParts;
+    return DateTime.parse(OfflineRecurringRepository.nextDate(
+      OfflineRecurringRepository.dateText(sourceDate),
+      frequency,
+      interval,
+      onOrAfter: OfflineRecurringRepository.dateText(DateTime.now()),
+    ));
+  }
+
   String _displayDate(DateTime date) =>
       '${date.month}/${date.day}/${date.year}';
 
@@ -82,20 +99,21 @@ class _TransactionRecurringDialogState
     return widget.saveLocally!({
       'frequency': frequency,
       'interval_count': interval,
-      'next_date': DateUtils.dateOnly(
-        _nextDate,
-      ).toIso8601String().substring(0, 10),
+      'next_date': _nextDate?.toIso8601String().substring(0, 10),
       'end_date': _endDate?.toIso8601String().substring(0, 10),
       'is_repeating': repeating,
     });
   }
 
   Future<void> _pickNext() async {
+    final initialDate = _nextDate ?? DateTime.now();
+    final earliest = DateTime(2000);
+    final latest = DateTime.now().add(const Duration(days: 3650));
     final picked = await showDatePicker(
       context: context,
-      initialDate: _nextDate,
-      firstDate: DateTime(2000),
-      lastDate: DateTime.now().add(const Duration(days: 3650)),
+      initialDate: initialDate,
+      firstDate: initialDate.isBefore(earliest) ? initialDate : earliest,
+      lastDate: initialDate.isAfter(latest) ? initialDate : latest,
     );
     if (picked == null || !mounted) return;
     setState(() {
@@ -107,17 +125,26 @@ class _TransactionRecurringDialogState
   }
 
   Future<void> _pickEnd() async {
+    final nextDate = _nextDate;
+    if (nextDate == null) return;
+    final initialDate = _endDate ?? nextDate.add(const Duration(days: 365));
+    final latest = DateTime.now().add(const Duration(days: 7300));
     final picked = await showDatePicker(
       context: context,
-      initialDate: _endDate ?? _nextDate.add(const Duration(days: 365)),
-      firstDate: _nextDate,
-      lastDate: DateTime.now().add(const Duration(days: 7300)),
+      initialDate: initialDate.isBefore(nextDate) ? nextDate : initialDate,
+      firstDate: nextDate,
+      lastDate: initialDate.isAfter(latest) ? initialDate : latest,
     );
     if (picked != null && mounted) setState(() => _endDate = picked);
   }
 
   Future<void> _save() async {
     if (_saving) return;
+    final nextDate = _nextDate;
+    if (nextDate == null) {
+      setState(() => _error = 'Choose the next occurrence date.');
+      return;
+    }
     final accountId = widget.transaction['account_id']?.toString() ?? '';
     final categoryId = widget.transaction['category_id']?.toString() ?? '';
     final amount = num.tryParse(widget.transaction['amount']?.toString() ?? '');
@@ -134,7 +161,7 @@ class _TransactionRecurringDialogState
       });
       return;
     }
-    if (_endDate != null && _endDate!.isBefore(_nextDate)) {
+    if (_endDate != null && _endDate!.isBefore(nextDate)) {
       setState(() => _error = 'End date cannot precede the next date.');
       return;
     }
@@ -161,7 +188,7 @@ class _TransactionRecurringDialogState
           remarks: widget.transaction['remarks']?.toString(),
           frequency: parts.$1,
           intervalCount: parts.$2,
-          nextDate: _nextDate,
+          nextDate: nextDate,
           endDate: _endDate,
         );
       }
@@ -200,6 +227,7 @@ class _TransactionRecurringDialogState
 
   @override
   Widget build(BuildContext context) {
+    final nextDate = _nextDate;
     final dialog = AlertDialog(
       insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
       title: Text(_active
@@ -236,14 +264,20 @@ class _TransactionRecurringDialogState
                 DropdownMenuItem(value: 'yearly', child: Text('Yearly')),
               ],
               onChanged: _saving ? null : (value) {
-                if (value != null) setState(() => _frequency = value);
+                if (value == null || value == _frequency) return;
+                setState(() {
+                  _frequency = value;
+                  if (_rule == null) _nextDate = _nextFromSource();
+                });
               },
             ),
             ListTile(
               contentPadding: EdgeInsets.zero,
               leading: const Icon(Icons.event_repeat_outlined),
               title: const Text('Next occurrence'),
-              subtitle: Text(_displayDate(_nextDate)),
+              subtitle: Text(
+                nextDate == null ? 'Choose date' : _displayDate(nextDate),
+              ),
               onTap: _saving ? null : _pickNext,
               trailing: const Icon(Icons.chevron_right),
             ),
@@ -253,7 +287,7 @@ class _TransactionRecurringDialogState
               title: const Text('End date'),
               subtitle: Text(_endDate == null
                   ? 'No end date' : _displayDate(_endDate!)),
-              onTap: _saving ? null : _pickEnd,
+              onTap: _saving || nextDate == null ? null : _pickEnd,
               trailing: _endDate == null
                   ? const Icon(Icons.chevron_right)
                   : IconButton(

@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:drift/drift.dart';
 
@@ -123,24 +124,39 @@ class OfflineRecurringRepository {
 
   /// Matches PostgreSQL recurring_next_date: month/year arithmetic clamps to
   /// the last day of the target month; subsequent steps start from that date.
-  static String nextDate(String value, String frequency, int interval) {
+  /// For a new schedule, [onOrAfter] skips past dates using the original anchor.
+  static String nextDate(
+    String value,
+    String frequency,
+    int interval, {
+    String? onOrAfter,
+  }) {
     if (interval < 1 || interval > 1000) {
       throw ArgumentError.value(interval, 'interval');
     }
     final date = day(value);
+    final cutoff = onOrAfter == null ? date : day(onOrAfter);
     if (frequency == 'daily' || frequency == 'weekly') {
-      return dateText(date.add(Duration(
-        days: interval * (frequency == 'weekly' ? 7 : 1),
-      )));
+      final days = interval * (frequency == 'weekly' ? 7 : 1);
+      final elapsedDays = cutoff.difference(date).inDays;
+      final steps = math.max(1, (elapsedDays + days - 1) ~/ days);
+      return dateText(date.add(Duration(days: days * steps)));
     }
     if (frequency != 'monthly' && frequency != 'yearly') {
       throw ArgumentError.value(frequency, 'frequency');
     }
-    final first = DateTime.utc(date.year,
-        date.month + interval * (frequency == 'yearly' ? 12 : 1));
-    final lastDay = DateTime.utc(first.year, first.month + 1, 0).day;
-    return dateText(DateTime.utc(first.year, first.month,
-        date.day > lastDay ? lastDay : date.day));
+    final months = interval * (frequency == 'yearly' ? 12 : 1);
+    DateTime occurrence(int steps) {
+      final first = DateTime.utc(date.year, date.month + months * steps);
+      final lastDay = DateTime.utc(first.year, first.month + 1, 0).day;
+      return DateTime.utc(first.year, first.month, math.min(date.day, lastDay));
+    }
+
+    final elapsedMonths =
+        (cutoff.year - date.year) * 12 + cutoff.month - date.month;
+    final steps = math.max(1, elapsedMonths ~/ months);
+    final next = occurrence(steps);
+    return dateText(next.isBefore(cutoff) ? occurrence(steps + 1) : next);
   }
 
   void _validate(RecurringRow row, {required bool rule}) {

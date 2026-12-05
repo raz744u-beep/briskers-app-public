@@ -282,6 +282,14 @@ void main() {
       canWrite: () => true,
       projectOccurrence: (_, _, _) async => fail('Scheduling must not post an expense'),
     );
+    final today = DateTime.now();
+    final original = DateTime(today.year, today.month - 2, 21);
+    final expectedNext = DateTime(
+      today.year,
+      today.day <= 21 ? today.month : today.month + 1,
+      21,
+    );
+    final expectedDate = OfflineRecurringRepository.dateText(expectedNext);
     final source = {
       'id': _transaction,
       'business_id': _business,
@@ -292,7 +300,7 @@ void main() {
       'counterparty_id': 'vendor',
       'counterparty': 'Example Software',
       'amount': 1200,
-      'date': '2024-10-21',
+      'date': OfflineRecurringRepository.dateText(original),
       'remarks': 'Subscription',
       'attachments': <dynamic>[],
     };
@@ -329,8 +337,12 @@ void main() {
     await tester.tap(makeRecurring);
     final start = find.text('Start repeating');
     await waitFor(start);
+    expect(
+      find.text('${expectedNext.month}/21/${expectedNext.year}'),
+      findsOneWidget,
+    );
     await tester.tap(start);
-    final next = find.textContaining('Monthly · Last saved next');
+    final next = find.textContaining(RegExp('^Monthly · .*$expectedDate'));
     await waitFor(next);
     expect(makeRecurring, findsNothing);
 
@@ -350,6 +362,7 @@ void main() {
       await cache.loadTransactionDetail(_business, _transaction),
     ));
     expect(state!.$1.single['source_transaction_id'], _transaction);
+    expect(state.$1.single['next_date'], expectedDate);
     expect(state.$1.single['amount_minor'], 120000);
     expect(state.$1.single['is_repeating'], isFalse);
     expect(state.$2, isEmpty);
