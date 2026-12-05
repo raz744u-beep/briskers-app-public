@@ -949,7 +949,7 @@ jobs:
             BUILD_NUMBER=$((3000 + GITHUB_RUN_NUMBER))
             test "$BUILD_NUMBER" -gt 4698
             if [ "$GITHUB_REF_NAME" = candidate/lan-wifi-android ]; then
-              test "$BUILD_NUMBER" -gt 4811
+              test "$BUILD_NUMBER" -gt 4868
             elif [ "$GITHUB_REF_NAME" = fix/owner-offline-pending-payment-delete ]; then
               test "$BUILD_NUMBER" -gt 4809
             elif { [ "$GITHUB_REF_NAME" = candidate/estimate-groups-phone ] || { [ "$GITHUB_REF_NAME" = fix/owner-payroll-duplicate-direct-delete ] || { [ "$GITHUB_REF_NAME" = fix/owner-offline-pending-payment-delete ] || [ "$GITHUB_REF_NAME" = candidate/lan-wifi-android ]; }; }; }; then
@@ -1052,9 +1052,8 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: briskers-android-debug
-          # b4863 passed the signed b2568 → b4811 → b4863 upgrade check.
-          # Keep using the historical b2568 data fixture with this signed baseline.
-          run-id: ${{ github.ref_name == 'candidate/lan-wifi-android' && '47497764014' || (github.ref_name == 'candidate/payroll-enabled' || (github.ref_name == 'fix/bugs31-payroll-navigation-noop-auth-20261106' && inputs.payroll_candidate) || github.ref_name == 'fix/bugs33-preserve-offline-financial-history-20261108' || (github.ref_name == 'fix/bugs38-consolidated' || github.ref_name == 'candidate/backup-512-note9' || (github.ref_name == 'fix/payroll-unified-repayment-4775' || (github.ref_name == 'candidate/estimate-groups-phone' || (github.ref_name == 'fix/owner-payroll-duplicate-direct-delete' || github.ref_name == 'fix/owner-offline-pending-payment-delete'))))) && '41997297822' || '41925087962' }}
+          # Test an install-over from signed b4867 with the historical b2568 data fixture.
+          run-id: ${{ github.ref_name == 'candidate/lan-wifi-android' && '47560616695' || (github.ref_name == 'candidate/payroll-enabled' || (github.ref_name == 'fix/bugs31-payroll-navigation-noop-auth-20261106' && inputs.payroll_candidate) || github.ref_name == 'fix/bugs33-preserve-offline-financial-history-20261108' || (github.ref_name == 'fix/bugs38-consolidated' || github.ref_name == 'candidate/backup-512-note9' || (github.ref_name == 'fix/payroll-unified-repayment-4775' || (github.ref_name == 'candidate/estimate-groups-phone' || (github.ref_name == 'fix/owner-payroll-duplicate-direct-delete' || github.ref_name == 'fix/owner-offline-pending-payment-delete'))))) && '41997297822' || '41925087962' }}
           github-token: ${{ github.token }}
           path: upgrade-baseline
 
