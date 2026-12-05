@@ -40,11 +40,15 @@ class ApprovedTasksHeader extends StatelessWidget
     this.onTitleTap,
     this.onSubtitleTap,
     this.actions,
+    this.showBackButton = true,
+    this.titleFontSize,
   });
   final String title;
   final String? subtitle;
   final VoidCallback? onTitleTap, onSubtitleTap;
   final List<Widget>? actions;
+  final bool showBackButton;
+  final double? titleFontSize;
   @override
   Size get preferredSize => const Size.fromHeight(82);
   @override
@@ -65,7 +69,10 @@ class ApprovedTasksHeader extends StatelessWidget
           padding: const EdgeInsets.only(bottom: 16),
           child: Row(
             children: [
-              const BackButton(color: Colors.white),
+              if (showBackButton)
+                const BackButton(color: Colors.white)
+              else
+                const SizedBox(width: 12),
               SizedBox(
                 width: 112,
                 child: ColorFiltered(
@@ -121,11 +128,11 @@ class ApprovedTasksHeader extends StatelessWidget
                       title,
                       onTitleTap,
                       TextStyle(
-                        fontSize: title == 'Employee Profile'
+                          fontSize: titleFontSize ?? (title == 'Employee Profile'
                             ? 18
                             : subtitle == null
                             ? 23
-                            : 20,
+                              : 20),
                         fontWeight: FontWeight.w800,
                       ),
                     ),

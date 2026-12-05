@@ -1,3 +1,4 @@
+import '../core/briskers_i18n.dart';
 import '../core/document_presentation.dart';
 import '../core/owner_report_models.dart';
 import 'employee_nickname_store.dart';
@@ -8,7 +9,27 @@ import 'local_owner_reports.dart';
 import 'local_payroll_repository.dart';
 import 'local_task_schedule.dart';
 
-typedef CloseoutItem = ({String title, String detail, String id});
+enum CloseoutDestination { task, invoice, job }
+
+typedef CloseoutLink = ({
+  CloseoutDestination destination,
+  String id,
+  String? jobId,
+});
+
+typedef CloseoutItem = ({
+  String title,
+  String detail,
+  CloseoutLink? link,
+  ({String label, String code})? status,
+});
+
+CloseoutItem _item(
+  String title, {
+  String detail = '',
+  CloseoutLink? link,
+  ({String label, String code})? status,
+}) => (title: title, detail: detail, link: link, status: status);
 
 typedef ShopCloseout = ({
   DateTime loadedAt,
@@ -16,7 +37,7 @@ typedef ShopCloseout = ({
   List<CloseoutItem> labor,
   List<CloseoutItem> invoices,
   List<CloseoutItem> jobs,
-  List<String> verify,
+  List<CloseoutItem> verify,
   bool payrollAvailable,
 });
 
@@ -42,7 +63,9 @@ class LocalShopCloseout {
     final friday = DateTime(monday.year, monday.month, monday.day + 4);
     final cutoff = today.isBefore(friday) ? today : friday;
     final data = await reports.load(business, isOwner: isOwner);
-    final verify = <String>{...data.readIssues};
+    final verify = <CloseoutItem>{
+      for (final issue in data.readIssues) _item(issue),
+    };
     final labor = <CloseoutItem>[];
     final invoices = <CloseoutItem>[];
     final jobs = <CloseoutItem>[];
@@ -70,9 +93,11 @@ class LocalShopCloseout {
     );
     var payrollAvailable = false;
     try {
+      final laborIssues = <CloseoutItem>{};
       final work = await payroll.savedWorkForCloseout();
-      final names = await EmployeeNicknameStore(database: reports.db)
-          .all(business);
+      final names = await EmployeeNicknameStore(
+        database: reports.db,
+      ).all(business);
       work.sort(
         (a, b) =>
             _text(a['completed_date']).compareTo(_text(b['completed_date'])),
@@ -107,32 +132,46 @@ class LocalShopCloseout {
         if (row['source_active'] == 0 && row['assignment_conflict'] != 1) {
           continue;
         }
+        final taskId = _text(row['task_id']);
+        final link = taskId.isEmpty
+            ? _link(CloseoutDestination.job, jobId)
+            : _link(CloseoutDestination.task, taskId, jobId: jobId);
         if (date == null ||
             minutes <= 0 ||
             row['assignment_conflict'] == 1 ||
             row['payroll_treatment'] == 'review' ||
             reportInt(row['remaining_cents']) <= 0) {
-          verify.add(
-            '$title — verify the completion date, hours, assignment and pay rate in Payroll.',
+          laborIssues.add(
+            _item(
+              title,
+              detail:
+                  'Verify the completion date, hours, assignment and pay rate.',
+              link: link,
+            ),
           );
           continue;
         }
         final carryover = date.isBefore(monday)
             ? ' · Prior-week carryover'
             : '';
-        labor.add((
-          title: title,
-          detail:
-              '${(minutes / 60).toStringAsFixed(2)} unpaid hrs$carryover · Review in Payroll',
-          id: jobId,
-        ));
+        labor.add(
+          _item(
+            title,
+            detail:
+                '${(minutes / 60).toStringAsFixed(2)} unpaid hrs$carryover · Review in Payroll',
+            link: link,
+          ),
+        );
       }
+      verify.addAll(laborIssues);
       payrollAvailable = true;
     } catch (_) {
       labor.clear();
       overdueJobs.clear();
       verify.add(
-        'Saved payroll could not be read. Verify completed labor in Payroll.',
+        _item(
+          'Saved payroll could not be read. Verify completed labor in Payroll.',
+        ),
       );
     }
 
@@ -159,18 +198,33 @@ class LocalShopCloseout {
           }.contains(doc.rawStatus)) {
         continue;
       }
-      final hint = _text(invoice['display_status_code'])
-          .toLowerCase()
-          .replaceAll(' ', '_');
+      final hint = _text(
+        invoice['display_status_code'],
+      ).toLowerCase().replaceAll(' ', '_');
       final total = doc.totalCents;
       final received = reportInt(invoice['_received_cents']);
       final hasPaidHint =
           const {'paid', 'pending_close', 'pendingclose'}.contains(hint) ||
           doc.rawStatus == 'paid';
-      final title =
-          'Invoice ${_label(invoice['document_number'], '(number missing)')} · ${_label(invoice['customer_name'], 'Customer')}';
+      final number = _text(
+        invoice['document_number'],
+      ).replaceFirst(RegExp(r'^(?:#|I-)'), '');
+      final jobNumber = _text(jobsById[invoice['job_id']]?['job_number']);
+      final customer = _label(invoice['customer_name'], 'Customer');
+      final title = [
+        number.isEmpty ? 'Invoice (number missing)' : 'Invoice #$number',
+        if (jobNumber.isNotEmpty) jobNumber,
+      ].join(' · ');
+      final id = _text(invoice['id']);
+      final link = _link(CloseoutDestination.invoice, id);
       if (doc.requiresReconciliation) {
-        verify.add('$title — verify the saved payments.');
+        verify.add(
+          _item(
+            title,
+            detail: '$customer · Verify the saved payments.',
+            link: link,
+          ),
+        );
         continue;
       }
       if (!hasPaidHint &&
@@ -179,25 +233,42 @@ class LocalShopCloseout {
         continue;
       }
       if ((invoiceNumbers[_text(invoice['document_number'])] ?? 0) > 1) {
-        verify.add('$title — verify the duplicate invoice number.');
+        verify.add(
+          _item(
+            title,
+            detail: '$customer · Verify the duplicate invoice number.',
+            link: link,
+          ),
+        );
         continue;
       }
-      final id = _text(invoice['id']);
       try {
         final previews = await closure.preview(business, [
           id,
         ], isOwner: isOwner);
         if (previews.containsKey(id)) {
-          invoices.add((
-            title: title,
-            detail: 'Balance \$0.00 · Review and close in Invoices',
-            id: id,
-          ));
+          invoices.add(
+            _item(
+              title,
+              detail: '$customer · \$0.00 balance',
+              link: link,
+              status: (label: 'Paid', code: 'paid'),
+            ),
+          );
         }
       } on StateError catch (error) {
-        verify.add('$title — ${error.message}');
+        verify.add(
+          _item(title, detail: '$customer · ${error.message}', link: link),
+        );
       } catch (_) {
-        verify.add('$title — verify the saved receipt details before closing.');
+        verify.add(
+          _item(
+            title,
+            detail:
+                '$customer · Verify the saved receipt details before closing.',
+            link: link,
+          ),
+        );
       }
     }
 
@@ -210,7 +281,9 @@ class LocalShopCloseout {
       );
     } catch (_) {
       verify.add(
-        'Saved job task progress could not be read. Verify it from the Jobs list.',
+        _item(
+          'Saved job task progress could not be read. Verify it from the Jobs list.',
+        ),
       );
     }
     final ranked = <({int priority, CloseoutItem item})>[];
@@ -225,9 +298,10 @@ class LocalShopCloseout {
           tasks != null && tasks.total > 0 && tasks.done == tasks.total;
       final overdue = overdueJobs.contains(id);
       final pendingRequests = reportInt(job['pending_request_count']);
-      final status = _label(
-        job['status_name'],
-        _label(job['status'], 'Status missing'),
+      final statusCode = _text(job['status']);
+      final status = jobStatusLabel(
+        statusCode,
+        _label(job['status_name'], _label(statusCode, 'Status missing')),
       );
       final reasons = [
         if (complete) 'All saved tasks done. Verify job completion',
@@ -244,11 +318,11 @@ class LocalShopCloseout {
             : unassigned || pendingRequests > 0
             ? 2
             : 3,
-        item: (
-          title:
-              '${_label(job['job_number'], 'Job')} · ${_label(job['customer_name'], _label(job['title'], 'Customer'))}',
-          detail: [status, ...reasons].join(' · '),
-          id: id,
+        item: _item(
+          '${_label(job['job_number'], 'Job')} · ${_label(job['customer_name'], _label(job['title'], 'Customer'))}',
+          detail: reasons.join(' · '),
+          link: _link(CloseoutDestination.job, id),
+          status: (label: status, code: statusCode),
         ),
       ));
     }
@@ -269,20 +343,32 @@ class LocalShopCloseout {
   }
 
   static String _text(Object? value) => value?.toString().trim() ?? '';
+
+  static CloseoutLink? _link(
+    CloseoutDestination destination,
+    String id, {
+    String? jobId,
+  }) => id.isEmpty ? null : (destination: destination, id: id, jobId: jobId);
+
   static String _laborTitle(ReportRow work, ReportRow? invoice) {
     final fallback = _label(
-      work['task_name'], _label(work['description'], 'Labor'),
+      work['task_name'],
+      _label(work['description'], 'Labor'),
     );
     final sourceLine = work['source_line_id'];
     final rawLines = invoice?['lines'] ?? invoice?['items'];
     if (work['source_kind'] != 'invoice' ||
-        sourceLine is! String || sourceLine.isEmpty ||
-        invoice?['job_id'] != work['job_id'] || rawLines is! List) {
+        sourceLine is! String ||
+        sourceLine.isEmpty ||
+        invoice?['job_id'] != work['job_id'] ||
+        rawLines is! List) {
       return fallback;
     }
-    final matches = rawLines.whereType<Map>().where(
-      (line) => line['id'] == sourceLine,
-    ).take(2).toList();
+    final matches = rawLines
+        .whereType<Map>()
+        .where((line) => line['id'] == sourceLine)
+        .take(2)
+        .toList();
     if (matches.length != 1) return fallback;
     final line = matches.single;
     // The agenda labels billed work from its saved invoice. Task-specific

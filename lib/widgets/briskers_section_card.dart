@@ -13,6 +13,7 @@ class BriskersSectionCard extends StatelessWidget {
     this.onToggle,
     this.expanded = true,
     this.margin = EdgeInsets.zero,
+    this.titleMaxLines = 1,
   });
 
   final String title;
@@ -22,6 +23,7 @@ class BriskersSectionCard extends StatelessWidget {
   final VoidCallback? onToggle;
   final bool expanded;
   final EdgeInsetsGeometry margin;
+  final int titleMaxLines;
 
   @override
   Widget build(BuildContext context) => Card(
@@ -61,7 +63,7 @@ class BriskersSectionCard extends StatelessWidget {
                         Expanded(
                           child: Text(
                             title,
-                            maxLines: 1,
+                            maxLines: titleMaxLines,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
                               color: Colors.white,
