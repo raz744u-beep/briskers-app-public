@@ -194,6 +194,9 @@ class _OwnerReportTransactionsScreenState
               if (entry.invoice == null) ...[
                 const SizedBox(height: 8),
                 const Text('The linked invoice is unavailable in saved records.'),
+              ] else if (row['_report_payment_match_blocker'] case final String reason) ...[
+                const SizedBox(height: 8),
+                Text(reason),
               ],
               if (match != null) ...[
                 const SizedBox(height: 12),

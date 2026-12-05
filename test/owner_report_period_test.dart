@@ -322,6 +322,34 @@ void main() {
     },
   );
   test(
+    'shows why payment matching is blocked for provisional or linked income',
+    () {
+      final offlineReceipt = receipt('saved', state: 'local_finalized');
+      for (final (ledger, reason) in [
+        (
+          {...cash('invoice-payment:another-receipt'), 'sync_state': 'pending'},
+          'The saved income entry and receipt are still awaiting reconciliation.',
+        ),
+        (
+          {...cash('financial'), 'source_receipt_id': 'another-receipt'},
+          'The saved income entry already has a payment reference or receipt link.',
+        ),
+        (
+          {...cash('financial'), 'sync_state': 'conflict'},
+          'The saved income entry is reversed, voided or needs its own review.',
+        ),
+      ]) {
+        final rows = merge([ledger], [offlineReceipt]);
+        expect(rows.last['_report_payment_match_candidate'], isNull);
+        expect(rows.last['_report_payment_match_blocker'], reason);
+      }
+      final ambiguous = merge([cash('first'), cash('second')], [offlineReceipt]);
+      expect(ambiguous.last['_report_payment_match_candidate'], isNull);
+      expect(ambiguous.last['_report_payment_match_blocker'],
+        'More than one saved income entry on this invoice has this payment date.');
+    },
+  );
+  test(
     'distinct posted partial receipts remain separate even on the same invoice',
     () {
       final rows = merge(

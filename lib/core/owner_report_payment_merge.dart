@@ -229,26 +229,58 @@ class OwnerReportPaymentMerge {
       final receiptId = receipt['receipt_id']?.toString();
       final date = reportDate(receipt['transaction_date']);
       final receiptCents = reportCents(receipt['amount']);
-      if (invoiceId == null || !invoiceById.containsKey(invoiceId) ||
-          receiptId == null || receiptId.isEmpty || date == null ||
+      if (invoiceId == null || !invoiceById.containsKey(invoiceId)) {
+        receipt['_report_payment_match_blocker'] =
+            'The linked invoice must be available on this device.';
+        continue;
+      }
+      if (receiptId == null || receiptId.trim().isEmpty || date == null ||
           receiptCents == null || receiptCents <= 0) {
+        receipt['_report_payment_match_blocker'] =
+            'The saved receipt needs a valid reference, date and amount.';
         continue;
       }
       final sameDay = (financialByInvoice[invoiceId] ?? const <ReportRow>[])
           .where((row) => reportDate(row['transaction_date']) == date)
           .toList();
-      if (sameDay.length != 1) continue;
+      if (sameDay.length != 1) {
+        receipt['_report_payment_match_blocker'] = sameDay.isEmpty
+            ? 'No saved income entry on this invoice has this payment date.'
+            : 'More than one saved income entry on this invoice has this payment date.';
+        continue;
+      }
       final ledger = sameDay.single;
       final id = ledger['id']?.toString();
       final ledgerCents = reportCents(ledger['amount']);
       final hasReceiptId = ['invoice_payment_id', 'payment_id', 'source_receipt_id']
           .any((key) => ledger[key]?.toString().trim().isNotEmpty == true);
-      if (id == null || id.isEmpty || financialById[id]?.length != 1 ||
-          ledgerCents == null || ledgerCents <= 0 ||
-          hasReceiptId || matched.containsKey(id) ||
-          supersededJournalRows.contains(ledger) ||
-          ledger['_report_payment_review'] == true ||
-          const {'pending', 'reversed', 'conflict'}.contains(ledger['sync_state'])) {
+      if (id == null || id.trim().isEmpty || financialById[id]?.length != 1 ||
+          ledgerCents == null || ledgerCents <= 0) {
+        receipt['_report_payment_match_blocker'] =
+            'The saved income entry needs a unique reference and valid amount.';
+        continue;
+      }
+      if (hasReceiptId || matched.containsKey(id) ||
+          supersededJournalRows.contains(ledger)) {
+        receipt['_report_payment_match_blocker'] =
+            'The saved income entry already has a payment reference or receipt link.';
+        continue;
+      }
+      final syncState = ledger['sync_state']?.toString().trim().toLowerCase();
+      if (ledger['_report_payment_review'] == true || reportVoided(ledger) ||
+          const {'reversed', 'conflict', 'error', 'failed'}.contains(syncState)) {
+        receipt['_report_payment_match_blocker'] =
+            'The saved income entry is reversed, voided or needs its own review.';
+        continue;
+      }
+      // A locally finalized receipt can be reconciled against a separate
+      // saved income entry without cloud access. A journal posting is a
+      // projection of a specific receipt and cannot serve as that entry.
+      if (id.startsWith(journalPrefix) ||
+          (const {'pending', 'pending_sync', 'queued'}.contains(syncState) &&
+              receipt['receipt_state'] != 'local_finalized')) {
+        receipt['_report_payment_match_blocker'] =
+            'The saved income entry and receipt are still awaiting reconciliation.';
         continue;
       }
       proposals[receipt] = (
@@ -289,6 +321,8 @@ class OwnerReportPaymentMerge {
           '_report_payment_issue': receipt['_report_payment_issue'],
         if (receipt['_report_payment_candidates'] != null)
           '_report_payment_candidates': receipt['_report_payment_candidates'],
+        if (receipt['_report_payment_match_blocker'] != null)
+          '_report_payment_match_blocker': receipt['_report_payment_match_blocker'],
       };
     }
 

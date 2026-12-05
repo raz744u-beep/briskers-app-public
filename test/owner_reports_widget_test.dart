@@ -143,6 +143,8 @@ void main() {
           '_report_receipt_id': 'saved-reference',
           '_report_payment_review': true,
           '_report_payment_issue': 'missing_ledger_link',
+          '_report_payment_match_blocker':
+              'The saved income entry already has a payment reference or receipt link.',
           '_report_payment_candidates': [
             {'id': 'income', 'amount': 50, 'transaction_date': '2026-11-19'},
           ],
@@ -158,6 +160,9 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Saved ledger entries to check'), findsOneWidget);
     expect(find.text('Receipt reference saved-reference'), findsOneWidget);
+    expect(find.text('The saved income entry already has a payment reference or receipt link.'),
+      findsOneWidget);
+    expect(find.text('Mark as same payment'), findsNothing);
     await tester.tap(find.text('View invoice payments'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));

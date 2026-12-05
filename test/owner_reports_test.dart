@@ -321,7 +321,7 @@ void main() {
     expect(reopened.invoices.single.containsKey('_verified_closed_paid_cents'),isFalse);
   });
 
-  test('Owner report matches keep existing income once and can be undone', () async {
+  test('Owner can reconcile locally saved income offline and undo the match', () async {
     final db = BriskersLocalDatabase(NativeDatabase.memory());
     addTearDown(db.close);
     final reports = LocalOwnerReports(database: db);
@@ -338,6 +338,7 @@ void main() {
         {
           'id': 'ledger-$id', 'document_id': id, 'direction': 'income',
           'amount': amount, 'transaction_date': '2026-11-03',
+          'sync_state': 'pending',
         },
     ];
     final receipts = [
