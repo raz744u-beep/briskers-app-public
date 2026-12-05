@@ -1,4 +1,5 @@
 import 'package:briskers_app/screens/expenses/receipt_review_sheet.dart';
+import 'package:briskers_app/services/receipt_payee_matcher.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -13,8 +14,10 @@ void main() {
 
   Future<void> open(
     WidgetTester tester,
-    ValueChanged<Map<String, dynamic>?> result,
-  ) async {
+    ValueChanged<Map<String, dynamic>?> result, {
+    Map<String, dynamic> fields = extraction,
+    String? Function(String)? savedPayeeName,
+  }) async {
     await tester.pumpWidget(
       MaterialApp(
         home: Builder(
@@ -26,8 +29,10 @@ void main() {
                     await showModalBottomSheet<Map<String, dynamic>>(
                       context: context,
                       isScrollControlled: true,
-                      builder: (_) =>
-                          const ReceiptReviewSheet(extraction: extraction),
+                      builder: (_) => ReceiptReviewSheet(
+                        extraction: fields,
+                        savedPayeeName: savedPayeeName,
+                      ),
                     ),
                   );
                 },
@@ -70,6 +75,85 @@ void main() {
     await tester.pumpAndSettle();
     expect(reviewed, isNull);
   });
+
+  test(
+    'receipt matching retains the configured payee and flags ambiguous branches',
+    () {
+      const mercedes = {
+        'id': 'mercedes',
+        'name': 'Mercedes of New Orleans',
+        'default_surcharge_percent': 3,
+      };
+      const service = {
+        'id': 'service',
+        'name': 'Mercedes Service of New Orleans',
+      };
+      const benz = {'id': 'benz', 'name': 'Mercedes Benz of New Orleans'};
+      const otherCity = {'id': 'other', 'name': 'Mercedes Benz of Baton Rouge'};
+      expect(
+        ReceiptPayeeMatcher.candidates('Mercedes-Benz of New Orleans, LLC', [
+          mercedes,
+          otherCity,
+        ]),
+        [mercedes],
+      );
+      expect(
+        ReceiptPayeeMatcher.candidates('Mercedes-Benz of New Orleans', [
+          mercedes,
+          benz,
+        ]),
+        [benz],
+      );
+      expect(
+        ReceiptPayeeMatcher.candidates('Mercedes of New Orleans', [
+          service,
+          benz,
+        ]),
+        unorderedEquals([service, benz]),
+      );
+      expect(
+        ReceiptPayeeMatcher.candidates('Mercedes of New Orleans #27', [
+          mercedes,
+        ]),
+        isEmpty,
+      );
+      expect(
+        ReceiptPayeeMatcher.candidates('Mercedes-Benz of New Orleans', [
+          otherCity,
+          {...mercedes, 'active': false},
+        ]),
+        isEmpty,
+      );
+    },
+  );
+
+  testWidgets(
+    'receipt review shows the saved payee while preserving the printed vendor',
+    (tester) async {
+      const saved = {'id': 'mercedes', 'name': 'Mercedes of New Orleans'};
+      Map<String, dynamic>? reviewed;
+      await open(
+        tester,
+        (value) => reviewed = value,
+        fields: {...extraction, 'vendor_name': 'Mercedes-Benz of New Orleans'},
+        savedPayeeName: (name) => ReceiptPayeeMatcher.candidates(name, [
+          saved,
+        ]).singleOrNull?['name']?.toString(),
+      );
+      final hint = find.text('Saved payee · Mercedes of New Orleans');
+      expect(hint, findsOneWidget);
+      final vendor = find.widgetWithText(TextField, 'Vendor');
+      await tester.enterText(vendor, 'Different business');
+      await tester.pump();
+      expect(hint, findsNothing);
+      await tester.enterText(vendor, 'Mercedes-Benz of New Orleans');
+      await tester.pump();
+      expect(hint, findsOneWidget);
+      await tester.tap(find.text('Use reviewed fields'));
+      await tester.pumpAndSettle();
+      expect(reviewed?['vendor_name'], 'Mercedes-Benz of New Orleans');
+    },
+  );
 
   testWidgets('nonfinite totals are rejected before applying fields', (
     tester,

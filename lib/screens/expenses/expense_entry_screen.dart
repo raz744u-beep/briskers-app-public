@@ -1,4 +1,5 @@
 import '../../services/receipt_card_fee.dart';
+import '../../services/receipt_payee_matcher.dart';
 import '../../core/formatters.dart';
 import '../../widgets/amount_calculator_dialog.dart';
 import '../../services/local_recurring_expense_edit.dart';
@@ -153,9 +154,7 @@ class _ExpenseEntryScreenState extends State<ExpenseEntryScreen>
   bool _saving = false;
   bool _readingReceipt = false;
   bool _autoScanLaunched = false;
-  num? _receiptBaseAmount;
-  num _receiptSurchargePercent = 0;
-  bool _applyReceiptSurcharge = false;
+  bool? _cardFeeOverride;
   String? _receiptReadMessage;
   String? _error;
 
@@ -171,6 +170,29 @@ class _ExpenseEntryScreenState extends State<ExpenseEntryScreen>
   bool get _copying => widget.copyTransactionId != null;
   bool get _missingOriginal => (_editing || _copying) && !_editTargetLoaded;
   bool get _linked => _jobId != null || _documentId != null;
+
+  num get _cardFeePercent {
+    final account = _accounts
+        .where((row) => row['id'] == _accountId)
+        .firstOrNull;
+    if (account?['kind'] != 'credit_card' || _selectPayrollEmployee) return 0;
+    final name = _counterpartyController.text.trim().toLowerCase();
+    final matches = _counterparties.where((row) {
+      if (row['active'] == false) return false;
+      if (_counterpartyId != null) return row['id'] == _counterpartyId;
+      return name.isNotEmpty && row['name']?.toString().trim().toLowerCase() == name;
+    });
+    final savedReceipt = _original?['receipt_extraction'];
+    return ReceiptCardFee.percentFor(
+      isExpense: _direction == 'expense',
+      receipt: _receiptExtraction ??
+          (savedReceipt is Map<String, dynamic> ? savedReceipt : const {}),
+      payee: matches.singleOrNull,
+    );
+  }
+
+  bool get _applyCardFee => _cardFeeOverride ??
+      (_receiptExtraction != null || (!_editing && !_copying));
 
   @override
   void initState() {
@@ -337,7 +359,7 @@ class _ExpenseEntryScreenState extends State<ExpenseEntryScreen>
           _repeatPreset = frequency == 'weekly' && interval == 2 ? 'biweekly' : frequency;
           if (_copying) _sourceRepeatInterval = interval;
         }
-      } else {
+      } else if (_optionsLoading) {
         Map<String, dynamic>? defaultExpenseAccount;
         for (final account in accounts) {
           if (account['is_default_expense'] == true) {
@@ -472,39 +494,12 @@ class _ExpenseEntryScreenState extends State<ExpenseEntryScreen>
     }
   }
 
-  String _normalizePayee(String value) =>
-      value.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), '');
-
-  Map<String, dynamic>? _matchCounterparty(String vendorName) {
-    final normalized = _normalizePayee(vendorName);
-    if (normalized.isEmpty) return null;
-
-    final candidates = _counterparties.where((item) => item['active'] != false);
-    String name(Map<String, dynamic> item) =>
-        _normalizePayee(item['name']?.toString() ?? '');
-    final exact = candidates.where((item) => name(item) == normalized).toList();
-    if (exact.isNotEmpty) return exact.length == 1 ? exact.single : null;
-    if (normalized.length < 4) return null;
-    final partial = candidates.where((item) {
-      final candidate = name(item);
-      return candidate.length >= 4 &&
-          (candidate.contains(normalized) || normalized.contains(candidate));
-    }).toList();
-    return partial.length == 1 ? partial.single : null;
-  }
+  Map<String, dynamic>? _matchCounterparty(String vendorName) =>
+      ReceiptPayeeMatcher.candidates(vendorName, _counterparties).singleOrNull;
 
   num _numValue(Object? value) => num.tryParse(value?.toString() ?? '') ?? 0;
 
-  void _setAmountFromReceipt() {
-    final base = _receiptBaseAmount;
-    if (base == null || base <= 0) return;
-    final amount = ReceiptCardFee.total(
-      base, _applyReceiptSurcharge ? _receiptSurchargePercent : 0,
-    );
-    _amountController.text = amount.toStringAsFixed(2);
-  }
-
-  String _receiptNote(Map<String, dynamic> extraction, {num? finalAmount}) {
+  String _receiptNote(Map<String, dynamic> extraction) {
     final rawItems = extraction['items'];
     final descriptions = <String>[];
     if (rawItems is List) {
@@ -528,8 +523,7 @@ class _ExpenseEntryScreenState extends State<ExpenseEntryScreen>
       dateLabel =
           '${parsedDate.month}/${parsedDate.day}/${parsedDate.year.toString().substring(2)}';
     }
-    final visibleTotal = _numValue(extraction['receipt_total']);
-    final amount = finalAmount ?? (visibleTotal > 0 ? visibleTotal : null);
+    final amount = _numValue(extraction['receipt_total']);
 
     return <String>[
       if (descriptions.isNotEmpty)
@@ -538,7 +532,7 @@ class _ExpenseEntryScreenState extends State<ExpenseEntryScreen>
         vendor,
       if (invoice.isNotEmpty) 'Inv. $invoice',
       if (dateLabel.isNotEmpty) dateLabel,
-      if (amount != null && amount > 0) '\$${amount.toStringAsFixed(2)}',
+      if (amount > 0) '\$${amount.toStringAsFixed(2)}',
     ].join(' — ');
   }
 
@@ -727,25 +721,17 @@ class _ExpenseEntryScreenState extends State<ExpenseEntryScreen>
       final extraction = await showModalBottomSheet<Map<String, dynamic>>(
         context: context,
         isScrollControlled: true,
-        builder: (_) => ReceiptReviewSheet(extraction: suggestion),
+        builder: (_) => ReceiptReviewSheet(
+          extraction: suggestion,
+          savedPayeeName: (name) => _matchCounterparty(name)?['name']?.toString(),
+        ),
       );
       if (extraction == null || !mounted) return;
       final vendorName = extraction['vendor_name']?.toString().trim() ?? '';
-      final matched = vendorName.isEmpty
-          ? null
-          : _matchCounterparty(vendorName);
+      final candidates = ReceiptPayeeMatcher.candidates(vendorName, _counterparties);
+      final matched = candidates.singleOrNull;
 
       final visibleTotal = _numValue(extraction['receipt_total']);
-      final num? baseAmount = visibleTotal > 0 && visibleTotal.isFinite
-          ? visibleTotal
-          : null;
-      final surchargePercent = baseAmount == null ? 0 : ReceiptCardFee.percentFor(
-        isExpense: _direction == 'expense',
-        receipt: extraction,
-        payee: matched,
-      );
-      final applySurcharge = surchargePercent > 0;
-
       final receiptDate = DateTime.tryParse(
         extraction['receipt_date']?.toString() ?? '',
       );
@@ -753,9 +739,12 @@ class _ExpenseEntryScreenState extends State<ExpenseEntryScreen>
       if (!mounted) return;
       setState(() {
         _receiptExtraction = extraction;
-        _receiptBaseAmount = baseAmount;
-        _receiptSurchargePercent = surchargePercent;
-        _applyReceiptSurcharge = applySurcharge;
+        if (visibleTotal > 0 && visibleTotal.isFinite) {
+          _amountController.text = visibleTotal.toStringAsFixed(2);
+          _cardFeeOverride = null;
+        } else if (_editing || _copying) {
+          _cardFeeOverride ??= false;
+        }
 
         if (matched != null) {
           final id = matched['id']?.toString();
@@ -779,10 +768,10 @@ class _ExpenseEntryScreenState extends State<ExpenseEntryScreen>
           _date = receiptDate;
         }
 
-        _setAmountFromReceipt();
-        final finalAmount = num.tryParse(_amountController.text.trim());
-        _mergeReceiptNote(_receiptNote(extraction, finalAmount: finalAmount));
-        _receiptReadMessage = tr('receiptReadReview');
+        _mergeReceiptNote(_receiptNote(extraction));
+        _receiptReadMessage = candidates.length > 1
+            ? 'Multiple saved names match this receipt. Review the payee before saving.'
+            : tr('receiptReadReview');
       });
     } catch (error) {
       if (!mounted) return;
@@ -817,17 +806,6 @@ class _ExpenseEntryScreenState extends State<ExpenseEntryScreen>
           _counterparties.any((x) => x['id']?.toString() == vendor)) {
         _counterpartyId = vendor;
         _counterpartyController.text = item['vendor']?.toString() ?? '';
-        final selected = _counterparties.firstWhere(
-          (x) => x['id']?.toString() == vendor,
-        );
-        if (_receiptBaseAmount != null &&
-            _receiptExtraction?['review_confirmed'] != true) {
-          _receiptSurchargePercent = _numValue(
-            selected['default_surcharge_percent'],
-          );
-          _applyReceiptSurcharge = _receiptSurchargePercent > 0;
-          _setAmountFromReceipt();
-        }
       } else {
         _counterpartyId = null;
         _counterpartyController.text = item['vendor']?.toString() ?? '';
@@ -860,19 +838,6 @@ class _ExpenseEntryScreenState extends State<ExpenseEntryScreen>
             (category) => category['id']?.toString() == defaultCategoryId,
           )) {
         _categoryId = defaultCategoryId;
-      }
-
-      if (_receiptBaseAmount != null &&
-          _receiptExtraction?['review_confirmed'] != true) {
-        _receiptSurchargePercent = _numValue(item['default_surcharge_percent']);
-        _applyReceiptSurcharge = _receiptSurchargePercent > 0;
-        _setAmountFromReceipt();
-        if (_receiptExtraction != null) {
-          _remarksController.text = _receiptNote(
-            _receiptExtraction!,
-            finalAmount: num.tryParse(_amountController.text.trim()),
-          );
-        }
       }
     });
   }
@@ -916,9 +881,8 @@ class _ExpenseEntryScreenState extends State<ExpenseEntryScreen>
 
   Future<void> _pickCounterparty() async {
     FocusScope.of(context).unfocus();
-    final searchController = TextEditingController(
-      text: _counterpartyController.text,
-    );
+    final initialName = _counterpartyController.text;
+    var query = initialName.trim();
 
     final selected = await showModalBottomSheet<Map<String, dynamic>>(
       context: context,
@@ -926,27 +890,17 @@ class _ExpenseEntryScreenState extends State<ExpenseEntryScreen>
       useSafeArea: true,
       showDragHandle: true,
       builder: (sheetContext) {
-        String query = searchController.text.trim();
-
         return StatefulBuilder(
           builder: (context, setSheetState) {
             final normalized = query.toLowerCase();
-            final matches = _counterparties
-                .where((item) {
-                  if (item['active'] == false) return false;
-                  final name = item['name']?.toString() ?? '';
-                  return normalized.isEmpty ||
-                      name.toLowerCase().contains(normalized);
-                })
-                .take(100)
-                .toList();
-
-            final exactMatch = _counterparties.any(
-              (item) =>
-                  item['active'] != false &&
-                  (item['name']?.toString() ?? '').trim().toLowerCase() ==
-                  normalized,
-            );
+            final similar = ReceiptPayeeMatcher.candidates(query, _counterparties);
+            final matches = [
+              ...similar,
+              for (final item in _counterparties)
+                if (item['active'] != false && !similar.contains(item) &&
+                    (item['name']?.toString() ?? '').toLowerCase().contains(normalized))
+                  item,
+            ].take(100);
 
             return Padding(
               padding: EdgeInsets.only(
@@ -958,8 +912,8 @@ class _ExpenseEntryScreenState extends State<ExpenseEntryScreen>
                   children: [
                     Padding(
                       padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-                      child: TextField(
-                        controller: searchController,
+                      child: TextFormField(
+                        initialValue: initialName,
                         autofocus: true,
                         textInputAction: TextInputAction.search,
                         decoration: InputDecoration(
@@ -979,7 +933,7 @@ class _ExpenseEntryScreenState extends State<ExpenseEntryScreen>
                         keyboardDismissBehavior:
                             ScrollViewKeyboardDismissBehavior.onDrag,
                         children: [
-                          if (query.isNotEmpty && !exactMatch)
+                          if (query.isNotEmpty && similar.isEmpty)
                             ListTile(
                               leading: const Icon(Icons.add_circle_outline),
                               title: Text('Use "$query"'),
@@ -1017,7 +971,6 @@ class _ExpenseEntryScreenState extends State<ExpenseEntryScreen>
       },
     );
 
-    searchController.dispose();
     if (selected != null && mounted) _selectCounterparty(selected);
   }
 
@@ -1393,11 +1346,14 @@ class _ExpenseEntryScreenState extends State<ExpenseEntryScreen>
       return;
     }
     if (_saving || _missingOriginal) return;
-    final amount = num.tryParse(_amountController.text.trim());
-    if (amount == null || amount <= 0) {
+    final enteredAmount = num.tryParse(_amountController.text.trim());
+    if (enteredAmount == null || enteredAmount <= 0 || !(enteredAmount * 100).isFinite) {
       setState(() => _error = 'Enter a valid amount.');
       return;
     }
+    final rounded = ReceiptCardFee.total(
+      enteredAmount, _applyCardFee ? _cardFeePercent : 0,
+    );
     if (_accountId == null || _categoryId == null) {
       setState(() => _error = 'Select an account and category.');
       return;
@@ -1416,7 +1372,7 @@ class _ExpenseEntryScreenState extends State<ExpenseEntryScreen>
         setState(() => _error = 'The original recurring schedule is missing on this device.');
         return;
       }
-      final identical = amount == num.tryParse(original['amount']?.toString() ?? '') &&
+      final identical = rounded == num.tryParse(original['amount']?.toString() ?? '') &&
           _date.toIso8601String().split('T').first ==
             (original['date'] ?? original['transaction_date']).toString().split('T').first &&
           _accountId == original['account_id'] &&
@@ -1444,7 +1400,6 @@ class _ExpenseEntryScreenState extends State<ExpenseEntryScreen>
     });
 
     try {
-      final rounded = num.parse(amount.toStringAsFixed(2));
       final counterpartyName = _counterpartyController.text.trim();
 
       if(_localRecurring) {
@@ -1700,6 +1655,7 @@ class _ExpenseEntryScreenState extends State<ExpenseEntryScreen>
 
   @override
   Widget build(BuildContext context) {
+    final cardFeePercent = _cardFeePercent;
     final title = _editing
         ? tr('editTransaction')
         : _copying
@@ -1999,7 +1955,9 @@ class _ExpenseEntryScreenState extends State<ExpenseEntryScreen>
                     fontWeight: FontWeight.w700,
                   ),
                   decoration: InputDecoration(
-                    labelText: tr('amount'),
+                    labelText: cardFeePercent > 0 && _applyCardFee
+                        ? 'Amount before fee'
+                        : tr('amount'),
                     suffixIcon: IconButton(tooltip: 'Amount calculator', icon: const Icon(Icons.calculate_outlined),
                       onPressed: _saving ? null : () async {
                         final cents = await showAmountCalculator(context, initial: _amountController.text);
@@ -2009,33 +1967,29 @@ class _ExpenseEntryScreenState extends State<ExpenseEntryScreen>
                     border: const OutlineInputBorder(),
                   ),
                 ),
-                if (_receiptBaseAmount != null &&
-                    _receiptSurchargePercent > 0) ...[
+                if (cardFeePercent > 0) ...[
                   const SizedBox(height: 4),
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,
                     title: Text(
-                      'Add ${_receiptSurchargePercent.toStringAsFixed(_receiptSurchargePercent == _receiptSurchargePercent.roundToDouble() ? 0 : 2)}% credit card fee',
+                      'Add ${cardFeePercent.toStringAsFixed(cardFeePercent == cardFeePercent.roundToDouble() ? 0 : 2)}% credit card fee',
                     ),
-                    subtitle: Text(
-                      'Receipt amount \$${_receiptBaseAmount!.toStringAsFixed(2)}'
-                      ' • final \$${_amountController.text}',
-                    ),
-                    value: _applyReceiptSurcharge,
+                    subtitle: _applyCardFee ? ValueListenableBuilder<TextEditingValue>(
+                      valueListenable: _amountController,
+                      builder: (context, value, _) {
+                        final amount = num.tryParse(value.text.trim());
+                        if (amount == null || amount <= 0 || !(amount * 100).isFinite) {
+                          return const SizedBox.shrink();
+                        }
+                        final total = ReceiptCardFee.total(amount, cardFeePercent);
+                        final fee = total - ReceiptCardFee.total(amount, 0);
+                        return Text('Fee \$${fee.toStringAsFixed(2)} • Total \$${total.toStringAsFixed(2)}');
+                      },
+                    ) : const Text('Turn on if the amount excludes the fee.'),
+                    value: _applyCardFee,
                     onChanged: _saving
                         ? null
-                        : (value) => setState(() {
-                            _applyReceiptSurcharge = value;
-                            _setAmountFromReceipt();
-                            if (_receiptExtraction != null) {
-                              _remarksController.text = _receiptNote(
-                                _receiptExtraction!,
-                                finalAmount: num.tryParse(
-                                  _amountController.text.trim(),
-                                ),
-                              );
-                            }
-                          }),
+                        : (value) => setState(() => _cardFeeOverride = value),
                   ),
                 ],
                 const SizedBox(height: 12),

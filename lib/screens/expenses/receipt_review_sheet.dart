@@ -7,9 +7,14 @@ import '../../services/receipt_card_fee.dart';
 /// Explicit operator confirmation before receipt fields alter expense entry.
 /// Keeps the existing expense editor; it does not create any transaction.
 class ReceiptReviewSheet extends StatefulWidget {
-  const ReceiptReviewSheet({super.key, required this.extraction});
+  const ReceiptReviewSheet({
+    super.key,
+    required this.extraction,
+    this.savedPayeeName,
+  });
 
   final Map<String, dynamic> extraction;
+  final String? Function(String receiptName)? savedPayeeName;
 
   @override
   State<ReceiptReviewSheet> createState() => _ReceiptReviewSheetState();
@@ -95,6 +100,8 @@ class _ReceiptReviewSheetState extends State<ReceiptReviewSheet> {
     String label, {
     TextInputType keyboard = TextInputType.text,
     bool capitalize = false,
+    String? helperText,
+    ValueChanged<String>? onChanged,
   }) => TextField(
     controller: controller,
     keyboardType: keyboard,
@@ -104,8 +111,11 @@ class _ReceiptReviewSheetState extends State<ReceiptReviewSheet> {
     inputFormatters: capitalize
         ? const [FirstLetterCapitalizationFormatter()]
         : null,
+    onChanged: onChanged,
     decoration: InputDecoration(
       labelText: label,
+      helperText: helperText,
+      helperMaxLines: 2,
       isDense: true,
       border: const OutlineInputBorder(),
     ),
@@ -182,6 +192,7 @@ class _ReceiptReviewSheetState extends State<ReceiptReviewSheet> {
 
   @override
   Widget build(BuildContext context) {
+    final savedName = widget.savedPayeeName?.call(_vendor.text.trim());
     final flags = (widget.extraction['review_flags'] is List)
         ? (widget.extraction['review_flags'] as List)
               .map((item) => item.toString())
@@ -237,7 +248,17 @@ class _ReceiptReviewSheetState extends State<ReceiptReviewSheet> {
                       ),
                     ],
                     const SizedBox(height: 16),
-                    _field(_vendor, 'Vendor', capitalize: true),
+                    _field(
+                      _vendor,
+                      'Vendor',
+                      capitalize: true,
+                      helperText: savedName == null
+                          ? null
+                          : 'Saved payee · $savedName',
+                      onChanged: widget.savedPayeeName == null
+                          ? null
+                          : (_) => setState(() {}),
+                    ),
                     const SizedBox(height: 10),
                     _field(_invoice, 'Vendor invoice number (preserves zeros)'),
                     const SizedBox(height: 10),
@@ -252,9 +273,12 @@ class _ReceiptReviewSheetState extends State<ReceiptReviewSheet> {
                     ),
                     SwitchListTile(
                       contentPadding: EdgeInsets.zero,
-                      title: const Text('Total already includes credit card fee'),
+                      title: const Text(
+                        'Total already includes credit card fee',
+                      ),
                       value: _feeIncluded,
-                      onChanged: (value) => setState(() => _feeIncluded = value),
+                      onChanged: (value) =>
+                          setState(() => _feeIncluded = value),
                     ),
                     const SizedBox(height: 16),
                     Row(
