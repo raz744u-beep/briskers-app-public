@@ -2,9 +2,15 @@ import 'package:flutter/material.dart';
 
 /// Searches the saved catalog without waiting for a network bootstrap.
 class InvoiceItemPicker extends StatefulWidget {
-  const InvoiceItemPicker({super.key, required this.items, required this.accent});
+  const InvoiceItemPicker({
+    super.key,
+    required this.items,
+    required this.accent,
+    this.title = 'Replace invoice item',
+  });
   final List<Map<String, dynamic>> items;
   final Color accent;
+  final String title;
 
   @override
   State<InvoiceItemPicker> createState() => _InvoiceItemPickerState();
@@ -29,8 +35,8 @@ class _InvoiceItemPickerState extends State<InvoiceItemPicker> {
         child: Column(children: [
           Padding(padding: const EdgeInsets.fromLTRB(18, 4, 10, 12),
             child: Row(children: [
-              const Expanded(child: Text('Replace invoice item',
-                style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800))),
+              Expanded(child: Text(widget.title,
+                style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800))),
               IconButton(tooltip: 'Close', onPressed: () => Navigator.pop(context),
                 icon: const Icon(Icons.close)),
             ])),

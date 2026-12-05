@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:briskers_app/screens/jobs/job_document_screen.dart';
+import 'package:briskers_app/widgets/invoice_item_picker.dart';
 
 void main() {
   const line = <String, dynamic>{
@@ -14,6 +15,7 @@ void main() {
   Future<void> openEditor(
     WidgetTester tester, {
     bool replaceDefaults = true,
+    bool addingCatalogItem = false,
     ValueChanged<Map<String, dynamic>?>? onResult,
   }) async {
     await tester.pumpWidget(
@@ -30,6 +32,26 @@ void main() {
                   builder: (_) => JobDocumentScreen.lineEditorForTesting(
                     line: line,
                     clearNumericOnFirstTap: replaceDefaults,
+                    addingCatalogItem: addingCatalogItem,
+                    selectCatalogItem: addingCatalogItem
+                        ? () => showModalBottomSheet<Map<String, dynamic>>(
+                            context: context,
+                            isScrollControlled: true,
+                            builder: (_) => const InvoiceItemPicker(
+                              title: 'Choose item',
+                              accent: Colors.blue,
+                              items: [
+                                {
+                                  'id': 'correct-part',
+                                  'name': 'Gasket',
+                                  'description': 'Oil return gasket',
+                                  'selling_price': 12,
+                                  'tax_rate': 0.1,
+                                },
+                              ],
+                            ),
+                          )
+                        : null,
                   ),
                 );
                 onResult?.call(result);
@@ -45,6 +67,44 @@ void main() {
   }
 
   Finder field(int index) => find.byType(TextField).at(index);
+
+  testWidgets('reselects a catalog item before adding on a narrow phone', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(360, 640);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    Map<String, dynamic>? saved;
+    await openEditor(tester, addingCatalogItem: true, onResult: (v) => saved = v);
+    await tester.enterText(field(1), 'Turbo oil return gasket');
+    await tester.enterText(field(2), '2');
+    await tester.tap(find.text('Change'));
+    await tester.pumpAndSettle();
+    expect(find.text('Choose item'), findsOneWidget);
+    await tester.tap(find.descendant(
+      of: find.byType(InvoiceItemPicker),
+      matching: find.byTooltip('Close'),
+    ));
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(field(0)).controller!.text, 'Labor');
+    expect(saved, isNull);
+
+    await tester.tap(field(0));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Gasket'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(field(0)).controller!.text, 'Gasket');
+    expect(tester.widget<TextField>(field(3)).controller!.text, '12');
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(saved, containsPair('replacement_item_id', 'correct-part'));
+    expect(saved, containsPair('description', 'Turbo oil return gasket'));
+    expect(saved, containsPair('line_kind', 'item'));
+    expect(saved, containsPair('quantity', 2));
+    expect(saved, containsPair('unit_price', 12));
+    expect(saved, containsPair('tax_rate', 0.1));
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets(
     'each custom numeric value is selected every tap and saves replacement',

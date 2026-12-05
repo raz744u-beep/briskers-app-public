@@ -244,10 +244,15 @@ class JobDocumentScreen extends StatefulWidget {
   static Widget lineEditorForTesting({
     required Map<String, dynamic> line,
     bool clearNumericOnFirstTap = false,
+    bool addingCatalogItem = false,
+    Future<Map<String, dynamic>?> Function()? selectCatalogItem,
   }) => _EditLineDialog(
     line: line,
     accent: Colors.blue,
     clearNumericOnFirstTap: clearNumericOnFirstTap,
+    addingCatalogItem: addingCatalogItem,
+    lockCatalogFields: addingCatalogItem,
+    selectCatalogItem: selectCatalogItem,
   );
 
   @override
@@ -2314,6 +2319,8 @@ class _JobDocumentScreenState extends State<JobDocumentScreen>
         title: _estimate ? 'Add item to estimate' : 'Add item to invoice',
         saveLabel: _estimate ? 'Add to Estimate' : 'Add to Invoice',
         lockCatalogFields: true,
+        addingCatalogItem: true,
+        selectCatalogItem: _selectReplacementCatalogItem,
         clearNumericOnFirstTap: true,
       ),
     );
@@ -2328,7 +2335,8 @@ class _JobDocumentScreenState extends State<JobDocumentScreen>
       return _addLineLocalAware(
         name: translatedResult['name'].toString(),
         description: translatedResult['description']?.toString(),
-        itemId: chosenItem['id']?.toString(),
+        itemId: (translatedResult['replacement_item_id'] ?? chosenItem['id'])
+            ?.toString(),
         quantity: translatedResult['quantity'] as num,
         unitPrice: translatedResult['unit_price'] as num,
         taxRate: translatedResult['tax_rate'] as num,
@@ -2386,7 +2394,9 @@ class _JobDocumentScreenState extends State<JobDocumentScreen>
     final selected = await showModalBottomSheet<Map<String, dynamic>>(
       context: context, isScrollControlled: true, useSafeArea: true,
       showDragHandle: true,
-      builder: (_) => InvoiceItemPicker(items: items, accent: _documentActionColor),
+      builder: (_) => InvoiceItemPicker(
+        items: items, accent: _documentActionColor, title: tr('chooseItem'),
+      ),
     );
     if (selected == null) return null;
     if (selected['taxable'] == true && !_taxSettingsCached) {
@@ -9037,6 +9047,7 @@ class _EditLineDialog extends StatefulWidget {
     this.saveLabel = 'Save',
     this.lockCatalogFields = false,
     this.selectCatalogItem,
+    this.addingCatalogItem = false,
     this.lockLineKind = false,
     this.clearNumericOnFirstTap = false,
   });
@@ -9047,6 +9058,7 @@ class _EditLineDialog extends StatefulWidget {
   final String saveLabel;
   final bool lockCatalogFields;
   final Future<Map<String, dynamic>?> Function()? selectCatalogItem;
+  final bool addingCatalogItem;
   final bool lockLineKind;
   final bool clearNumericOnFirstTap;
 
@@ -9060,10 +9072,12 @@ class _EditLineDialogState extends State<_EditLineDialog> {
   late final TextEditingController _quantity;
   late final TextEditingController _price;
   late final TextEditingController _taxPercent;
+  late String _catalogDescription;
   late String _lineKind;
   String? _replacementItemId;
   String? _replacementPricingUnit;
   String? _error;
+  bool _choosingCatalogItem = false;
 
   bool get _catalogLocked => widget.lockCatalogFields || _replacementItemId != null;
 
@@ -9074,9 +9088,8 @@ class _EditLineDialogState extends State<_EditLineDialog> {
       text: widget.line['name']?.toString() ?? '',
     );
     _lineKind = widget.line['line_kind']?.toString() ?? 'item';
-    _description = TextEditingController(
-      text: widget.line['description']?.toString() ?? '',
-    );
+    _catalogDescription = widget.line['description']?.toString() ?? '';
+    _description = TextEditingController(text: _catalogDescription);
     final initialQuantity =
         num.tryParse(widget.line['quantity']?.toString() ?? '') ?? 1;
     _quantity = TextEditingController(
@@ -9100,6 +9113,9 @@ class _EditLineDialogState extends State<_EditLineDialog> {
   }
 
   Future<void> _replaceCatalogItem() async {
+    if (_choosingCatalogItem) return;
+    FocusScope.of(context).unfocus();
+    setState(() => _choosingCatalogItem = true);
     try {
       final item = await widget.selectCatalogItem?.call();
       if (!mounted || item == null) return;
@@ -9107,7 +9123,7 @@ class _EditLineDialogState extends State<_EditLineDialog> {
         throw StateError('This catalog item does not have a saved identity.');
       }
       // A billed-item change must never retire a labor task or its paid wages.
-      final wasLabor = isInvoiceLaborLine(widget.line);
+      final wasLabor = !widget.addingCatalogItem && isInvoiceLaborLine(widget.line);
       final name = item['name']?.toString() ?? '';
       final nextLabor = isInvoiceLaborLine({'name': name, 'line_kind': 'item'});
       if (wasLabor && !nextLabor) {
@@ -9119,7 +9135,12 @@ class _EditLineDialogState extends State<_EditLineDialog> {
         _replacementPricingUnit = item['pricing_unit']?.toString();
         _name.text = name;
         // Keep the job's work description when replacing a labor catalog entry.
-        if (!wasLabor) _description.text = item['description']?.toString() ?? '';
+        final description = item['description']?.toString() ?? '';
+        if (!wasLabor &&
+            (!widget.addingCatalogItem || _description.text == _catalogDescription)) {
+          _description.text = description;
+        }
+        _catalogDescription = description;
         _price.text = item['selling_price']?.toString() ?? '0';
         _taxPercent.text = ((num.tryParse(item['tax_rate']?.toString() ?? '') ?? 0) * 100).toString();
         _lineKind = nextLabor || wasLabor ? 'labor' : 'item';
@@ -9127,6 +9148,8 @@ class _EditLineDialogState extends State<_EditLineDialog> {
       });
     } catch (error) {
       if (mounted) setState(() => _error = error.toString());
+    } finally {
+      if (mounted) setState(() => _choosingCatalogItem = false);
     }
   }
 
@@ -9233,10 +9256,21 @@ class _EditLineDialogState extends State<_EditLineDialog> {
                         textCapitalization: TextCapitalization.words,
                         decoration: InputDecoration(
                           labelText: tr('item'),
-                          suffixIcon: widget.selectCatalogItem == null ? null
-                              : IconButton(tooltip: 'Search catalog',
-                                  onPressed: _replaceCatalogItem,
-                                  icon: const Icon(Icons.search)),
+                          suffixIcon: widget.selectCatalogItem == null
+                              ? null
+                              : widget.addingCatalogItem
+                              ? TextButton(
+                                  style: TextButton.styleFrom(
+                                    foregroundColor: widget.accent,
+                                  ),
+                                  onPressed: _choosingCatalogItem ? null : _replaceCatalogItem,
+                                  child: Text(tr('changeCatalogItem')),
+                                )
+                              : IconButton(
+                                  tooltip: 'Search catalog',
+                                  onPressed: _choosingCatalogItem ? null : _replaceCatalogItem,
+                                  icon: const Icon(Icons.search),
+                                ),
                           border: const OutlineInputBorder(),
                           filled: _catalogLocked,
                           fillColor: _catalogLocked
@@ -9400,7 +9434,7 @@ class _EditLineDialogState extends State<_EditLineDialog> {
                           backgroundColor: widget.accent,
                           foregroundColor: Colors.white,
                         ),
-                        onPressed: _save,
+                        onPressed: _choosingCatalogItem ? null : _save,
                         icon: const Icon(Icons.check),
                         label: Text(widget.saveLabel),
                       ),
