@@ -14,6 +14,7 @@ import '../core/supabase_config.dart';
 import '../services/device_owner_authorization.dart';
 import '../core/navigation_content_timing.dart';
 import '../core/appointment_action_policy.dart';
+import '../core/appointment_shop_time.dart';
 import '../services/appointment_sync_service.dart';
 import '../services/briskers_api.dart';
 import '../services/job_sync_service.dart';
@@ -30,6 +31,7 @@ class AppointmentsScreen extends StatefulWidget {
     required this.businessId,
     required this.roleCode,
     this.dockResetToken = 0,
+    this.bookedDay,
     this.repository,
     this.appointmentSync,
     this.api = const BriskersApi(),
@@ -37,6 +39,7 @@ class AppointmentsScreen extends StatefulWidget {
   });
 
   final int dockResetToken;
+  final DateTime? bookedDay;
   final String businessId;
   final String roleCode;
   final LocalAppointmentRepository? repository;
@@ -66,6 +69,7 @@ class _AppointmentsScreenState extends State<AppointmentsScreen> {
   List<Map<String, dynamic>>? _appointments;
   static const _dateFilters = ['today', 'upcoming', 'past', 'all'];
   String _filter = 'today';
+  DateTime? _scheduleDay;
   final TextEditingController _search = TextEditingController();
   String? _error;
   String? _checkingInId;
@@ -105,13 +109,9 @@ class _AppointmentsScreenState extends State<AppointmentsScreen> {
           businessId: widget.businessId,
           userId: userId,
         ),
+        onViewSchedule: _showBookedDay,
         onBooked: () async {
-          final search = _search.text.trim();
-          final rows = await _localAppointments.appointments(
-            widget.businessId, filter: _filter,
-            search: search.isEmpty ? null : search,
-          );
-          if (mounted) setState(() => _appointments = rows);
+          await _loadLocal(reportError: true);
         },
       ),
     ));
@@ -131,6 +131,7 @@ class _AppointmentsScreenState extends State<AppointmentsScreen> {
   @override
   void initState() {
     super.initState();
+    _scheduleDay = widget.bookedDay;
     _listenForQuarantine();
     _syncSubscription = AppointmentSyncService.syncEvents.listen((businessId) {
       if (mounted && businessId == widget.businessId) {
@@ -141,6 +142,7 @@ class _AppointmentsScreenState extends State<AppointmentsScreen> {
     BriskersConnectionModeController.instance.addListener(
       _onConnectionModeChanged,
     );
+    if (_scheduleDay != null) unawaited(_loadLocal(reportError: true));
     _load(initialEntry: true);
     unawaited(_probeOwnerOrphan());
   }
@@ -231,6 +233,7 @@ class _AppointmentsScreenState extends State<AppointmentsScreen> {
       _localLoadGeneration++;
       _refreshFuture = null;
       _appointments = null;
+      _scheduleDay = widget.bookedDay;
       _pending = 0;
       _onlineReady = false;
       _showingLocal = false;
@@ -241,7 +244,9 @@ class _AppointmentsScreenState extends State<AppointmentsScreen> {
       _listenForQuarantine();
       unawaited(_probeOwnerOrphan());
       _load(initialEntry: true);
-    } else if (oldWidget.dockResetToken != widget.dockResetToken) {
+    } else if (oldWidget.dockResetToken != widget.dockResetToken ||
+        oldWidget.bookedDay != widget.bookedDay) {
+      if (widget.bookedDay case final day?) _showBookedDay(day);
       // Tab re-entry keeps the current filter, search and scroll position.
       _load(initialEntry: true);
     }
@@ -254,20 +259,21 @@ class _AppointmentsScreenState extends State<AppointmentsScreen> {
     final businessId = widget.businessId;
     final filter = _filter;
     final search = _search.text.trim();
+    final day = _scheduleDay;
     try {
       final localRows = await visibility.filter(
-        await _localAppointments.appointments(
-          businessId,
-          filter: filter,
-          search: search.isEmpty ? null : search,
-        ),
+        day == null
+            ? await _localAppointments.appointments(
+                businessId, filter: filter, search: search.isEmpty ? null : search)
+            : await _localAppointments.appointmentsOnShopDay(
+                businessId, day, search: search.isEmpty ? null : search),
         jobIdKey: 'job_id',
       );
       final bootstrapped = await _localAppointments.hasBootstrap(businessId);
       final available = bootstrapped || localRows.isNotEmpty;
       if (mounted && visibility.isCurrent(generation) &&
           localGeneration == _localLoadGeneration &&
-          (available || _appointments != null)) {
+          (available || day != null || _appointments != null)) {
         setState(() {
           _appointments = localRows;
           if (!bootstrapped) {
@@ -462,20 +468,47 @@ class _AppointmentsScreenState extends State<AppointmentsScreen> {
 
   Future<void> _addAppointment() async {
     if (!_canManage) return;
+    DateTime? bookedDay;
     final changed = await Navigator.push<bool>(
       context,
       MaterialPageRoute(
         builder: (_) => AppointmentManageScreen(
           businessId: widget.businessId,
+          onViewSchedule: (day) => bookedDay = day,
         ),
       ),
     );
     if (changed == true && mounted) {
       // New/edited appointments have already committed their local snapshot.
       // Update the current list first; do not await replay/pull/dashboard.
-      await _loadLocal(reportError: true);
+      if (bookedDay case final day?) {
+        _showBookedDay(day);
+      } else {
+        await _loadLocal(reportError: true);
+      }
       if (mounted) unawaited(_load(afterMutation: true));
     }
+  }
+
+  void _showBookedDay(DateTime day) {
+    if (!mounted) return;
+    _search.clear();
+    setState(() {
+      _scheduleDay = DateUtils.dateOnly(day);
+      _appointments = null;
+      _error = null;
+    });
+    unawaited(_loadLocal(reportError: true));
+  }
+
+  Future<void> _pickScheduleDay(DateTime current) async {
+    final day = await showDatePicker(
+      context: context,
+      initialDate: current,
+      firstDate: DateTime(current.year - 10),
+      lastDate: DateTime(current.year + 10, 12, 31),
+    );
+    if (day != null) _showBookedDay(day);
   }
 
   Future<void> _editAppointment(Map<String, dynamic> item) async {
@@ -1219,7 +1252,30 @@ class _AppointmentsScreenState extends State<AppointmentsScreen> {
                   ],
                 ),
                 const SizedBox(height: 8),
-                BriskersControlledTabs(
+                if (_scheduleDay case final day?)
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: () => _pickScheduleDay(day),
+                          icon: const Icon(Icons.calendar_month_outlined),
+                          label: Text(DateFormat.yMMMEd().format(day)),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      TextButton(
+                        onPressed: () {
+                          setState(() {
+                            _scheduleDay = null;
+                            _filter = 'all';
+                          });
+                          unawaited(_loadLocal(reportError: true));
+                        },
+                        child: const Text('All dates'),
+                      ),
+                    ],
+                  )
+                else BriskersControlledTabs(
                   entries: [
                     (label: tr('today'), color: BriskersColors.tabBlue, icon: Icons.today_outlined),
                     (label: tr('upcoming'), color: BriskersColors.tabGreen, icon: Icons.event_available_outlined),
@@ -1381,9 +1437,9 @@ class _AppointmentsScreenState extends State<AppointmentsScreen> {
                   )
                 else
                   ...visible.map((item) {
-                    final start =
-                        DateTime.tryParse(item['starts_at']?.toString() ?? '')
-                                  ?.toLocal();
+                    final timestamp = DateTime.tryParse(item['starts_at']?.toString() ?? '');
+                    final start = timestamp == null ? null : _scheduleDay == null
+                        ? timestamp.toLocal() : appointmentShopTime(timestamp);
                     final make = item['vehicle_make']?.toString() ?? '';
                     final year = item['vehicle_year']?.toString() ?? '';
                     final model = item['vehicle_model']?.toString() ?? '';

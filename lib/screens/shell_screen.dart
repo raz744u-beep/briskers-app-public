@@ -132,6 +132,7 @@ class _ShellScreenState extends State<ShellScreen> with WidgetsBindingObserver {
   int _estimatesDockReset = 0;
   int _invoicesDockReset = 0;
   int _scheduleDockReset = 0;
+  DateTime? _bookedScheduleDay;
   int _expensesDockReset = 0;
   int _homeAttentionRefreshToken = 0;
   Map<String, dynamic> _navCounts = const {
@@ -203,6 +204,7 @@ class _ShellScreenState extends State<ShellScreen> with WidgetsBindingObserver {
               requestId: requestId,
               onBooked: () async => _checkWebsiteRequests?.call(),
               onRemoved: () => unawaited(_checkWebsiteRequests?.call() ?? Future.value()),
+              onViewSchedule: (day) => _goTo(5, bookedDay: day),
             ),
           ),
         );
@@ -690,7 +692,7 @@ class _ShellScreenState extends State<ShellScreen> with WidgetsBindingObserver {
     _goTo(1);
   }
 
-  void _goTo(int index) {
+  void _goTo(int index, {DateTime? bookedDay}) {
     FocusManager.instance.primaryFocus?.unfocus();
     final timedModule = switch (index) {
       3 => 'estimates',
@@ -715,7 +717,10 @@ class _ShellScreenState extends State<ShellScreen> with WidgetsBindingObserver {
       if (index == 2) _jobsRefreshToken++;
       if (index == 3) _estimatesDockReset++;
       if (index == 4) _invoicesDockReset++;
-      if (index == 5) _scheduleDockReset++;
+      if (index == 5) {
+        _bookedScheduleDay = bookedDay;
+        _scheduleDockReset++;
+      }
       if (index == 6) _expensesDockReset++;
       if (index == 0) _homeAttentionRefreshToken++;
     });
@@ -904,6 +909,7 @@ class _ShellScreenState extends State<ShellScreen> with WidgetsBindingObserver {
           businessId: widget.businessId,
           roleCode: widget.roleCode,
           dockResetToken: _scheduleDockReset,
+          bookedDay: _bookedScheduleDay,
         );
       }
       if (index == 6) {

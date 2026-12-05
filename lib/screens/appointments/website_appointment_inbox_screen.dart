@@ -23,6 +23,7 @@ class WebsiteAppointmentInboxScreen extends StatefulWidget {
     required this.onBooked,
     this.requestId,
     this.onRemoved,
+    this.onViewSchedule,
   });
 
   static int _openCount = 0;
@@ -32,6 +33,7 @@ class WebsiteAppointmentInboxScreen extends StatefulWidget {
   final String? requestId;
   final Future<void> Function() onBooked;
   final VoidCallback? onRemoved;
+  final ValueChanged<DateTime>? onViewSchedule;
 
   @override
   State<WebsiteAppointmentInboxScreen> createState() =>
@@ -176,17 +178,25 @@ class _WebsiteAppointmentInboxScreenState
       }
       return;
     }
+    DateTime? bookedDay;
+    final showSchedule = widget.onViewSchedule;
     final saved = await Navigator.of(context).push<bool>(
       MaterialPageRoute(
         builder: (_) => AppointmentManageScreen(
           businessId: widget.inbox.businessId,
           websiteRequest: request,
+          onViewSchedule: showSchedule == null ? null : (day) => bookedDay = day,
         ),
       ),
     );
     if (mounted && saved == true) {
       setState(() => _booked.add(operationId));
-      await widget.onBooked();
+      final refresh = widget.onBooked;
+      if (bookedDay case final day?) {
+        Navigator.pop(context);
+        showSchedule?.call(day);
+      }
+      await refresh();
     }
   }
 

@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
-import 'package:timezone/data/latest.dart' as tzdata;
 import 'package:timezone/timezone.dart' as tz;
 import 'package:url_launcher/url_launcher.dart';
 
@@ -11,9 +10,11 @@ import '../../core/module_modal_theme.dart';
 import '../../core/formatters.dart';
 import '../../core/briskers_colors.dart';
 import '../../core/appointment_action_policy.dart';
+import '../../core/appointment_shop_time.dart';
 import '../../core/connection_mode.dart';
 import '../../core/briskers_i18n.dart';
 import '../../services/appointment_sync_service.dart';
+import '../../services/appointment_workflow_preferences.dart';
 import '../../services/local_customer_repository.dart';
 import '../../services/briskers_api.dart';
 import '../../services/offline_job_admin_service.dart';
@@ -22,6 +23,7 @@ import '../../core/employee_role_style.dart';
 import '../../services/website_appointment_inbox.dart';
 import '../../services/website_request_save.dart';
 import '../../services/email_draft_templates.dart';
+import '../../widgets/briskers_dialog.dart';
 import 'website_request_customer_dialog.dart';
 
 class AppointmentManageScreen extends StatefulWidget {
@@ -33,6 +35,7 @@ class AppointmentManageScreen extends StatefulWidget {
     this.localCustomers,
     this.api,
     this.websiteRequest,
+    this.onViewSchedule,
   });
 
   final String businessId;
@@ -42,6 +45,7 @@ class AppointmentManageScreen extends StatefulWidget {
   final LocalCustomerRepository? localCustomers;
   final BriskersApi? api;
   final WebsiteAppointmentRequest? websiteRequest;
+  final ValueChanged<DateTime>? onViewSchedule;
 
   @override
   State<AppointmentManageScreen> createState() =>
@@ -81,15 +85,11 @@ class _AppointmentManageScreenState extends State<AppointmentManageScreen> {
   bool _timeChosen = false;
   String? _error;
 
-  static final _shopZone = (() {
-    tzdata.initializeTimeZones();
-    return tz.getLocation('America/Chicago');
-  })();
-
   tz.TZDateTime _shopTime(DateTime date, [int minute = 0]) =>
-      tz.TZDateTime(_shopZone, date.year, date.month, date.day, minute ~/ 60, minute % 60);
+      tz.TZDateTime(appointmentShopZone, date.year, date.month, date.day,
+          minute ~/ 60, minute % 60);
 
-  DateTime get _shopNow => tz.TZDateTime.now(_shopZone);
+  DateTime get _shopNow => tz.TZDateTime.now(appointmentShopZone);
 
   bool _validWebsiteSlot(DateTime start, DateTime now) {
     final minute = start.hour * 60 + start.minute;
@@ -105,7 +105,7 @@ class _AppointmentManageScreenState extends State<AppointmentManageScreen> {
         final slot = _shopTime(day, minute);
         if (_validWebsiteSlot(slot, now)) return slot;
       }
-      day = tz.TZDateTime(_shopZone, day.year, day.month, day.day + 1);
+      day = tz.TZDateTime(appointmentShopZone, day.year, day.month, day.day + 1);
     }
   }
 
@@ -427,9 +427,12 @@ class _AppointmentManageScreenState extends State<AppointmentManageScreen> {
     });
   }
 
-  Future<void> _showBookingMessage(String recipient) async {
-    final bookedTime = DateFormat.yMMMMEEEEd().add_jm().format(_startsAt);
-    final template = await EmailDraftTemplates.load(widget.businessId, appointment: true);
+  Future<void> _showBookingMessage(String recipient, String bookedTime) async {
+    final template = await EmailDraftTemplates.load(widget.businessId, appointment: true)
+        .catchError((Object _) => const EmailDraftTemplates(
+          subject: EmailDraftTemplates.appointmentSubject,
+          body: EmailDraftTemplates.appointmentBody,
+        ));
     if (!mounted) return;
     String render(String text) => text.replaceAll('{appointmentDateTime}', bookedTime);
     await showModuleDialog<void>(
@@ -442,6 +445,58 @@ class _AppointmentManageScreenState extends State<AppointmentManageScreen> {
         draft: render(template.body),
       ),
     );
+  }
+
+  Future<void> _showBookingComplete({
+    required DateTime shopStart,
+    required String bookedTime,
+    required String customer,
+    required String vehicle,
+  }) async {
+    final onViewSchedule = widget.onViewSchedule;
+    final openAutomatically = onViewSchedule != null &&
+        await AppointmentWorkflowPreferences(widget.businessId)
+            .openScheduleAfterBooking().catchError((Object _) => false);
+    if (!mounted) return;
+    final savedStatus = BriskersConnectionModeController.instance.forceOffline
+        ? 'Saved on this device · Sync pending'
+        : 'Saved on this device';
+    final viewSchedule = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => BriskersDialog(
+        title: 'Appointment booked',
+        icon: Icons.event_available_outlined,
+        content: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(customer, style: const TextStyle(fontWeight: FontWeight.w700)),
+            if (vehicle.isNotEmpty) Text(vehicle),
+            const SizedBox(height: 10),
+            Text('$bookedTime Central Time'),
+            const SizedBox(height: 8),
+            Text(savedStatus),
+          ],
+        ),
+        actions: [
+          if (onViewSchedule != null)
+            OutlinedButton(
+              style: OutlinedButton.styleFrom(foregroundColor: BriskersColors.appointments),
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('View in Schedule'),
+            ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: BriskersColors.appointments,
+              foregroundColor: Colors.white),
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Done'),
+          ),
+        ],
+      ),
+    );
+    if (mounted && (viewSchedule == true || openAutomatically)) {
+      onViewSchedule?.call(shopStart);
+    }
   }
 
   Future<void> _save() async {
@@ -478,7 +533,13 @@ class _AppointmentManageScreenState extends State<AppointmentManageScreen> {
     });
 
     try {
-      final endsAt = _startsAt.add(Duration(minutes: _durationMinutes));
+      final startsAt = _startsAt;
+      final endsAt = startsAt.add(Duration(minutes: _durationMinutes));
+      final shopStart = appointmentShopTime(startsAt);
+      final bookedTime = DateFormat.yMMMMEEEEd().add_jm().format(shopStart);
+      var bookedCustomer = _customerSearch.text.trim();
+      final selectedVehicle = _vehicles.where((row) => row['id'] == _vehicleId).firstOrNull;
+      var bookedVehicle = selectedVehicle == null ? '' : _vehicleName(selectedVehicle);
       if (widget.websiteRequest case final request?) {
         final saved = await confirmWebsiteRequestCustomer(context,
           WebsiteRequestSave(widget.businessId, request, saveCustomerComplaint: true),
@@ -487,21 +548,22 @@ class _AppointmentManageScreenState extends State<AppointmentManageScreen> {
             await _sync.queueCreate(widget.businessId,
               customerId: customer, vehicleId: vehicle, title: title,
               description: _description.text.trim(),
-              startsAt: _startsAt, endsAt: endsAt, employeeId: _employeeId,
+              startsAt: startsAt, endsAt: endsAt, employeeId: _employeeId,
               websiteBookingOperationId: request.bookingOperationId,
             );
+            bookedCustomer = name;
+            bookedVehicle = label;
           },
         );
         if (!saved || !mounted) return;
-        await _showBookingMessage(request.email);
+        await _showBookingMessage(request.email, bookedTime);
       } else if (!_editing) {
         await _sync.queueCreate(widget.businessId,
           customerId: customerId!,vehicleId: _vehicleId,
           title: title,
           description: _description.text.trim().isEmpty
               ? null : _description.text.trim(),
-          startsAt: _startsAt,endsAt: endsAt,employeeId: _employeeId,
-          websiteBookingOperationId: widget.websiteRequest?.bookingOperationId,
+          startsAt: startsAt,endsAt: endsAt,employeeId: _employeeId,
         );
       } else if (_offlineEditing) {
         if (_pendingCreate && (customerId != widget.appointment!['customer_id']?.toString() ||
@@ -514,7 +576,7 @@ class _AppointmentManageScreenState extends State<AppointmentManageScreen> {
           widget.businessId, widget.appointment!['id'].toString(),
           title: title,
           description: _description.text.trim().isEmpty ? null : _description.text.trim(),
-          startsAt: _startsAt, endsAt: endsAt,
+          startsAt: startsAt, endsAt: endsAt,
           employeeId: _employeeId,
           customerId: _pendingCreate ? null : customerId,
           vehicleId: _vehicleId,
@@ -529,9 +591,15 @@ class _AppointmentManageScreenState extends State<AppointmentManageScreen> {
           title: title,
           description:
               _description.text.trim().isEmpty ? null : _description.text.trim(),
-          startsAt: _startsAt,
+          startsAt: startsAt,
           endsAt: endsAt,
           employeeId: _employeeId,
+        );
+      }
+      if (!_editing && mounted) {
+        await _showBookingComplete(
+          shopStart: shopStart, bookedTime: bookedTime,
+          customer: bookedCustomer, vehicle: bookedVehicle,
         );
       }
       if (mounted) Navigator.pop(context, true);
@@ -821,7 +889,9 @@ class _BookingMessageDialogState extends State<_BookingMessageDialog> {
       query: 'subject=${Uri.encodeComponent(widget.subject)}&body=${Uri.encodeComponent(_draft.text.trim())}',
     );
     try {
-      if (!await launchUrl(email)) throw StateError('No email app available');
+      if (!await launchUrl(email, mode: LaunchMode.externalApplication)) {
+        throw StateError('No email app available');
+      }
       if (mounted) Navigator.pop(context);
     } catch (_) {
       if (mounted) {
@@ -840,7 +910,7 @@ class _BookingMessageDialogState extends State<_BookingMessageDialog> {
     title: Container(
       decoration: const BoxDecoration(gradient: BriskersColors.blueHeader),
       padding: const EdgeInsets.all(20),
-      child: const Text('Appointment booked',
+      child: const Text('Confirmation email',
         style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700)),
     ),
     scrollable: true,
@@ -862,7 +932,7 @@ class _BookingMessageDialogState extends State<_BookingMessageDialog> {
     ),
     actions: [
       TextButton(onPressed: _opening ? null : () => Navigator.pop(context),
-        child: const Text('Done')),
+        child: const Text('Skip email')),
       FilledButton(onPressed: _opening ? null : _openEmail,
         child: const Text('Open email draft')),
     ],

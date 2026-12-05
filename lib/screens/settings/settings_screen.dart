@@ -4,6 +4,7 @@ import '../../core/briskers_colors.dart';
 import '../../core/briskers_i18n.dart';
 import '../../core/connection_mode.dart';
 import '../../widgets/briskers_page_header.dart';
+import '../../services/appointment_workflow_preferences.dart';
 import '../../services/customer_workflow_preferences.dart';
 import '../kiosk/kiosk_checkin_screen.dart';
 import 'catalog_settings_screen.dart';
@@ -134,6 +135,13 @@ class SettingsScreen extends StatelessWidget {
             _SettingsSearchEntry(
               keywords: 'Friday Closeout on Home dashboard show starting at time',
               child: FridayCloseoutSetting(key: ValueKey(businessId), businessId: businessId),
+            ),
+          if (const {'owner', 'manager', 'office'}.contains(roleCode))
+            _SettingsSearchEntry(
+              keywords: 'Open Schedule after booking appointment calendar date',
+              child: _OpenScheduleAfterBookingSetting(
+                key: ValueKey(businessId), businessId: businessId,
+              ),
             ),
           if (roleCode == 'owner')
             ListTile(
@@ -675,6 +683,59 @@ class _SettingsSearchListState extends State<_SettingsSearchList> {
       ],
     );
   }
+}
+
+class _OpenScheduleAfterBookingSetting extends StatefulWidget {
+  const _OpenScheduleAfterBookingSetting({super.key, required this.businessId});
+
+  final String businessId;
+
+  @override
+  State<_OpenScheduleAfterBookingSetting> createState() =>
+      _OpenScheduleAfterBookingSettingState();
+}
+
+class _OpenScheduleAfterBookingSettingState
+    extends State<_OpenScheduleAfterBookingSetting> {
+  late final _preferences = AppointmentWorkflowPreferences(widget.businessId);
+  bool? _enabled;
+  bool _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _preferences.openScheduleAfterBooking().catchError((Object _) => false)
+        .then((value) {
+          if (mounted) setState(() => _enabled = value);
+        });
+  }
+
+  Future<void> _save(bool enabled) async {
+    setState(() => _saving = true);
+    try {
+      if (!await _preferences.setOpenScheduleAfterBooking(enabled)) {
+        throw StateError('Preference could not be saved.');
+      }
+      if (mounted) setState(() => _enabled = enabled);
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not save the appointment setting.')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => SwitchListTile(
+    secondary: const Icon(Icons.calendar_month_outlined, color: BriskersColors.appointments),
+    title: const Text('Open Schedule after booking'),
+    subtitle: const Text('Show the booked date after you dismiss the confirmation.'),
+    value: _enabled ?? false,
+    onChanged: _enabled == null || _saving ? null : _save,
+  );
 }
 
 class _CustomerNextActionSetting extends StatefulWidget {

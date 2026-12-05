@@ -1,5 +1,6 @@
 import 'package:drift/drift.dart';
 
+import '../core/appointment_shop_time.dart';
 import '../local/briskers_local_database.dart';
 import '../local/local_database_provider.dart';
 
@@ -41,6 +42,24 @@ class LocalAppointmentRepository {
     String filter = 'all',
     String? search,
     int pastLimit = 30,
+  }) => _appointments(businessId, filter: filter, search: search, pastLimit: pastLimit);
+
+  Future<List<Map<String, dynamic>>> appointmentsOnShopDay(
+    String businessId,
+    DateTime day, {
+    String? search,
+  }) {
+    final start = appointmentShopDayStart(day);
+    final end = appointmentShopDayStart(DateTime(day.year, day.month, day.day + 1));
+    return _appointments(businessId, search: search, dayRange: (start, end));
+  }
+
+  Future<List<Map<String, dynamic>>> _appointments(
+    String businessId, {
+    String filter = 'all',
+    String? search,
+    int pastLimit = 30,
+    (DateTime, DateTime)? dayRange,
   }) async {
     final now = DateTime.now().toUtc();
     final today = DateTime.utc(now.year, now.month, now.day);
@@ -48,7 +67,11 @@ class LocalAppointmentRepository {
     final where = <String>["a.business_id = ?", "a.sync_state <> 'pending_delete'"];
     final variables = <Variable<Object>>[Variable<String>(businessId)];
 
-    if (filter == 'today' || filter == 'confirmed_today') {
+    if (dayRange case (final start, final end)) {
+      where.add('a.starts_at >= ? AND a.starts_at < ?');
+      variables.add(Variable<DateTime>(start.toUtc()));
+      variables.add(Variable<DateTime>(end.toUtc()));
+    } else if (filter == 'today' || filter == 'confirmed_today') {
       if (filter == 'confirmed_today') where.add("a.status = 'confirmed'");
       where.add('a.starts_at >= ? AND a.starts_at < ?');
       variables.add(Variable<DateTime>(today));

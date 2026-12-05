@@ -5,6 +5,31 @@ import 'package:briskers_app/local/briskers_local_database.dart';
 import 'package:briskers_app/services/local_appointment_repository.dart';
 
 void main() {
+  test('the booked day uses Central Time boundaries across a clock change', () async {
+    final database = BriskersLocalDatabase(NativeDatabase.memory());
+    addTearDown(database.close);
+    final repository = LocalAppointmentRepository(database: database);
+    for (final (id, at) in [
+      ('previous', DateTime.utc(2026, 11, 1, 4, 59)),
+      ('opening', DateTime.utc(2026, 11, 1, 5)),
+      ('last', DateTime.utc(2026, 11, 2, 5, 59)),
+      ('next', DateTime.utc(2026, 11, 2, 6)),
+    ]) {
+      await database.customStatement(
+        "INSERT INTO local_appointments "
+        "(id,business_id,customer_id,starts_at,ends_at,status,title,sync_state) "
+        "VALUES (?,'shop','customer',?,?,'confirmed',?,'pending')",
+        [id, at.millisecondsSinceEpoch ~/ 1000,
+          at.add(const Duration(minutes: 30)).millisecondsSinceEpoch ~/ 1000, id],
+      );
+    }
+    final day = DateTime(2026, 11, 1);
+    expect((await repository.appointmentsOnShopDay('shop', day)).map((row) => row['id']),
+      ['opening', 'last']);
+    expect((await repository.appointmentsOnShopDay('shop', day, search: 'last')).single['id'],
+      'last');
+  });
+
   test('local appointment repository rebuilds schedule row', () async {
     final database = BriskersLocalDatabase(NativeDatabase.memory());
     final repository = LocalAppointmentRepository(database: database);
