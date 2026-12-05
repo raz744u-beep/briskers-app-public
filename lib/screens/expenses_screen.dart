@@ -1438,6 +1438,17 @@ class _ExpensesScreenState extends State<ExpensesScreen>
     var accountId = _accountFilterId;
     var categoryId = _categoryFilterId;
     var counterpartyId = _counterpartyFilterId;
+    final payees = [
+      for (final row in _counterparties)
+        if (row['id'] case final String id when id.isNotEmpty)
+          (id: id, name: row['name']?.toString() ?? ''),
+    ];
+    String payeeName(String? id) => id == null
+        ? ''
+        : payees.where((payee) => payee.id == id).firstOrNull?.name ??
+            tr('savedPayeeUnavailable');
+    var choosingPayee = false;
+    var payeeFieldVersion = 0;
 
     final applied = await showModalBottomSheet<bool>(
       context: context,
@@ -1514,32 +1525,57 @@ class _ExpensesScreenState extends State<ExpensesScreen>
                   onChanged: (value) => setSheetState(() => categoryId = value),
                 ),
                 const SizedBox(height: 12),
-                DropdownButtonFormField<String?>(
-                  initialValue: counterpartyId,
-                  decoration: const InputDecoration(
-                    labelText: 'Payee',
-                    border: OutlineInputBorder(),
+                Autocomplete<({String id, String name})>(
+                  key: ValueKey(payeeFieldVersion),
+                  initialValue: TextEditingValue(text: payeeName(counterpartyId)),
+                  optionsViewOpenDirection: OptionsViewOpenDirection.mostSpace,
+                  displayStringForOption: (payee) => payee.name,
+                  optionsBuilder: (value) {
+                    final query = value.text.trim().toLowerCase();
+                    return payees.where(
+                      (payee) => payee.name.toLowerCase().contains(query),
+                    );
+                  },
+                  fieldViewBuilder: (context, controller, focusNode, submit) =>
+                      TextField(
+                    key: const ValueKey('expense-payee-filter'),
+                    controller: controller,
+                    focusNode: focusNode,
+                    textInputAction: TextInputAction.search,
+                    onSubmitted: (_) => submit(),
+                    onChanged: (value) => setSheetState(() {
+                      final name = value.trim();
+                      if (name.isEmpty) counterpartyId = null;
+                      choosingPayee = name != payeeName(counterpartyId);
+                    }),
+                    decoration: InputDecoration(
+                      labelText: tr('payee'),
+                      hintText: tr('allPayees'),
+                      helperText: choosingPayee ? tr('chooseMatchingPayee') : null,
+                      floatingLabelBehavior: FloatingLabelBehavior.always,
+                      border: const OutlineInputBorder(),
+                      suffixIcon: controller.text.isEmpty
+                          ? const Icon(Icons.search)
+                          : IconButton(
+                              tooltip: tr('clear'),
+                              icon: const Icon(Icons.clear),
+                              onPressed: () {
+                                controller.clear();
+                                setSheetState(() {
+                                  counterpartyId = null;
+                                  choosingPayee = false;
+                                });
+                              },
+                            ),
+                    ),
                   ),
-                  items: [
-                    const DropdownMenuItem<String?>(
-                      value: null,
-                      child: Text('All payees'),
-                    ),
-                    if (counterpartyId != null && !_counterparties.any(
-                      (item) => item['id']?.toString() == counterpartyId))
-                      DropdownMenuItem<String?>(
-                        value: counterpartyId,
-                        child: const Text('Saved payee (unavailable)'),
-                      ),
-                    ..._counterparties.map(
-                      (item) => DropdownMenuItem<String?>(
-                        value: item['id']?.toString(),
-                        child: Text(item['name']?.toString() ?? ''),
-                      ),
-                    ),
-                  ],
-                  onChanged: (value) =>
-                      setSheetState(() => counterpartyId = value),
+                  onSelected: (payee) {
+                    FocusManager.instance.primaryFocus?.unfocus();
+                    setSheetState(() {
+                      counterpartyId = payee.id;
+                      choosingPayee = false;
+                    });
+                  },
                 ),
                 const SizedBox(height: 14),
                 Row(
@@ -1551,6 +1587,8 @@ class _ExpensesScreenState extends State<ExpensesScreen>
                             accountId = null;
                             categoryId = null;
                             counterpartyId = null;
+                            choosingPayee = false;
+                            payeeFieldVersion++;
                           });
                         },
                         child: const Text('Clear'),
@@ -1563,7 +1601,9 @@ class _ExpensesScreenState extends State<ExpensesScreen>
                           backgroundColor: BriskersColors.invoices,
                           foregroundColor: Colors.white,
                         ),
-                        onPressed: () => Navigator.pop(sheetContext, true),
+                        onPressed: choosingPayee
+                            ? null
+                            : () => Navigator.pop(sheetContext, true),
                         child: const Text('Apply'),
                       ),
                     ),
