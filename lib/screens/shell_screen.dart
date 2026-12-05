@@ -204,7 +204,7 @@ class _ShellScreenState extends State<ShellScreen> with WidgetsBindingObserver {
               requestId: requestId,
               onBooked: () async => _checkWebsiteRequests?.call(),
               onRemoved: () => unawaited(_checkWebsiteRequests?.call() ?? Future.value()),
-              onViewSchedule: (day) => _goTo(5, bookedDay: day),
+              onViewSchedule: _openBookedSchedule,
             ),
           ),
         );
@@ -692,7 +692,7 @@ class _ShellScreenState extends State<ShellScreen> with WidgetsBindingObserver {
     _goTo(1);
   }
 
-  void _goTo(int index, {DateTime? bookedDay}) {
+  void _goTo(int index) {
     FocusManager.instance.primaryFocus?.unfocus();
     final timedModule = switch (index) {
       3 => 'estimates',
@@ -718,7 +718,7 @@ class _ShellScreenState extends State<ShellScreen> with WidgetsBindingObserver {
       if (index == 3) _estimatesDockReset++;
       if (index == 4) _invoicesDockReset++;
       if (index == 5) {
-        _bookedScheduleDay = bookedDay;
+        _bookedScheduleDay = null;
         _scheduleDockReset++;
       }
       if (index == 6) _expensesDockReset++;
@@ -728,6 +728,11 @@ class _ShellScreenState extends State<ShellScreen> with WidgetsBindingObserver {
   }
 
   String get _roleLabel => roleLabel(widget.roleCode);
+
+  void _openBookedSchedule(DateTime day) {
+    _goTo(5);
+    setState(() => _bookedScheduleDay = day);
+  }
 
   Widget _shellNavigationBar({bool nested = false, ShopNavigationSection? selected}) {
     final owner = widget.roleCode == 'owner';

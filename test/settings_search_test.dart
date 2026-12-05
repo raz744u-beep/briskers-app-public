@@ -1,4 +1,5 @@
 import 'package:briskers_app/screens/settings/settings_screen.dart';
+import 'package:briskers_app/services/appointment_workflow_preferences.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -38,6 +39,15 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Navigation'), findsNothing);
       expect(find.text('No matching settings'), findsOneWidget);
+
+      await tester.enterText(search, 'after booking');
+      await tester.pumpAndSettle();
+      final schedule = find.widgetWithText(SwitchListTile, 'Open Schedule after booking');
+      expect(tester.widget<SwitchListTile>(schedule).value, isFalse);
+      await tester.tap(schedule);
+      await tester.pumpAndSettle();
+      expect(tester.widget<SwitchListTile>(schedule).value, isTrue);
+      expect(await const AppointmentWorkflowPreferences('shop').openScheduleAfterBooking(), isTrue);
       expect(tester.takeException(), isNull);
     },
   );

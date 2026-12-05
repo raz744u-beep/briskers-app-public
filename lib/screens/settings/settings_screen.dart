@@ -136,13 +136,6 @@ class SettingsScreen extends StatelessWidget {
               keywords: 'Friday Closeout on Home dashboard show starting at time',
               child: FridayCloseoutSetting(key: ValueKey(businessId), businessId: businessId),
             ),
-          if (const {'owner', 'manager', 'office'}.contains(roleCode))
-            _SettingsSearchEntry(
-              keywords: 'Open Schedule after booking appointment calendar date',
-              child: _OpenScheduleAfterBookingSetting(
-                key: ValueKey(businessId), businessId: businessId,
-              ),
-            ),
           if (roleCode == 'owner')
             ListTile(
               leading: const Icon(Icons.view_week_outlined, color: BriskersColors.settings),
@@ -272,6 +265,13 @@ class SettingsScreen extends StatelessWidget {
               );
             },
           ),
+          if (const {'owner', 'manager', 'office'}.contains(roleCode))
+            _SettingsSearchEntry(
+              keywords: 'Open Schedule after booking appointment calendar date',
+              child: _OpenScheduleAfterBookingSetting(
+                key: ValueKey(businessId), businessId: businessId,
+              ),
+            ),
           if (roleCode == 'owner') ...[
             const Divider(),
             ListTile(
