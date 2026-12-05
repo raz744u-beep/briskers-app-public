@@ -17,13 +17,72 @@ import 'local_job_retirement.dart';
 import 'offline_invoice_payment_ledger.dart';
 import 'recovery_commit_store.dart';
 
-/// Reports read the local database in a single consistent transaction. No RPC,
-/// bootstrap, sync, payroll preparation, or accounting write is performed.
+/// Reports read the local database in a single consistent transaction.
+/// Explicit Owner matches save report metadata in a separate local table.
 class LocalOwnerReports {
   LocalOwnerReports({BriskersLocalDatabase? database}) : db = database ?? localDatabase;
   final BriskersLocalDatabase db;
 
   Future<int> revision() async => (await db.customSelect('SELECT total_changes() AS revision').getSingle()).read<int>('revision');
+
+  Future<void> setPaymentMatch(
+    String business,
+    ReportPaymentMatch match, {
+    required bool confirm,
+    required String ownerId,
+    required void Function() assertAuthorized,
+  }) async {
+    assertAuthorized();
+    await db.transaction(() async {
+      final snapshot = await load(business, isOwner: true);
+      final field = confirm
+          ? '_report_payment_match_candidate'
+          : '_report_confirmed_payment_match';
+      if (!snapshot.transactions.any((row) => row[field] == match)) {
+        throw StateError('The saved receipt or ledger entry changed. Refresh the report and review it again.');
+      }
+      await db.customStatement('''
+        CREATE TABLE IF NOT EXISTS owner_report_payment_matches_v1 (
+          business_id TEXT NOT NULL,
+          invoice_id TEXT NOT NULL,
+          receipt_id TEXT NOT NULL,
+          transaction_id TEXT NOT NULL,
+          payment_date TEXT NOT NULL,
+          receipt_cents INTEGER NOT NULL,
+          ledger_cents INTEGER NOT NULL,
+          owner_id TEXT NOT NULL,
+          confirmed_at TEXT NOT NULL,
+          PRIMARY KEY (business_id, invoice_id, receipt_id),
+          UNIQUE (business_id, transaction_id)
+        )
+      ''');
+      assertAuthorized();
+      if (confirm) {
+        // An active match cannot be a candidate. Remove only stale metadata
+        // for this receipt or ledger entry before saving the newly reviewed pair.
+        await db.customStatement('''
+          DELETE FROM owner_report_payment_matches_v1
+          WHERE business_id=? AND ((invoice_id=? AND receipt_id=?) OR transaction_id=?)
+        ''', [business, match.invoiceId, match.receiptId, match.transactionId]);
+        await db.customStatement('''
+          INSERT INTO owner_report_payment_matches_v1 (
+            business_id, invoice_id, receipt_id, transaction_id, payment_date,
+            receipt_cents, ledger_cents, owner_id, confirmed_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ''', [
+          business, match.invoiceId, match.receiptId, match.transactionId,
+          match.date, match.receiptCents, match.ledgerCents, ownerId,
+          DateTime.now().toUtc().toIso8601String(),
+        ]);
+      } else {
+        await db.customStatement('''
+          DELETE FROM owner_report_payment_matches_v1
+          WHERE business_id=? AND invoice_id=? AND receipt_id=? AND transaction_id=?
+        ''', [business, match.invoiceId, match.receiptId, match.transactionId]);
+      }
+      assertAuthorized();
+    });
+  }
 
   Future<OwnerReportData> load(String business, {required bool isOwner}) async {
     if (!isOwner || business.isEmpty) throw StateError('Owner access is required.');
@@ -185,10 +244,25 @@ class LocalOwnerReports {
       }
       final localNewOperations = {for(final batch in queued.values) for(final p in batch)
         if(p['replay_attempted']!=true && p['operation_id']!=null) p['operation_id'].toString()};
+      final confirmedMatches = <ReportPaymentMatch>{
+        if (names.contains('owner_report_payment_matches_v1'))
+          for (final row in await db.customSelect(
+            'SELECT * FROM owner_report_payment_matches_v1 WHERE business_id=?',
+            variables: [Variable(business)],
+          ).get())
+            (
+              invoiceId: row.read<String>('invoice_id'),
+              receiptId: row.read<String>('receipt_id'),
+              transactionId: row.read<String>('transaction_id'),
+              date: row.read<String>('payment_date'),
+              receiptCents: row.read<int>('receipt_cents'),
+              ledgerCents: row.read<int>('ledger_cents'),
+            ),
+      };
       final financial = OwnerReportPaymentMerge.combine(
         financial: ledger.where((r) => inScope(r) && r['locally_finalized_invoice_receipt'] != true).toList(),
         receipts: [for(final r in receipts) {...r, if(localNewOperations.contains(r['operation_id'])) '_report_new_local_receipt':true}],
-        invoices: invoices, aliases: invoiceAliases);
+        invoices: invoices, aliases: invoiceAliases, confirmedMatches: confirmedMatches);
       final receiptsByInvoice = <String, int>{};
       for (final r in receipts) {
         final rawId = r['invoice_id']?.toString();

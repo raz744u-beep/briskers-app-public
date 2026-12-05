@@ -166,6 +166,50 @@ void main() {
     expect(invoice.initialTab, 'payment');
     await tester.pumpWidget(const SizedBox());
   });
+  testWidgets('Owner confirms a receipt from the payment review at phone width', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(360, 820));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    const match = (
+      invoiceId: 'invoice', receiptId: 'receipt', transactionId: 'income',
+      date: '2026-11-19', receiptCents: 5001, ledgerCents: 5000,
+    );
+    final saved = fixture();
+    OwnerReportData snapshot(bool confirmed) => OwnerReportData(
+      business: 'shop', invoices: saved.invoices, jobs: [], labor: [], expenses: [],
+      transactions: [
+        ...saved.transactions,
+        if (!confirmed)
+          {
+            'id': 'held', 'document_id': 'invoice', 'amount': 50.01,
+            'direction': 'income', 'transaction_date': '2026-11-19',
+            '_report_payment_review': true,
+            '_report_payment_issue': 'missing_ledger_link',
+            '_report_payment_match_candidate': match,
+          },
+      ],
+    );
+    var confirmed = false;
+    await tester.pumpWidget(MaterialApp(home: OwnerReportTransactionsScreen(
+      businessId: 'shop', isOwner: true, data: snapshot(false),
+      period: ReportPeriod(DateTime(2026, 11, 1), DateTime(2026, 11, 30)),
+      initialBasis: ReportTransactionBasis.payments, initialReviewOnly: true,
+      reload: () async => snapshot(confirmed),
+      onSetPaymentMatch: (pair, confirm) async {
+        expect(pair, match);
+        confirmed = confirm;
+      },
+    )));
+    await tester.tap(find.text('#6380 · Jennifer'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining(r'Receipt $50.01. Ledger $50.00.'), findsOneWidget);
+    await tester.tap(find.text('Mark as same payment'));
+    await tester.pumpAndSettle();
+    expect(confirmed, isTrue);
+    expect(find.text('Income received'), findsOneWidget);
+    expect(find.text('1 payment needs review'), findsNothing);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
   testWidgets('overview has four configurable slots and preserves the installed dock', (tester) async {
     await open(tester);
     expect(find.byKey(const ValueKey('installed-dock')),findsOneWidget);

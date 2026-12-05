@@ -1,13 +1,14 @@
 import 'owner_report_models.dart';
 
-/// Read-only identity reconciliation for reporting. Never equate payments by
-/// amount, name, date or invoice number; never modify the financial ledger.
+/// Read-only reconciliation using saved identities or a previously confirmed
+/// Owner match. A suggested match by date is never applied on its own.
 class OwnerReportPaymentMerge {
   static List<ReportRow> combine({
     required List<ReportRow> financial,
     required List<ReportRow> receipts,
     required List<ReportRow> invoices,
     Map<String, String> aliases = const {},
+    Set<ReportPaymentMatch> confirmedMatches = const {},
   }) {
     String? document(ReportRow r) {
       final id = (r['invoice_id'] ?? r['document_id'])?.toString();
@@ -218,6 +219,52 @@ class OwnerReportPaymentMerge {
         });
       }
     }
+    // Compare both current records against the exact pair the Owner reviewed.
+    // Any changed amount/date or stronger payment evidence invalidates the
+    // old confirmation. Only the supplemental report copy is suppressed.
+    final proposals = <ReportRow, ReportPaymentMatch>{};
+    for (final receipt in supplemental) {
+      if (receipt['_report_payment_issue'] != 'missing_ledger_link') continue;
+      final invoiceId = document(receipt);
+      final receiptId = receipt['receipt_id']?.toString();
+      final date = reportDate(receipt['transaction_date']);
+      final receiptCents = reportCents(receipt['amount']);
+      if (invoiceId == null || !invoiceById.containsKey(invoiceId) ||
+          receiptId == null || receiptId.isEmpty || date == null ||
+          receiptCents == null || receiptCents <= 0) {
+        continue;
+      }
+      final sameDay = (financialByInvoice[invoiceId] ?? const <ReportRow>[])
+          .where((row) => reportDate(row['transaction_date']) == date)
+          .toList();
+      if (sameDay.length != 1) continue;
+      final ledger = sameDay.single;
+      final id = ledger['id']?.toString();
+      final ledgerCents = reportCents(ledger['amount']);
+      final hasReceiptId = ['invoice_payment_id', 'payment_id', 'source_receipt_id']
+          .any((key) => ledger[key]?.toString().trim().isNotEmpty == true);
+      if (id == null || id.isEmpty || financialById[id]?.length != 1 ||
+          ledgerCents == null || ledgerCents <= 0 ||
+          hasReceiptId || matched.containsKey(id) ||
+          supersededJournalRows.contains(ledger) ||
+          ledger['_report_payment_review'] == true ||
+          const {'pending', 'reversed', 'conflict'}.contains(ledger['sync_state'])) {
+        continue;
+      }
+      proposals[receipt] = (
+        invoiceId: invoiceId,
+        receiptId: receiptId,
+        transactionId: id,
+        date: date.toIso8601String().substring(0, 10),
+        receiptCents: receiptCents,
+        ledgerCents: ledgerCents,
+      );
+    }
+    final confirmedByLedger = <String, ReportPaymentMatch>{
+      for (final match in proposals.values)
+        if (confirmedMatches.contains(match)) match.transactionId: match,
+    };
+
     ReportRow decorate(ReportRow f, ReportRow receipt) {
       final id = document(receipt);
       final doc = invoiceById[id];
@@ -250,7 +297,10 @@ class OwnerReportPaymentMerge {
       if (supersededJournalRows.contains(row)) continue;
       final parts = matched[row['id'].toString()] ?? const <ReportRow>[];
       if (parts.isEmpty) {
-        result.add(row);
+        final confirmed = confirmedByLedger[row['id']?.toString()];
+        result.add(confirmed == null
+            ? row
+            : {...row, '_report_confirmed_payment_match': confirmed});
         continue;
       }
       final gross = reportCents(row['amount']);
@@ -294,6 +344,9 @@ class OwnerReportPaymentMerge {
       }
     }
     for (final r in supplemental) {
+      final candidate = proposals[r];
+      final confirmed = confirmedByLedger[candidate?.transactionId];
+      if (candidate != null && confirmed == candidate) continue;
       result.add(
         decorate({
           'id':
@@ -305,6 +358,8 @@ class OwnerReportPaymentMerge {
           'reporting_status': 'unverified',
           if (r['_report_payment_review'] == true)
             '_report_payment_review': true,
+          if (candidate != null && confirmed == null)
+            '_report_payment_match_candidate': candidate,
         }, r),
       );
     }

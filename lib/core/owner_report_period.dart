@@ -45,6 +45,10 @@ class ReportPeriodEntry {
   final int? gross, tax, retained;
   final int? amountDue, paid;
   final bool review;
+  ReportPaymentMatch? get paymentMatchCandidate =>
+      row['_report_payment_match_candidate'] as ReportPaymentMatch?;
+  ReportPaymentMatch? get confirmedPaymentMatch =>
+      row['_report_confirmed_payment_match'] as ReportPaymentMatch?;
   String? get paymentReviewReason {
     if (reportDate(row['transaction_date']) == null) return 'Payment date is missing.';
     switch (row['_report_payment_issue']) {

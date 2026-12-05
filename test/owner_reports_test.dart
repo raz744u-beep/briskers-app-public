@@ -321,4 +321,65 @@ void main() {
     expect(reopened.invoices.single.containsKey('_verified_closed_paid_cents'),isFalse);
   });
 
+  test('Owner report matches keep existing income once and can be undone', () async {
+    final db = BriskersLocalDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+    final reports = LocalOwnerReports(database: db);
+    final cache = LocalFinancialCache(database: db);
+    for (final (id, amount) in [('one', 3500), ('two', 1637.63)]) {
+      await db.customStatement(
+        "INSERT INTO local_documents(id,business_id,kind,total,document_date,status,document_number) "
+        "VALUES (?,'shop','invoice',?,'2026-11-03','closed',?)",
+        [id, amount, id],
+      );
+    }
+    final ledger = [
+      for (final (id, amount) in [('one', 3500), ('two', 1637.62)])
+        {
+          'id': 'ledger-$id', 'document_id': id, 'direction': 'income',
+          'amount': amount, 'transaction_date': '2026-11-03',
+        },
+    ];
+    final receipts = [
+      for (final (id, amount) in [('one', 3500), ('two', 1637.63)])
+        {
+          'receipt_id': 'receipt-$id', 'invoice_id': id, 'amount': amount,
+          'transaction_date': '2026-11-03', 'receipt_state': 'local_finalized',
+        },
+    ];
+    await cache.saveTransactions('shop', ledger);
+    await cache.saveInvoiceReceipts('shop', receipts);
+    Future<OwnerReportPeriod> payments() async => OwnerReportPeriod(
+      await reports.load('shop', isOwner: true), period,
+      ReportTransactionBasis.payments,
+    );
+    final before = await payments();
+    expect(before.verifiedIncome, 513762);
+    final matches = before.paymentsNeedingReview
+        .map((entry) => entry.paymentMatchCandidate!).toList();
+    expect(matches, hasLength(2));
+    Future<void> setMatch(ReportPaymentMatch match, {bool confirm = true}) =>
+        reports.setPaymentMatch(
+          'shop', match, confirm: confirm, ownerId: 'owner', assertAuthorized: () {},
+        );
+    for (final match in matches) {
+      await setMatch(match);
+    }
+    final confirmed = await payments();
+    expect(confirmed.paymentsNeedingReview, isEmpty);
+    expect(confirmed.verifiedIncome, 513762);
+    expect(confirmed.entries.map((entry) => entry.confirmedPaymentMatch), unorderedEquals(matches));
+    expect(await cache.loadTransactions('shop'), ledger);
+    expect(await cache.loadInvoiceReceipts('shop'), receipts);
+
+    final mismatch = matches.singleWhere((match) => match.receiptCents != match.ledgerCents);
+    await setMatch(mismatch, confirm: false);
+    expect((await payments()).paymentsNeedingReview.single.paymentMatchCandidate, mismatch);
+    await cache.saveTransactions('shop', [
+      for (final row in ledger)
+        if (row['id'] == 'ledger-two') {...row, 'amount': 1637.63} else row,
+    ]);
+    await expectLater(setMatch(mismatch), throwsStateError);
+  });
+
 }

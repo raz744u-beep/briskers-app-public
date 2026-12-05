@@ -6,6 +6,8 @@ import '../../widgets/briskers_dialog.dart';
 import '../jobs/job_document_screen.dart';
 import '../payroll/approved_tasks_ui.dart';
 
+enum _PaymentReviewAction { invoice, confirm, undo }
+
 class OwnerReportTransactionsScreen extends StatefulWidget {
   const OwnerReportTransactionsScreen({
     super.key,
@@ -18,6 +20,7 @@ class OwnerReportTransactionsScreen extends StatefulWidget {
     this.onPeriodChanged,
     this.reload,
     this.sharedBottomNavigationBar,
+    this.onSetPaymentMatch,
   });
   final String businessId;
   final bool isOwner;
@@ -28,6 +31,8 @@ class OwnerReportTransactionsScreen extends StatefulWidget {
   final Future<void> Function(ReportPeriod)? onPeriodChanged;
   final Future<OwnerReportData> Function()? reload;
   final Widget? sharedBottomNavigationBar;
+  final Future<void> Function(ReportPaymentMatch match, bool confirm)?
+      onSetPaymentMatch;
   @override
   State<OwnerReportTransactionsScreen> createState() =>
       _OwnerReportTransactionsScreenState();
@@ -40,6 +45,7 @@ class _OwnerReportTransactionsScreenState
   late ReportPeriod _period;
   late bool _reviewOnly;
   bool _loading = false;
+  bool _savingMatch = false;
   String? _error;
   static final _currency = NumberFormat.simpleCurrency(locale: 'en_US');
   String _money(int? n) =>
@@ -125,10 +131,15 @@ class _OwnerReportTransactionsScreenState
   }
 
   Future<void> _paymentReview(ReportPeriodEntry entry) async {
+    if (_savingMatch) return;
     final row = entry.row;
+    final confirmed = entry.confirmedPaymentMatch;
+    final candidate = entry.paymentMatchCandidate;
+    final match = confirmed ?? candidate;
+    final setMatch = widget.onSetPaymentMatch;
     final candidates = (row['_report_payment_candidates'] as List? ?? const [])
         .whereType<Map>().toList();
-    final openInvoice = await showDialog<bool>(
+    final action = await showDialog<_PaymentReviewAction>(
       context: context,
       builder: (context) => BriskersDialog(
         title: 'Payment review',
@@ -150,10 +161,15 @@ class _OwnerReportTransactionsScreenState
                 if (row['_report_payment_method'] case final String method) method,
               ].join(' · ')),
               const SizedBox(height: 12),
-              Text(entry.paymentReviewReason!),
-              const SizedBox(height: 8),
-              const Text('Held out of the verified subtotal while it needs review.'),
-              if (row['_report_receipt_id'] case final String receipt) ...[
+              if (confirmed == null) ...[
+                Text(entry.paymentReviewReason!),
+                const SizedBox(height: 8),
+                Text(row['_report_payment_issue'] == 'missing_ledger_link' && candidate != null
+                    ? 'This receipt is held out of the verified subtotal. The saved ledger entry is already counted.'
+                    : 'This receipt is held out of the verified subtotal while it needs review.'),
+              ] else
+                const Text('Matched to the saved ledger entry for this report.'),
+              if ((match?.receiptId ?? row['_report_receipt_id']) case final String receipt) ...[
                 const SizedBox(height: 8),
                 SelectableText('Receipt reference $receipt'),
               ],
@@ -179,6 +195,15 @@ class _OwnerReportTransactionsScreenState
                 const SizedBox(height: 8),
                 const Text('The linked invoice is unavailable in saved records.'),
               ],
+              if (match != null) ...[
+                const SizedBox(height: 12),
+                Text(
+                  match.receiptCents == match.ledgerCents
+                      ? 'The report counts the existing ledger entry once.'
+                      : 'Receipt ${_money(match.receiptCents)}. Ledger ${_money(match.ledgerCents)}. '
+                        'The report keeps the ledger entry as its source.',
+                ),
+              ],
             ],
           ),
         ),
@@ -191,13 +216,50 @@ class _OwnerReportTransactionsScreenState
           if (entry.invoice != null)
             FilledButton(
               style: BriskersDialog.confirmStyle(),
-              onPressed: () => Navigator.pop(context, true),
+              onPressed: () => Navigator.pop(context, _PaymentReviewAction.invoice),
               child: const Text('View invoice payments'),
+            ),
+          if (match != null && setMatch != null)
+            OutlinedButton(
+              onPressed: () => Navigator.pop(context, confirmed == null
+                  ? _PaymentReviewAction.confirm : _PaymentReviewAction.undo),
+              child: Text(confirmed == null ? 'Mark as same payment' : 'Undo payment match'),
             ),
         ],
       ),
     );
-    if (mounted && openInvoice == true) await _invoice(entry, showPayment: true);
+    if (!mounted || action == null) return;
+    if (action == _PaymentReviewAction.invoice) {
+      await _invoice(entry, showPayment: true);
+      return;
+    }
+    if (match == null || setMatch == null) return;
+    setState(() { _savingMatch = true; _error = null; });
+    final confirm = action == _PaymentReviewAction.confirm;
+    try {
+      await setMatch(match, confirm);
+      if (mounted) {
+        await _refresh();
+        if (mounted) {
+          if (confirm && _reviewOnly && OwnerReportPeriod(
+            _data, _period, ReportTransactionBasis.payments,
+          ).paymentsNeedingReview.isEmpty) {
+            setState(() => _reviewOnly = false);
+          }
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(confirm
+                ? 'Payment match saved on this device.'
+                : 'Payment match removed.'),
+          ));
+        }
+      }
+    } on StateError catch (error) {
+      if (mounted) setState(() => _error = error.message.toString());
+    } catch (_) {
+      if (mounted) setState(() => _error = 'The payment match could not be saved.');
+    } finally {
+      if (mounted) setState(() => _savingMatch = false);
+    }
   }
 
   Widget _registerRow(
@@ -463,7 +525,8 @@ class _OwnerReportTransactionsScreenState
                 itemCount: entries.length,
                 itemBuilder: (context, index) {
                   final entry = entries[index];
-                  final status = entry.paid == null || entry.amountDue == null ? 'Needs review'
+                  final status = entry.confirmedPaymentMatch != null ? 'Matched'
+                    : entry.paid == null || entry.amountDue == null ? 'Needs review'
                     : entry.amountDue == 0 ? 'Paid' : entry.paid! > 0 ? 'Partly paid' : 'Open';
                   final row = _registerRow([
                     entry.date == null ? 'Date missing' : DateFormat('MMM d, yyyy').format(entry.date!),
@@ -471,7 +534,7 @@ class _OwnerReportTransactionsScreenState
                     status, _money(entry.gross), _money(entry.paid),
                     entry.invoice == null ? '—' : _money(entry.amountDue),
                   ], alternate: index.isOdd,
-                    onTap: payments && entry.paymentReviewReason != null
+                    onTap: payments && (entry.paymentReviewReason != null || entry.confirmedPaymentMatch != null)
                         ? () => _paymentReview(entry)
                         : entry.invoice == null
                         ? null

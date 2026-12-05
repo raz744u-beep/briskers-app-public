@@ -6,6 +6,15 @@ part 'owner_report_period.dart';
 
 typedef ReportRow = Map<String, dynamic>;
 
+typedef ReportPaymentMatch = ({
+  String invoiceId,
+  String receiptId,
+  String transactionId,
+  String date,
+  int receiptCents,
+  int ledgerCents,
+});
+
 enum OwnerReportMetric {
   income('Income Received', 'Money received in the selected period.'),
   expenses('Total Expenses', 'Recorded expenses in the selected period.'),
