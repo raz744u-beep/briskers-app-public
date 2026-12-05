@@ -46,6 +46,8 @@ class ApprovedTaskDetails extends StatefulWidget {
 }
 
 class _ApprovedTaskDetailsState extends State<ApprovedTaskDetails> {
+  static const double _recordLinkFontSize = 16;
+
   late Map<String, dynamic> task = widget.initialTask;
   late List<Map<String, dynamic>> allocations = widget.allocations;
   bool busy = false;
@@ -75,15 +77,14 @@ class _ApprovedTaskDetailsState extends State<ApprovedTaskDetails> {
   Widget _recordLink(
     Key key,
     String label,
-    VoidCallback? onTap, {
-    required double fontSize,
-  }) {
+    VoidCallback? onTap,
+  ) {
     final text = Text(
       label,
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
       style: TextStyle(
-        fontSize: fontSize,
+        fontSize: _recordLinkFontSize,
         fontWeight: FontWeight.w800,
         color: onTap == null ? null : taskNavy,
         decoration: onTap == null ? null : TextDecoration.underline,
@@ -271,7 +272,6 @@ class _ApprovedTaskDetailsState extends State<ApprovedTaskDetails> {
                               const ValueKey('task-summary-job-link'),
                               jobLabel,
                               widget.onJob,
-                              fontSize: 19,
                             ),
                           ),
                           if (task['job_status'] != null) ...[
@@ -323,7 +323,6 @@ class _ApprovedTaskDetailsState extends State<ApprovedTaskDetails> {
                                   const ValueKey('task-summary-customer-link'),
                                   customerName,
                                   widget.onCustomer,
-                                  fontSize: 16,
                                 ),
                               ),
                             ),
@@ -365,7 +364,7 @@ class _ApprovedTaskDetailsState extends State<ApprovedTaskDetails> {
                           ? 'Invoice #${task['invoice_number']}'
                           : 'Invoice',
                       style: const TextStyle(
-                        fontSize: 16,
+                        fontSize: _recordLinkFontSize,
                         fontWeight: FontWeight.w800,
                         decoration: TextDecoration.underline,
                       ),

@@ -101,6 +101,13 @@ void main() {
       final customerLink = find.byKey(
         const ValueKey('task-summary-customer-link'),
       );
+      for (final label in [
+        find.descendant(of: jobLink, matching: find.byType(Text)),
+        find.descendant(of: customerLink, matching: find.byType(Text)),
+        find.text('Invoice #6376'),
+      ]) {
+        expect(t.widget<Text>(label).style!.fontSize, 16);
+      }
       final jobStatus = find.byKey(const ValueKey('task-summary-job-status'));
       final vehicle = find.text('2016 Mercedes C300');
       expect(
