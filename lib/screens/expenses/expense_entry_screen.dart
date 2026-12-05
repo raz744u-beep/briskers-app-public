@@ -1745,27 +1745,30 @@ class _ExpenseEntryScreenState extends State<ExpenseEntryScreen>
           ? null
           : SafeArea(
               top: false,
-              minimum: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-              child: FilledButton.icon(
-                style: FilledButton.styleFrom(
-                  backgroundColor: BriskersColors.expenses,
-                  foregroundColor: Colors.white,
-                  minimumSize: const Size.fromHeight(52),
+              minimum: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+              child: Padding(
+                padding: const EdgeInsets.only(bottom: 16),
+                child: FilledButton.icon(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: BriskersColors.expenses,
+                    foregroundColor: Colors.white,
+                    minimumSize: const Size.fromHeight(52),
+                  ),
+                  onPressed:
+                      _saving ||
+                          _optionsLoading ||
+                          _accounts.isEmpty ||
+                          _categories.isEmpty
+                      ? null
+                      : _save,
+                  icon: _saving
+                      ? const SizedBox.square(
+                          dimension: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.save_outlined),
+                  label: Text(_saving ? tr('saving') : tr('saveTransaction')),
                 ),
-                onPressed:
-                    _saving ||
-                        _optionsLoading ||
-                        _accounts.isEmpty ||
-                        _categories.isEmpty
-                    ? null
-                    : _save,
-                icon: _saving
-                    ? const SizedBox.square(
-                        dimension: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(Icons.save_outlined),
-                label: Text(_saving ? tr('saving') : tr('saveTransaction')),
               ),
             ),
       body: _loading

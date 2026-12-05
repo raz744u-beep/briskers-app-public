@@ -30,7 +30,7 @@ Color taskPriorityColor(String priority) => switch (priority) {
   _ => taskGreen,
 };
 
-/// Used only by the four Owner-approved Tasks surfaces.
+/// Shared branded header for approved screens.
 class ApprovedTasksHeader extends StatelessWidget
     implements PreferredSizeWidget {
   const ApprovedTasksHeader({
@@ -42,6 +42,7 @@ class ApprovedTasksHeader extends StatelessWidget
     this.actions,
     this.showBackButton = true,
     this.titleFontSize,
+    this.titleMaxLines = 1,
   });
   final String title;
   final String? subtitle;
@@ -49,6 +50,7 @@ class ApprovedTasksHeader extends StatelessWidget
   final List<Widget>? actions;
   final bool showBackButton;
   final double? titleFontSize;
+  final int titleMaxLines;
   @override
   Size get preferredSize => const Size.fromHeight(82);
   @override
@@ -135,6 +137,7 @@ class ApprovedTasksHeader extends StatelessWidget
                               : 20),
                         fontWeight: FontWeight.w800,
                       ),
+                      maxLines: titleMaxLines,
                     ),
                     if (subtitle != null)
                       _label(
@@ -156,10 +159,15 @@ class ApprovedTasksHeader extends StatelessWidget
     ),
   );
 
-  Widget _label(String value, VoidCallback? onTap, TextStyle style) {
+  Widget _label(
+    String value,
+    VoidCallback? onTap,
+    TextStyle style, {
+    int maxLines = 1,
+  }) {
     final label = Text(
       value,
-      maxLines: 1,
+      maxLines: maxLines,
       overflow: TextOverflow.ellipsis,
       style: style.copyWith(
         color: Colors.white,

@@ -54,6 +54,13 @@ void main() {
     'vendor fee follows the payment account and saves the invoice expense total offline',
     (tester) async {
       final cache = await _prepareForm(tester);
+      final navigationInset = FakeViewPadding(
+        bottom: 48 * tester.view.devicePixelRatio,
+      );
+      tester.view.viewPadding = navigationInset;
+      tester.view.padding = navigationInset;
+      addTearDown(tester.view.resetPadding);
+      addTearDown(tester.view.resetViewPadding);
       await _openForm(
         tester,
         const ExpenseEntryScreen(
@@ -63,6 +70,8 @@ void main() {
         ),
       );
       await _waitFor(tester, find.text('Shop checking'));
+      final save = find.widgetWithText(FilledButton, 'Save transaction');
+      expect(tester.getBottomLeft(save).dy, closeTo(820 - 48 - 16, 0.5));
       await tester.enterText(
         find.widgetWithText(TextField, 'Amount'),
         '616.56',
@@ -105,7 +114,7 @@ void main() {
       await tester.tap(fee);
       await tester.pumpAndSettle();
       expect(find.text('Fee \$18.50 • Total \$635.06'), findsOneWidget);
-      await tester.tap(find.text('Save transaction'));
+      await tester.tap(save);
       await _waitFor(tester, find.text('Open expense'));
       final ledger = await tester.runAsync(
         () => cache.loadTransactions('shop'),

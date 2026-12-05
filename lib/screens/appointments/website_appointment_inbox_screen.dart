@@ -12,6 +12,7 @@ import '../../services/website_appointment_alerts.dart';
 import '../../services/website_appointment_inbox.dart';
 import '../../services/offline_document_draft_service.dart';
 import '../../services/website_request_save.dart';
+import '../payroll/approved_tasks_ui.dart';
 import 'appointment_manage_screen.dart';
 import 'website_request_customer_dialog.dart';
 
@@ -223,7 +224,8 @@ class _WebsiteAppointmentInboxScreenState
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
     final pendingRequests = _requests.where(
       (request) => !_booked.contains(request.bookingOperationId),
     );
@@ -235,61 +237,89 @@ class _WebsiteAppointmentInboxScreenState
       ?focused,
       ...pendingRequests.where((request) => request.id != focused?.id),
     ];
-    return Scaffold(
-      appBar: AppBar(
-        backgroundColor: const Color(0xFF174B92),
-        foregroundColor: Colors.white,
-        systemOverlayStyle: SystemUiOverlayStyle.light,
-        flexibleSpace: const DecoratedBox(
-          decoration: BoxDecoration(gradient: BriskersColors.blueHeader),
-          child: SizedBox.expand(),
+    return Theme(
+      data: theme.copyWith(
+        colorScheme: colors.copyWith(
+          primary: BriskersColors.appointments,
+          onPrimary: Colors.white,
         ),
-        title: Text(tr('websiteRequests')),
-        actions: [
-          if (_enabled)
-            IconButton(
-              tooltip: MaterialLocalizations.of(context)
-                  .refreshIndicatorSemanticLabel,
-              onPressed: _busy ? null : () => _load(),
-              icon: const Icon(Icons.refresh),
-            ),
-        ],
       ),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
-        children: [
-          SwitchListTile(
-            tileColor: colors.primaryContainer,
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-            title: Text(tr('receiveWebsiteRequests')),
-            subtitle: Text(tr('receiveWebsiteRequestsDescription')),
-            value: _enabled,
-            onChanged: _busy ? null : (enabled) => _load(enable: enabled),
+      child: AnnotatedRegion<SystemUiOverlayStyle>(
+        value: SystemUiOverlayStyle.light,
+        child: Scaffold(
+          backgroundColor: taskCanvas,
+          appBar: ApprovedTasksHeader(
+            title: tr('websiteRequests'),
+            titleFontSize: 17,
+            titleMaxLines: 2,
+            actions: [
+              if (_enabled)
+                IconButton(
+                  color: Colors.white,
+                  tooltip: MaterialLocalizations.of(context)
+                      .refreshIndicatorSemanticLabel,
+                  onPressed: _busy ? null : () => _load(),
+                  icon: const Icon(Icons.refresh),
+                ),
+            ],
           ),
-          if (_alertsAvailable)
-            SwitchListTile(
-              title: Text(tr('websiteAppointmentAlerts')),
-              value: _alertsEnabled,
-              onChanged: _busy ? null : _setAlerts,
-            )
-          else if (_enabled && !_busy && !_checkingAlerts &&
-              WebsiteAppointmentAlerts.supportedPlatform)
-            ListTile(
-              leading: Icon(Icons.notifications_off_outlined, color: colors.error),
-              title: Text(tr('websiteAlertsStartupFailed')),
-              subtitle: Text(WebsiteAppointmentAlerts.startupFailureCode ??
-                  tr('websiteAlertsUnavailable')),
-              trailing: TextButton(
-                onPressed: _loadAlertStatus,
-                child: Text(tr('websiteAlertsRetry')),
-              ),
+          body: SafeArea(
+            top: false,
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+              children: [
+                Material(
+                  color: BriskersColors.appointments.withValues(alpha: 0.09),
+                  borderRadius: BorderRadius.circular(12),
+                  clipBehavior: Clip.antiAlias,
+                  child: SwitchListTile(
+                    title: Text(tr('receiveWebsiteRequests')),
+                    subtitle: Text(tr('receiveWebsiteRequestsDescription')),
+                    value: _enabled,
+                    onChanged: _busy
+                        ? null
+                        : (enabled) => _load(enable: enabled),
+                  ),
+                ),
+                if (_alertsAvailable)
+                  SwitchListTile(
+                    title: Text(tr('websiteAppointmentAlerts')),
+                    value: _alertsEnabled,
+                    onChanged: _busy ? null : _setAlerts,
+                  )
+                else if (_enabled &&
+                    !_busy &&
+                    !_checkingAlerts &&
+                    WebsiteAppointmentAlerts.supportedPlatform)
+                  ListTile(
+                    leading: Icon(
+                      Icons.notifications_off_outlined,
+                      color: colors.error,
+                    ),
+                    title: Text(tr('websiteAlertsStartupFailed')),
+                    subtitle: Text(
+                      WebsiteAppointmentAlerts.startupFailureCode ??
+                          tr('websiteAlertsUnavailable'),
+                    ),
+                    trailing: TextButton(
+                      onPressed: _loadAlertStatus,
+                      child: Text(tr('websiteAlertsRetry')),
+                    ),
+                  ),
+                if (_busy) const LinearProgressIndicator(),
+                if (_errorKey case final key?) ListTile(title: Text(tr(key))),
+                if (_enabled &&
+                    !_busy &&
+                    visibleRequests.isEmpty &&
+                    _errorKey == null)
+                  ListTile(title: Text(tr('noWebsiteRequests'))),
+                if (visibleRequests.isNotEmpty) const SizedBox(height: 10),
+                for (final request in visibleRequests)
+                  _requestCard(context, request),
+              ],
             ),
-          if (_busy) const LinearProgressIndicator(),
-          if (_errorKey case final key?) ListTile(title: Text(tr(key))),
-          if (_enabled && !_busy && visibleRequests.isEmpty && _errorKey == null)
-            ListTile(title: Text(tr('noWebsiteRequests'))),
-          for (final request in visibleRequests) _requestCard(context, request),
-        ],
+          ),
+        ),
       ),
     );
   }
@@ -297,70 +327,117 @@ class _WebsiteAppointmentInboxScreenState
   Widget _requestCard(BuildContext context, WebsiteAppointmentRequest request) {
     final colors = Theme.of(context).colorScheme;
     final operationId = request.bookingOperationId;
-    return Card(
+    final accent = request.isEstimate
+        ? BriskersColors.estimates
+        : BriskersColors.appointments;
+    final icon = request.isEstimate
+        ? Icons.description_outlined
+        : Icons.event_available_outlined;
+    return ApprovedTaskCardSurface(
       key: ValueKey(request.id),
-      margin: const EdgeInsets.only(top: 12),
-      color: colors.surface,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          ExpansionTile(
-            initiallyExpanded: widget.requestId == request.id,
-            key: ValueKey(request.id),
-            title: Text(
-              request.name.isEmpty ? tr('websiteRequest') : request.name,
-              style: const TextStyle(fontWeight: FontWeight.w700),
-            ),
-            subtitle: Text(
-              [
-                request.vehicle,
-                DateFormat.yMMMd(BriskersLanguageController.instance.code)
-                    .add_jm()
-                    .format(request.receivedAt.toLocal()),
-              ].where((value) => value.isNotEmpty).join(' · '),
-            ),
-            children: [
-              if (request.needsReview)
-                ListTile(
-                  leading: const Icon(Icons.info_outline),
-                  title: Text(tr('websiteRequestNeedsReview')),
+      borderColor: accent,
+      child: Material(
+        type: MaterialType.transparency,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            ExpansionTile(
+              initiallyExpanded: widget.requestId == request.id,
+              shape: const Border(),
+              collapsedShape: const Border(),
+              iconColor: accent,
+              collapsedIconColor: accent,
+              tilePadding: const EdgeInsets.symmetric(horizontal: 14),
+              childrenPadding: const EdgeInsets.fromLTRB(14, 2, 14, 4),
+              expandedCrossAxisAlignment: CrossAxisAlignment.start,
+              leading: Icon(icon, color: accent),
+              title: Text(
+                request.name.isEmpty ? tr('websiteRequest') : request.name,
+                style: const TextStyle(
+                  color: taskNavy,
+                  fontWeight: FontWeight.w700,
                 ),
-              for (final (label, value) in [
-                ('websiteRequestPhone', request.phone),
-                ('websiteRequestEmail', request.email),
-                ('websiteRequestPreferredTime', request.preference),
-                ('websiteRequestService', request.serviceNeeded),
-              ])
-                if (value.isNotEmpty)
-                  ListTile(
-                    title: Text(tr(label)),
-                    subtitle: SelectableText(value),
-                  ),
-              ListTile(
-                leading: const Icon(Icons.delete_outline, color: BriskersColors.destructive),
-                title: const Text('Remove request'),
-                onTap: _busy ? null : () => _remove(request),
               ),
-            ],
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-            child: operationId == null
-                    ? Text(
-                        tr('websiteRequestActionUnavailable'),
-                        style: TextStyle(color: colors.error),
-                      )
-                    : FilledButton.icon(
-                        onPressed: _busy ? null : () => _book(request),
-                        icon: Icon(request.isEstimate
-                            ? Icons.description_outlined
-                            : Icons.event_available_outlined),
-                        label: Text(request.isEstimate
-                            ? 'Save draft estimate'
-                            : tr('bookWebsiteRequest')),
+              subtitle: Text(
+                [
+                  request.vehicle,
+                  DateFormat.yMMMd(BriskersLanguageController.instance.code)
+                      .add_jm()
+                      .format(request.receivedAt.toLocal()),
+                ].where((value) => value.isNotEmpty).join(' · '),
+                style: const TextStyle(color: BriskersColors.secondaryText),
+              ),
+              children: [
+                if (request.needsReview)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: Text(
+                      tr('websiteRequestNeedsReview'),
+                      style: const TextStyle(color: taskAmber),
+                    ),
+                  ),
+                for (final (label, value) in [
+                  ('websiteRequestPhone', request.phone),
+                  ('websiteRequestEmail', request.email),
+                  ('websiteRequestPreferredTime', request.preference),
+                  ('websiteRequestService', request.serviceNeeded),
+                ])
+                  if (value.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            tr(label),
+                            style: const TextStyle(
+                              color: BriskersColors.text,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          SelectableText(
+                            value,
+                            style: const TextStyle(
+                              color: BriskersColors.secondaryText,
+                            ),
+                          ),
+                        ],
                       ),
-          ),
-        ],
+                    ),
+                TextButton.icon(
+                  style: TextButton.styleFrom(
+                    foregroundColor: BriskersColors.destructive,
+                  ),
+                  onPressed: _busy ? null : () => _remove(request),
+                  icon: const Icon(Icons.delete_outline),
+                  label: const Text('Remove request'),
+                ),
+              ],
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 0, 14, 16),
+              child: operationId == null
+                  ? Text(
+                      tr('websiteRequestActionUnavailable'),
+                      style: TextStyle(color: colors.error),
+                    )
+                  : FilledButton.icon(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: accent,
+                        foregroundColor: Colors.white,
+                        minimumSize: const Size.fromHeight(44),
+                      ),
+                      onPressed: _busy ? null : () => _book(request),
+                      icon: Icon(icon),
+                      label: Text(
+                        request.isEstimate
+                            ? 'Save draft estimate'
+                            : tr('bookWebsiteRequest'),
+                      ),
+                    ),
+            ),
+          ],
+        ),
       ),
     );
   }

@@ -9,6 +9,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:briskers_app/local/local_database_provider.dart';
 import 'package:briskers_app/screens/appointments/website_appointment_inbox_screen.dart';
+import 'package:briskers_app/screens/payroll/approved_tasks_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -42,7 +43,14 @@ void main() {
   testWidgets(
     'removing a request opened from the banner leaves the others visible',
     (tester) async {
-      await tester.binding.setSurfaceSize(const Size(390, 820));
+      await tester.binding.setSurfaceSize(const Size(360, 800));
+      final navigationInset = FakeViewPadding(
+        bottom: 48 * tester.view.devicePixelRatio,
+      );
+      tester.view.viewPadding = navigationInset;
+      tester.view.padding = navigationInset;
+      addTearDown(tester.view.resetPadding);
+      addTearDown(tester.view.resetViewPadding);
       final db = BriskersLocalDatabase(NativeDatabase.memory());
       debugUseLocalDatabase(db);
       try {
@@ -53,8 +61,22 @@ void main() {
         WebsiteAppointmentRequest request(String id, String name) =>
             WebsiteAppointmentRequest.fromRow({
               'gmail_message_id': id,
+              'booking_operation_id': id,
               'received_at': '2026-12-01T15:00:00Z',
-              'request': {'name': name},
+              'request': {
+                'name': name,
+                'vehicleYear': '2021',
+                'vehicleMake': 'BMW',
+                'vehicleModel': 'X5',
+                'phone': '5045550100',
+                'email': 'customer@example.com',
+                'requestedDate': '2026-12-07',
+                'requestedTime': '08:30',
+                'serviceNeeded': List.filled(
+                  6,
+                  'Check the coolant leak and inspect the cooling system.',
+                ).join(' '),
+              },
             });
         final inbox = _TestInbox([
           request('other', 'Remaining customer'),
@@ -76,7 +98,13 @@ void main() {
           await Future<void>.delayed(const Duration(milliseconds: 150));
         });
         await tester.pumpAndSettle();
+        expect(find.byType(ApprovedTasksHeader), findsOneWidget);
         expect(find.text('Banner customer'), findsOneWidget);
+        final book = find.widgetWithText(FilledButton, 'Book appointment').first;
+        await tester.ensureVisible(book);
+        await tester.pumpAndSettle();
+        expect(tester.getBottomLeft(book).dy, lessThanOrEqualTo(740));
+        expect(book.hitTestable(), findsOneWidget);
         expect(find.text('Remaining customer'), findsOneWidget);
         await tester.ensureVisible(find.text('Remove request').first);
         await tester.tap(find.text('Remove request').first);
