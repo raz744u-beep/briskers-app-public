@@ -2478,10 +2478,17 @@ class _ExpensesScreenState extends State<ExpensesScreen>
                     const SizedBox(height: 10),
                     Card(
                       margin: EdgeInsets.zero,
-                      child: ExpansionTile(
-                        leading: const Icon(
-                          Icons.event_repeat_outlined,
-                          color: BriskersColors.expenses,
+                      color: Theme.of(context).colorScheme.surface,
+                      child: ListTile(
+                        leading: CircleAvatar(
+                          radius: 18,
+                          backgroundColor: (accent ?? BriskersColors.expenses)
+                              .withValues(alpha: 0.10),
+                          child: Icon(
+                            Icons.event_repeat_outlined,
+                            size: 20,
+                            color: accent ?? BriskersColors.expenses,
+                          ),
                         ),
                         title: Text(
                           tr('recurringTransactions'),
@@ -2489,39 +2496,19 @@ class _ExpensesScreenState extends State<ExpensesScreen>
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(fontWeight: FontWeight.w700),
                         ),
-                        childrenPadding: const EdgeInsets.fromLTRB(
-                          16,
-                          0,
-                          16,
-                          12,
-                        ),
-                        children: [
-                          const Align(
-                            alignment: Alignment.centerLeft,
-                            child: Text(
-                              'View and edit only transactions set to repeat.',
+                        subtitle: const Text('Manage schedules and view history'),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () async {
+                          await Navigator.push<void>(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => _owner
+                                  ? OfflineRecurringScreen(businessId: widget.businessId)
+                                  : RecurringTransactionsScreen(businessId: widget.businessId),
                             ),
-                          ),
-                          const SizedBox(height: 8),
-                          SizedBox(
-                            width: double.infinity,
-                            child: OutlinedButton.icon(
-                              onPressed: () async {
-                                await Navigator.push<void>(
-                                  context,
-                                  MaterialPageRoute(
-                                    builder: (_) => _owner
-                                        ? OfflineRecurringScreen(businessId: widget.businessId)
-                                        : RecurringTransactionsScreen(businessId: widget.businessId),
-                                  ),
-                                );
-                                await _load();
-                              },
-                              icon: const Icon(Icons.open_in_new),
-                              label: Text(tr('recurringTransactions')),
-                            ),
-                          ),
-                        ],
+                          );
+                          if (mounted) await _load();
+                        },
                       ),
                     ),
                   ],

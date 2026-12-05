@@ -3,6 +3,7 @@ import 'package:briskers_app/local/briskers_local_database.dart'
     show BriskersLocalDatabase;
 import 'package:briskers_app/local/local_database_provider.dart';
 import 'package:briskers_app/screens/expenses_screen.dart';
+import 'package:briskers_app/screens/settings/offline_recurring_screen.dart';
 import 'package:briskers_app/services/expenses_period_totals.dart';
 import 'package:briskers_app/services/local_financial_cache.dart';
 import 'package:briskers_app/services/local_financial_totals_journal.dart';
@@ -67,6 +68,23 @@ void main() {
     }
     expect(find.text(r'$321.25'), findsOneWidget);
     expect(coverage, findsOneWidget);
+    final recurring = find.widgetWithText(ListTile, 'Recurring transactions');
+    await tester.scrollUntilVisible(
+      recurring,
+      140,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(recurring);
+    await tester.pumpAndSettle();
+    expect(find.byType(OfflineRecurringScreen), findsOneWidget);
+    await tester.tap(find.byTooltip('Recurring actions'));
+    await tester.pumpAndSettle();
+    expect(find.text('Create due expenses'), findsOneWidget);
+    final offlineDownload = find.ancestor(
+      of: find.text('Download schedules · Online'),
+      matching: find.byWidgetPredicate((widget) => widget is PopupMenuItem),
+    );
+    expect(tester.widget<PopupMenuItem>(offlineDownload).enabled, isFalse);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });

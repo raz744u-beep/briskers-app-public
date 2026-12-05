@@ -297,6 +297,23 @@ void main() {
     expect(await repo.generateThrough('2026-12-01'), 0);
   });
 
+  test('stopping keeps existing expenses and the current schedule date', () async {
+    await repo.saveRule(rule(next: '2026-12-02'));
+    expect(await repo.generateThrough('2026-12-02'), 1);
+    final saved = (await repo.rules()).single;
+    final history = await repo.occurrences();
+
+    await repo.stopRule(saved['id'] as String);
+    final stopped = (await repo.rules()).single;
+    expect(stopped['is_repeating'], isFalse);
+    expect(stopped['next_date'], saved['next_date']);
+    expect(await repo.generateThrough('2026-12-31'), 0);
+    expect(await repo.occurrences(), history);
+
+    await repo.stopRule(saved['id'] as String);
+    expect((await repo.rules()).single['_revision'], stopped['_revision']);
+  });
+
   test('calendar arithmetic matches server clamping, leap years, and intervals', () {
     expect(OfflineRecurringRepository.nextDate('2026-01-31', 'monthly', 1), '2026-02-28');
     expect(OfflineRecurringRepository.nextDate('2026-02-28', 'monthly', 1), '2026-03-28');

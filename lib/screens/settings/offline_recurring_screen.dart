@@ -6,6 +6,7 @@ import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
+import '../../core/briskers_colors.dart';
 import '../../core/connection_mode.dart';
 import '../../core/supabase_config.dart';
 import '../../local/local_database_provider.dart';
@@ -19,6 +20,10 @@ import '../../services/recurring_recovery_service.dart';
 import '../../services/recurring_rpc_transport.dart';
 import '../../services/recurring_sync_service.dart';
 import '../expenses/expense_detail_screen.dart';
+import '../payroll/approved_tasks_ui.dart';
+import 'recurring_schedule_card.dart';
+
+enum _RecurringAction { refresh, createDue, download, sync }
 
 class OfflineRecurringScreen extends StatefulWidget {
   const OfflineRecurringScreen({super.key, required this.businessId, this.transactionId});
@@ -201,58 +206,193 @@ class _OfflineRecurringScreenState extends State<OfflineRecurringScreen> {
     }
   }
 
+  Future<void> _openOccurrence(RecurringRow row) async {
+    if (_busy || !_authorized()) return;
+    if (row['_state'] == 'conflict') {
+      await _resolve(row, false);
+      return;
+    }
+    final id = row['id'] as String;
+    final detail = await LocalFinancialCache().loadTransactionDetail(
+      widget.businessId,
+      id,
+    );
+    if (!mounted || !_authorized()) return;
+    await Navigator.push<void>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => ExpenseDetailScreen(
+          businessId: widget.businessId,
+          transactionId: id,
+          cachedDetail: detail,
+          allowRecurring: false,
+        ),
+      ),
+    );
+    if (mounted) await _run(_openSaved);
+  }
+
+  Future<void> _selectAction(_RecurringAction action) async {
+    final offline = BriskersConnectionModeController.instance.forceOffline;
+    switch (action) {
+      case _RecurringAction.refresh:
+        await _run(_openSaved);
+      case _RecurringAction.createDue:
+        await _run(_generate);
+      case _RecurringAction.download:
+        if (!offline) await _run(_download);
+      case _RecurringAction.sync:
+        if (!offline) await _run(_sync);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    final offline = BriskersConnectionModeController.instance.forceOffline;
+    final connection = BriskersConnectionModeController.instance;
+    final expenseAccent =
+        BriskersPageAccent.of(context) ?? BriskersColors.expenses;
+    final authorized = _authorized();
+    final canEdit = authorized && !_busy;
+    final byRule = <String, List<RecurringRow>>{};
+    final ruleIds = {for (final rule in _rules) rule['id'] as String};
+    final unlinked = <RecurringRow>[];
+    if (authorized) {
+      final newestFirst = [..._occurrences]
+        ..sort((a, b) {
+          final byDate = (b['date'] as String).compareTo(a['date'] as String);
+          return byDate == 0
+              ? (a['id'] as String).compareTo(b['id'] as String)
+              : byDate;
+        });
+      for (final occurrence in newestFirst) {
+        final ruleId = occurrence['recurring_rule_id'];
+        if (ruleId is String && ruleIds.contains(ruleId)) {
+          (byRule[ruleId] ??= []).add(occurrence);
+        } else {
+          unlinked.add(occurrence);
+        }
+      }
+    }
     return Scaffold(
-    appBar: AppBar(title: const Text('Recurring transactions')),
-    body: SafeArea(top: false, child: ListView(padding: const EdgeInsets.all(16), children: [
-      Wrap(spacing: 8, runSpacing: 8, children: [
-        FilledButton(onPressed: _busy ? null : () => _run(_openSaved), child: const Text('Open saved schedules')),
-        OutlinedButton(onPressed: _busy || offline ? null : () => _run(_download), child: const Text('Download existing')),
-        OutlinedButton(onPressed: _busy ? null : () => _run(_generate), child: const Text('Create due expenses')),
-        OutlinedButton(onPressed: _busy || offline ? null : () => _run(_sync), child: const Text('Sync recurring only')),
-      ]),
-      const Padding(padding: EdgeInsets.symmetric(vertical: 12), child: Text(
-        'Download uses internet without enabling general sync. Schedule changes and due expenses save locally.')),
-      if (_busy) const LinearProgressIndicator(),
-      if (_message != null) Padding(padding: const EdgeInsets.all(8), child: Text(_message!)),
-      if (_authorized()) ...[
-        Align(alignment: Alignment.centerLeft, child: TextButton.icon(
-          onPressed: _busy ? null : () => _edit(null), icon: const Icon(Icons.add), label: const Text('New recurring'))),
-        for (final row in _rules) Card(child: ListTile(
-          title: Text('${row['counterparty'] ?? row['category'] ?? 'Recurring'} · '
-            '\$${((row['amount_minor'] as int) / 100).toStringAsFixed(2)}'),
-          subtitle: Text('${row['frequency']} · Next ${row['next_date']} · '
-            '${row['is_repeating'] == true ? row['_state'] : 'Stopped'}'
-            '${row['paused_reason'] == null ? '' : ' · ${row['paused_reason']}'}'),
-          onTap: _busy ? null : () => row['_state'] == 'conflict' ? _resolve(row, true) : _edit(row),
-          trailing: IconButton(tooltip: 'Stop repeating', icon: const Icon(Icons.stop_circle_outlined),
-            onPressed: _busy || row['is_repeating'] != true || row['_state'] == 'conflict'
-              ? null : () => _run((repo) => repo.saveRule({...row, 'is_repeating': false}))),
-        )),
-        const Padding(padding: EdgeInsets.only(top: 16), child: Text('Generated expenses')),
-        for (final row in _occurrences.reversed) ListTile(
-          title: Text('${row['date']} · \$${((row['amount_minor'] as int) / 100).toStringAsFixed(2)}'),
-          subtitle: Text('${row['counterparty'] ?? ''} · ${row['_state']}'),
-          onTap: _busy ? null : () async {
-            if (row['_state'] == 'conflict') { await _resolve(row, false); return; }
-            final detail = await LocalFinancialCache().loadTransactionDetail(widget.businessId, row['id'] as String);
-            if (!context.mounted || !_authorized()) return;
-            await Navigator.push(context, MaterialPageRoute(builder: (_) => ExpenseDetailScreen(
-              businessId: widget.businessId, transactionId: row['id'] as String,
-              cachedDetail: detail, allowRecurring: false)));
-          },
-          trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-            IconButton(tooltip: 'Attach receipt', icon: const Icon(Icons.add_a_photo_outlined),
-              onPressed: _busy ? null : () => _attach(row)),
-            IconButton(tooltip: 'Correct amount', icon: const Icon(Icons.edit_outlined),
-              onPressed: _busy || row['_state'] == 'conflict' ? null : () => _correct(row)),
-          ]),
+      backgroundColor: taskCanvas,
+      appBar: ApprovedTasksHeader(
+        title: 'Recurring transactions',
+        titleFontSize: 16,
+        titleMaxLines: 2,
+        actions: [
+          ListenableBuilder(
+            listenable: connection,
+            builder: (context, child) {
+              final offline = connection.forceOffline;
+              return PopupMenuButton<_RecurringAction>(
+                tooltip: 'Recurring actions',
+                icon: const Icon(Icons.more_vert, color: Colors.white),
+                color: Theme.of(context).colorScheme.surface,
+                enabled: !_busy,
+                onSelected: _selectAction,
+                itemBuilder: (context) => [
+                  const PopupMenuItem(
+                    value: _RecurringAction.refresh,
+                    child: Text('Refresh saved schedules'),
+                  ),
+                  const PopupMenuItem(
+                    value: _RecurringAction.createDue,
+                    child: Text('Create due expenses'),
+                  ),
+                  const PopupMenuDivider(),
+                  PopupMenuItem(
+                    value: _RecurringAction.download,
+                    enabled: !offline,
+                    child: Text(
+                      offline
+                          ? 'Download schedules · Online'
+                          : 'Download schedules',
+                    ),
+                  ),
+                  PopupMenuItem(
+                    value: _RecurringAction.sync,
+                    enabled: !offline,
+                    child: Text(
+                      offline
+                          ? 'Sync recurring only · Online'
+                          : 'Sync recurring only',
+                    ),
+                  ),
+                ],
+              );
+            },
+          ),
+        ],
+      ),
+      floatingActionButton: authorized
+          ? FloatingActionButton.extended(
+              heroTag: null,
+              backgroundColor: expenseAccent,
+              foregroundColor: Colors.white,
+              onPressed: canEdit ? () => _edit(null) : null,
+              icon: const Icon(Icons.add),
+              label: const Text('New recurring'),
+            )
+          : null,
+      body: SafeArea(
+        top: false,
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(12, 12, 12, 88),
+          children: [
+            if (_busy) const LinearProgressIndicator(),
+            if (_message != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: Text(_message!),
+              ),
+            if (authorized && !_busy && _rules.isEmpty && unlinked.isEmpty)
+              const Padding(
+                padding: EdgeInsets.all(12),
+                child: Text('No recurring schedules saved on this device.'),
+              ),
+            for (final rule in _rules)
+              if (authorized)
+                Padding(
+                  key: ValueKey(rule['id']),
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: RecurringScheduleCard(
+                    rule: rule,
+                    history: byRule[rule['id']] ?? const [],
+                    onOpen: !canEdit
+                        ? null
+                        : () => rule['_state'] == 'conflict'
+                              ? _resolve(rule, true)
+                              : _edit(rule),
+                    onStop:
+                        !canEdit ||
+                            rule['is_repeating'] != true ||
+                            rule['_state'] == 'conflict'
+                        ? null
+                        : () => _run(
+                            (repo) => repo.stopRule(rule['id'] as String),
+                          ),
+                    onOpenEntry: canEdit ? _openOccurrence : null,
+                    onAttach: canEdit ? _attach : null,
+                    onCorrect: canEdit ? _correct : null,
+                  ),
+                ),
+            if (unlinked.isNotEmpty)
+              Card(
+                margin: EdgeInsets.zero,
+                clipBehavior: Clip.antiAlias,
+                child: RecurringScheduleHistory(
+                  entries: unlinked,
+                  heading: 'History without a saved schedule',
+                  showPayee: true,
+                  onOpen: canEdit ? _openOccurrence : null,
+                  onAttach: canEdit ? _attach : null,
+                  onCorrect: canEdit ? _correct : null,
+                ),
+              ),
+          ],
         ),
-      ],
-    ])),
-  );
+      ),
+    );
   }
 }
 

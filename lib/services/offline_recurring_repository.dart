@@ -378,6 +378,13 @@ class OfflineRecurringRepository {
     await _saveRule(rule, previous);
   }, write: true);
 
+  Future<void> stopRule(String ruleId) => _atomic(() async {
+    final rule = (await _rows('rule')).where((r) => r['id'] == ruleId).singleOrNull;
+    if (rule == null) throw StateError('The saved schedule is no longer available.');
+    if (rule['is_repeating'] != true) return;
+    await _saveRule({...rule, 'is_repeating': false}, rule);
+  }, write: true);
+
   Future<RecurringRow> _saveRule(
     RecurringRow rule,
     RecurringRow? previous,
