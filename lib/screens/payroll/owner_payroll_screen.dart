@@ -1926,12 +1926,34 @@ class _OwnerPayrollScreenState extends State<OwnerPayrollScreen> with WidgetsBin
             ].join('\n')),
             trailing: Text(_money(item['remaining_after_cents'] as int)),
           ),
-        for (final payment in deductions)
-          ListTile(
-            dense: true,
-            contentPadding: EdgeInsets.zero,
-            title: Text('Payroll deduction: ${_money(payment['repayment'] as int)}'),
-            subtitle: Text("${payment['verified_date']}${payment['reversed_at'] == null ? '' : ' · Reversed'}"),
+        if (deductions.isNotEmpty)
+          ClipRRect(
+            borderRadius: BorderRadius.circular(8),
+            child: Column(
+              children: [
+                for (final (index, payment) in deductions.indexed)
+                  Container(
+                    color: index.isEven ? const Color(0xFFF2F5F9) : null,
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.baseline,
+                      textBaseline: TextBaseline.alphabetic,
+                      children: [
+                        Expanded(child: Text(
+                          'Payroll deduction: ${_money(payment['repayment'] as int)}'
+                          '${payment['reversed_at'] == null ? '' : '\nReversed'}',
+                        )),
+                        const SizedBox(width: 10),
+                        Text(
+                          '${payment['verified_date'] ?? '—'}',
+                          textAlign: TextAlign.end,
+                          style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant),
+                        ),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
           ),
         if (_openingAdvance != null || _advanceAdjustments.isNotEmpty) ...[
           const Divider(),

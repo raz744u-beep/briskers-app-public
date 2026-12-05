@@ -334,6 +334,16 @@ void main() {
           expect(await fixture.history('b'), isEmpty);
           expect((await fixture.work(employee: 'b')).single['remaining_cents'], 4000);
         });
+        final repayments = find.text('Repayment history');
+        await tester.scrollUntilVisible(repayments, -120, scrollable: payrollList);
+        await tester.tap(repayments);
+        final deduction = find.text(r'Payroll deduction: $10.00');
+        await until(deduction);
+        final row = find.ancestor(of: deduction, matching: find.byType(Row)).first;
+        final date = find.descendant(of: row, matching: find.byType(Text)).last;
+        expect(tester.widget<Text>(date).data, matches(RegExp(r'^\d{4}-\d{2}-\d{2}$')));
+        expect(tester.getCenter(date).dy, closeTo(tester.getCenter(deduction).dy, 1));
+        expect(tester.getTopLeft(date).dx, greaterThan(tester.getCenter(deduction).dx));
       } else {
         await until(find.textContaining('Payment pending, not recorded'));
         expect(find.text('Payment Recorded'), findsNothing);
