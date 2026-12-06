@@ -9,6 +9,8 @@ import '../../services/offline_invoice_finalization.dart';
 import '../../services/local_invoice_closure.dart';
 import '../../services/local_job_core_projection.dart';
 import '../../services/job_task_summary.dart';
+import '../../services/completed_task_history.dart';
+import '../../widgets/customer_service_visit_card.dart';
 import '../payroll/mechanic_labor_screen.dart';
 import '../payroll/owner_payroll_screen.dart';
 import '../payroll/job_tasks_access.dart';
@@ -325,6 +327,13 @@ class _JobDetailScreenState extends State<JobDetailScreen>
       _jobCapability('request_job');
   bool get _canEditWork =>
       _job?['_first_frame_only'] != true && _jobCapability('edit_work');
+  bool get _canEditWorkNotes =>
+      !_contentBlocked &&
+      (_canEditWork ||
+          (!_onlineReady &&
+              _owner &&
+              _job?['_first_frame_only'] != true &&
+              _job?['_local_snapshot'] == true));
   bool get _canEditFindings => canEditJobFindings(
     firstFrameOnly: _job?['_first_frame_only'] == true,
     contentBlocked: _contentBlocked,
@@ -2313,25 +2322,34 @@ class _JobDetailScreenState extends State<JobDetailScreen>
   }
 
   Future<void> _editWorkSummary({bool fillFromInvoice = false}) async {
-    if (!_canEditWork) return;
-    final visits = List<dynamic>.from(_job?['visits'] ?? const []);
-    if (visits.isEmpty || _busy) return;
-    final current = Map<String, dynamic>.from(visits.first as Map);
+    if (!_canEditWorkNotes || _busy) return;
+    final visits = _job?['visits'] as List? ?? const [];
+    final current = visits.isEmpty ? null : visits.first as Map;
+    final initialValue = current?['work_summary']?.toString().trim() ?? '';
 
-    if (current['sync_state'] == 'conflict') return;
+    if (current?['sync_state'] == 'conflict') return;
+    final business = widget.businessId;
+    final job = _jobId;
     final value = await showModalBottomSheet<String>(
       context: context,
       showDragHandle: true,
       isScrollControlled: true,
       useSafeArea: true,
       builder: (editorContext) => WorkPerformedEditorSheet(
-        initialValue: current['work_summary']?.toString() ?? '',
+        initialValue: initialValue,
         loadInvoiceLabor: _canSeeFinancial
             ? () => _loadInvoiceLabor(editorContext) : null,
         fillOnOpen: fillFromInvoice,
       ),
     );
-    if (!mounted || value == null || _contentBlocked || !_canEditWork) return;
+    if (!mounted ||
+        value == null ||
+        value == initialValue ||
+        business != widget.businessId ||
+        job != _jobId ||
+        !_canEditWorkNotes) {
+      return;
+    }
 
     setState(() {
       _busy = true;
@@ -2340,8 +2358,8 @@ class _JobDetailScreenState extends State<JobDetailScreen>
 
     try {
       await _offlineWorkFindings.saveLocalWorkSummary(
-        widget.businessId,
-        _jobId,
+        business,
+        job,
         workSummary: await _jobTextForStorage(value),
       );
       await _refreshLocalWorkFindings();
@@ -2375,18 +2393,7 @@ class _JobDetailScreenState extends State<JobDetailScreen>
       forceOnline: mode.forceOnline,
     );
     if (!mounted || !editorContext.mounted || !editorActive()) return null;
-    final invoices = documents
-        .where(
-          (row) =>
-              row['kind'] == 'invoice' &&
-              !const {
-                'void',
-                'voided',
-                'cancelled',
-                'canceled',
-              }.contains(row['status']?.toString().toLowerCase()),
-        )
-        .toList();
+    final invoices = documents.where(_isWorkInvoice).toList();
     if (invoices.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('No invoice is linked to this Job.')),
@@ -2408,13 +2415,54 @@ class _JobDetailScreenState extends State<JobDetailScreen>
     );
     if (!mounted || !editorContext.mounted || !editorActive()) return null;
     if (detail == null || detail['job_id']?.toString() != _jobId ||
-        detail['kind'] != 'invoice' ||
-        const {'void', 'voided', 'cancelled', 'canceled'}.contains(detail['status']?.toString().toLowerCase())) {
+        !_isWorkInvoice(detail)) {
       throw StateError(
         'Connect and open this invoice before copying its labor.',
       );
     }
     return invoiceLaborWorkSummary(detail);
+  }
+
+  bool _isWorkInvoice(Map<String, dynamic> document) =>
+      document['kind'] == 'invoice' &&
+      !const {'void', 'voided', 'cancelled', 'canceled'}.contains(
+        document['status']?.toString().trim().toLowerCase(),
+      );
+
+  Future<List<String>> _jobInvoiceWork(String business, String job) async {
+    if (!_canSeeFinancial || _contentBlocked) return const [];
+    final mode = BriskersConnectionModeController.instance;
+    final cachedOnly = mode.forceOffline || (!_onlineReady && !mode.forceOnline);
+    final documents = cachedOnly
+        ? await _localDocuments.listByJob(business, job)
+        : _documents;
+    final work = <String>[];
+    for (final invoice in documents.where(_isWorkInvoice)) {
+      if (!mounted || _contentBlocked || !_canSeeFinancial ||
+          business != widget.businessId || job != _jobId) {
+        return const [];
+      }
+      final id = invoice['id']?.toString() ?? '';
+      if (id.isEmpty) continue;
+      try {
+        final detail = await readInvoiceLaborSource<Map<String, dynamic>?>(
+          onlineRead: () => _api.documentDetail(business, id),
+          cachedRead: () => _documentDetailCache.load(business, id),
+          forceOffline: cachedOnly || id.startsWith('local-invoice-'),
+          forceOnline: mode.forceOnline,
+        );
+        if (detail == null || detail['job_id']?.toString() != job ||
+            (detail['business_id'] != null &&
+                detail['business_id']?.toString() != business) ||
+            !_isWorkInvoice(detail)) {
+          continue;
+        }
+        work.addAll(invoiceLaborDescriptions(detail));
+      } catch (_) {
+        // A missing invoice cannot hide completed tasks or other invoices.
+      }
+    }
+    return work;
   }
 
   String _imageMime(String name) {
@@ -4828,7 +4876,7 @@ class _JobDetailScreenState extends State<JobDetailScreen>
   ) {
     final syncState =
         currentVisit?['sync_state']?.toString() ?? 'synced';
-    final waiting = syncState == 'pending';
+    final waiting = syncState == 'pending' && workSummary.isNotEmpty;
     final conflict = syncState == 'conflict';
 
     return _JobDrawerSurface(
@@ -4893,11 +4941,11 @@ class _JobDetailScreenState extends State<JobDetailScreen>
                   ],
                 ),
               ),
-            const Text('Additional / historical work notes',style:TextStyle(fontWeight:FontWeight.w700)),
-            const SizedBox(height:8),
-            Text(workSummary.isEmpty?'Optional notes. Completed work is recorded automatically from tasks.':workSummary,
-              style:const TextStyle(fontSize:19,height:1.45,fontWeight:FontWeight.w500)),
-            if (currentVisit != null && _canEditWork) ...[
+            Text(
+              workSummary.isEmpty ? tr('jobWorkNotesEmpty') : workSummary,
+              style: const TextStyle(fontSize: 16, height: 1.45),
+            ),
+            if (_canEditWorkNotes) ...[
               const SizedBox(height: 8),
               Wrap(
                 alignment: WrapAlignment.end,
@@ -4912,7 +4960,9 @@ class _JobDetailScreenState extends State<JobDetailScreen>
                   TextButton.icon(
                     onPressed: _busy || conflict ? null : _editWorkSummary,
                     icon: Icon(workSummary.isEmpty ? Icons.add_circle_outline : Icons.edit_outlined),
-                    label: Text(workSummary.isEmpty ? 'Add' : 'Edit'),
+                    label: Text(
+                      tr(workSummary.isEmpty ? 'jobWorkNotesAdd' : 'jobWorkNotesEdit'),
+                    ),
                   ),
                 ],
               ),
@@ -4923,48 +4973,96 @@ class _JobDetailScreenState extends State<JobDetailScreen>
     );
   }
 
-  Widget _workHistoryDrawer(List<Map<String, dynamic>> visits) {
-    return _JobDrawerSurface(
-      color: const Color(0xFF6842C2),
-      child: visits.isEmpty
-          ? const Padding(
-              padding: EdgeInsets.all(16),
-              child: Text('No visit history yet.'),
-            )
-          : Column(
-              children: visits.map((visit) {
-                final mechanics = List<dynamic>.from(
-                  visit['mechanics'] ?? const [],
-                ).map((raw) => Map<String, dynamic>.from(raw as Map)).toList();
-                final names = mechanics
-                    .map((item) => item['employee_name']?.toString() ?? '')
-                    .where((name) => name.isNotEmpty)
-                    .join(', ');
-                final summary = visit['work_summary']?.toString().trim() ?? '';
-                final reason = visit['reason']?.toString().trim() ?? '';
-                final opened = _dateTime(visit['opened_at']);
-                final closed = _dateTime(visit['closed_at']);
-
-                return ListTile(
-                  leading: const Icon(Icons.history_outlined),
-                  title: Text(
-                    'Visit ${visit['visit_number']}',
-                    style: const TextStyle(fontWeight: FontWeight.w800),
+  Widget _workHistoryDrawer(
+    Future<List<Map<String, dynamic>>> completedWork,
+    Future<List<String>> invoiceWork,
+    VoidCallback returnToJob,
+  ) {
+    final jobNumber = _job?['job_number']?.toString().trim() ?? '';
+    final vehicle = _job?['vehicle']?.toString().trim() ?? '';
+    final documents = _canSeeFinancial
+        ? _documents.where((row) => row['kind'] == 'invoice' &&
+            (row['id']?.toString().isNotEmpty ?? false)).toList()
+        : const <Map<String, dynamic>>[];
+    return FutureBuilder<List<Map<String, dynamic>>>(
+      future: completedWork,
+      builder: (context, snapshot) {
+        if (_contentBlocked || _job == null) return const SizedBox.shrink();
+        final tasks = <String, List<Map<String, dynamic>>>{};
+        for (final row in snapshot.data ?? const <Map<String, dynamic>>[]) {
+          final taskId = row['task_id']?.toString() ?? '';
+          if (taskId.isNotEmpty) {
+            tasks.putIfAbsent(taskId, () => []).add(row);
+          }
+        }
+        final work = [
+          for (final group in tasks.values)
+            [
+              group.first['description']?.toString().trim() ?? '',
+              for (final row in group) _completedWorkDetails(row),
+            ].where((text) => text.isNotEmpty).join('\n'),
+        ].where((text) => text.isNotEmpty).toList();
+        final latest = DateTime.tryParse(
+          snapshot.data?.firstOrNull?['completed_date']?.toString() ?? '',
+        );
+        return FutureBuilder<List<String>>(
+          future: invoiceWork,
+          builder: (context, invoiceSnapshot) {
+            String descriptionKey(String text) => text
+                .trim()
+                .toLowerCase()
+                .replaceAll(RegExp(r'\s+'), ' ')
+                .replaceFirst(RegExp(r'[.!?]+$'), '');
+            final seen = tasks.values
+                .map((group) => descriptionKey(group.first['description']?.toString() ?? ''))
+                .toSet();
+            final pending = _canSeeFinancial
+                ? (invoiceSnapshot.data ?? const <String>[])
+                    .where((description) => seen.add(descriptionKey(description)))
+                    .toList()
+                : const <String>[];
+            return CustomerServiceVisitCard(
+              key: ValueKey('job-completed-work-$_jobId'),
+              date: latest == null
+                  ? 'Work log'
+                  : DateFormat.yMMMd().format(latest.toLocal()),
+              jobNumber: jobNumber.isEmpty ? 'Job' : jobNumber,
+              vehicle: vehicle.isEmpty ? 'Vehicle not recorded' : vehicle,
+              status: _job?['status']?.toString() ?? 'open',
+              completed: work,
+              pending: pending,
+              onJob: returnToJob,
+              invoices: [
+                for (final invoice in documents)
+                  (
+                    number: invoice['document_number'] == null
+                        ? 'Invoice' : 'Invoice #${invoice['document_number']}',
+                    open: () => _openDocument(invoice['id'].toString()),
                   ),
-                  subtitle: Text(
-                    <String>[
-                      if (opened.isNotEmpty)
-                        closed.isEmpty ? 'Started $opened' : '$opened → $closed',
-                      if (names.isNotEmpty) 'Mechanic: $names',
-                      if (reason.isNotEmpty) reason,
-                      if (summary.isNotEmpty) summary,
-                    ].join('\n'),
-                  ),
-                  isThreeLine: true,
-                );
-              }).toList(),
-            ),
+              ],
+              initiallyExpanded: true,
+              emptyMessage: snapshot.connectionState != ConnectionState.done ||
+                  invoiceSnapshot.connectionState != ConnectionState.done
+                  ? 'Loading saved work…'
+                  : snapshot.hasError || invoiceSnapshot.hasError
+                      ? 'Saved work could not be read.'
+                      : 'No work descriptions are saved for this job.',
+            );
+          },
+        );
+      },
     );
+  }
+
+  String _completedWorkDetails(Map<String, dynamic> row) {
+    final name = row['mechanic']?.toString().trim() ?? '';
+    final minutes = row['actual_minutes'];
+    final date = DateTime.tryParse(row['completed_date']?.toString() ?? '');
+    return [
+      if (name.isNotEmpty) name,
+      if (minutes is int && minutes > 0) '${(minutes / 60).toStringAsFixed(2)} hrs',
+      if (date != null) DateFormat.yMMMd().format(date.toLocal()),
+    ].join(' · ');
   }
 
   Widget _documentsDrawer() {
@@ -5319,7 +5417,9 @@ class _JobDetailScreenState extends State<JobDetailScreen>
     required String complaint,
     required String workSummary,
     required Map<String, dynamic>? currentVisit,
-    required List<Map<String, dynamic>> visits,
+    required Future<List<Map<String, dynamic>>>? completedWork,
+    required Future<List<String>>? invoiceWork,
+    required VoidCallback returnToJob,
   }) {
     switch (key) {
       case 'complaint':
@@ -5331,7 +5431,7 @@ class _JobDetailScreenState extends State<JobDetailScreen>
       case 'work':
         return _workPerformedDrawer(workSummary, currentVisit);
       case 'history':
-        return _workHistoryDrawer(visits);
+        return _workHistoryDrawer(completedWork!, invoiceWork!, returnToJob);
       case 'documents':
         return _documentsDrawer();
       case 'expenses':
@@ -5350,7 +5450,7 @@ class _JobDetailScreenState extends State<JobDetailScreen>
       case 'findings':
         return tr('vehicleFindings');
       case 'work':
-        return 'Work Notes';
+        return tr('jobWorkNotes');
       case 'history':
         return tr('jobHistory');
       case 'documents':
@@ -5483,6 +5583,10 @@ class _JobDetailScreenState extends State<JobDetailScreen>
 
     if (!mounted) return;
 
+    final sheetBusiness = widget.businessId;
+    final sheetJob = _jobId;
+    Future<List<Map<String, dynamic>>>? completedWork;
+    Future<List<String>>? invoiceWork;
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -5492,6 +5596,16 @@ class _JobDetailScreenState extends State<JobDetailScreen>
       builder: (sheetContext) {
         return StatefulBuilder(
           builder: (context, setModalState) {
+            if (_contentBlocked || widget.businessId != sheetBusiness ||
+                _jobId != sheetJob) {
+              return const SizedBox.shrink();
+            }
+            if (key == 'history') {
+              completedWork ??= CompletedTaskHistory(localDatabase).read(
+                sheetBusiness, job: sheetJob, wholeTasksOnly: true,
+              );
+              invoiceWork ??= _jobInvoiceWork(sheetBusiness, sheetJob);
+            }
             _modalRefresh = () {
               if (mounted) setModalState(() {});
             };
@@ -5679,7 +5793,9 @@ class _JobDetailScreenState extends State<JobDetailScreen>
                         complaint: complaint,
                         workSummary: workSummary,
                         currentVisit: currentVisit,
-                        visits: visits,
+                        completedWork: completedWork,
+                        invoiceWork: invoiceWork,
+                        returnToJob: () => Navigator.pop(sheetContext),
                       ),
                     ),
                   ),
@@ -5818,6 +5934,12 @@ class _JobDetailScreenState extends State<JobDetailScreen>
       );
     }
 
+    final showNew = (_canEditFindings || _canManage || _canRecordJobExpense) &&
+        MediaQuery.viewInsetsOf(context).bottom == 0;
+    final bottomInset = widget.bottomNavigationBar == null
+        ? MediaQuery.paddingOf(context).bottom
+        : 0.0;
+
     return MediaQuery(
       data: MediaQuery.of(context).copyWith(textScaler: TextScaler.noScaling),
       child: Scaffold(
@@ -5911,11 +6033,8 @@ class _JobDetailScreenState extends State<JobDetailScreen>
           ),
         ],
       ),
-      // The navigation dock is the only bottom bar. Keep the New action
-      // floating above it so the surrounding area remains transparent.
       bottomNavigationBar: widget.bottomNavigationBar,
-      floatingActionButton: (_canEditFindings || _canManage || _canRecordJobExpense) &&
-              MediaQuery.viewInsetsOf(context).bottom == 0
+      floatingActionButton: showNew
           ? FloatingActionButton.extended(
               heroTag: 'job-detail-new-$_jobId',
               onPressed: _busy ? null : _showNewMenu,
@@ -5930,11 +6049,15 @@ class _JobDetailScreenState extends State<JobDetailScreen>
             )
           : null,
       floatingActionButtonLocation: FloatingActionButtonLocation.endFloat,
-      body: Stack(
-        children: [
-          RefreshIndicator(
+      // Keep scrolling content above the fixed action even at the bottom.
+      body: Padding(
+        padding: EdgeInsets.only(bottom: bottomInset + (showNew ? 76 : 0)),
+        child: RefreshIndicator(
         onRefresh: _load,
-        child: ListView(controller: _scrollController, padding: const EdgeInsets.fromLTRB(10, 5, 10, 74), children: [
+        child: ListView(
+          controller: _scrollController,
+          padding: const EdgeInsets.fromLTRB(10, 5, 10, 12),
+          children: [
           _summaryCard(
             customerName: customerName,
             vehicle: vehicle,
@@ -6034,7 +6157,7 @@ class _JobDetailScreenState extends State<JobDetailScreen>
                   Expanded(
                     child: categoryTile(
                       'work',
-                      'Work Notes',
+                      tr('jobWorkNotes'),
                       Icons.build_outlined,
                       const Color(0xFF15988F),
                       badge(workCount),
@@ -6100,7 +6223,6 @@ class _JobDetailScreenState extends State<JobDetailScreen>
           ],
         ]),
       ),
-        ],
       ),
       ),
     );

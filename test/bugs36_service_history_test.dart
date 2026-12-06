@@ -9,7 +9,11 @@ import 'package:briskers_app/core/connection_mode.dart';
 import 'package:briskers_app/local/briskers_local_database.dart';
 import 'package:briskers_app/local/local_database_provider.dart';
 import 'package:briskers_app/services/customer_detail_cache.dart';
+import 'package:briskers_app/services/local_document_detail_cache.dart';
+import 'package:briskers_app/services/local_document_repository.dart';
 import 'package:briskers_app/screens/customers/customer_service_history_section.dart';
+import 'package:briskers_app/screens/jobs/job_detail_screen.dart';
+import 'package:briskers_app/services/local_payroll_repository.dart';
 import 'package:briskers_app/widgets/customer_service_visit_card.dart';
 import 'bugs35_shared_design_test.dart' show capture;
 
@@ -21,6 +25,141 @@ class _NoNetwork extends HttpOverrides {
 
 void main() {
   setUp(loadHandoffFonts);
+  testWidgets('offline job detail keeps tiles reachable, saves notes and scopes history', (tester) async {
+    tester.view.physicalSize = const Size(360, 740);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    SharedPreferences.setMockInitialValues({});
+    await BriskersConnectionModeController.instance.setMode(BriskersConnectionMode.offline);
+    final db = BriskersLocalDatabase(NativeDatabase.memory());
+    debugUseLocalDatabase(db);
+    addTearDown(() async {
+      debugUseLocalDatabase(null);
+      await db.close();
+      await BriskersConnectionModeController.instance.setMode(BriskersConnectionMode.auto);
+    });
+    await tester.runAsync(() async {
+      final repo = LocalPayrollRepository(db, business: 'shop', owner: true,
+          deviceId: 'owner', assertLanWriter: () async {});
+      await repo.prepare();
+      await db.customStatement(
+        "INSERT INTO local_jobs(id,business_id,access_scope,job_number,title,status,customer_id,customer_name,vehicle_label) "
+        "VALUES('job','shop','full','J-77','Repair','in_progress','customer','Sample customer','Sample BMW'),"
+        "('other','shop','full','J-60','Repair','completed','customer','Sample customer','Sample BMW')",
+      );
+      await db.customStatement(
+        "INSERT INTO local_job_visits(id,business_id,job_id,visit_number,reason,opened_at,sync_state) "
+        "VALUES('visit','shop','job',1,'Initial visit',1796313600,'pending')",
+      );
+      await repo.saveEmployeeCompensation(
+        employee: 'chris', name: 'Chris', rate: 4000, weeklyBase: false,
+      );
+      for (final (job, operation, description, status) in [
+        ('job', 'finished', 'Replace radiator', 'Done'),
+        ('job', 'open', 'Inspect coolant level', 'Open'),
+        ('other', 'other-finished', 'Replace brake pads', 'Done'),
+      ]) {
+        await repo.saveServiceTask(
+          operation: operation, job: job, description: description,
+          mechanics: [{'employee': 'chris', 'name': 'Chris', 'minutes': 90}],
+          start: '2026-12-03', end: '2026-12-03',
+          priority: 'Normal', status: status, treatment: 'unpaid',
+        );
+      }
+      final invoices = [
+        {
+          'id': 'invoice-6397', 'job_id': 'job', 'kind': 'invoice',
+          'document_number': '6397', 'status': 'open',
+          'lines': [
+            {'name': 'Labor', 'description': 'Replace radiator.'},
+            {'name': 'Labor', 'description': 'Replace front sway bar links'},
+            {'name': 'Labor', 'description': 'Replace oil lines orings'},
+            {'line_kind': 'part', 'name': 'Oil line O-ring'},
+          ],
+        },
+        {
+          'id': 'other-invoice', 'job_id': 'other', 'kind': 'invoice',
+          'status': 'open',
+          'lines': [
+            {'name': 'Labor', 'description': 'Other job invoice work'},
+          ],
+        },
+        {
+          'id': 'void-invoice', 'job_id': 'job', 'kind': 'invoice',
+          'status': 'void',
+          'lines': [
+            {'name': 'Labor', 'description': 'Cancelled invoice work'},
+          ],
+        },
+      ];
+      await LocalDocumentRepository(database: db).upsertFromServer('shop', invoices);
+      for (final invoice in invoices) {
+        await LocalDocumentDetailCache(database: db)
+            .save('shop', invoice['id'] as String, invoice);
+      }
+    });
+    Future<void> settle(Finder until) async {
+      for (var i = 0; i < 30 && until.evaluate().isEmpty; i++) {
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      await tester.pumpAndSettle();
+    }
+    const history = 'Work / Visit History';
+    for (final dock in [null, const SizedBox(height: 64)]) {
+      await tester.pumpWidget(MaterialApp(home: JobDetailScreen(
+        businessId: 'shop', jobId: 'job', roleCode: 'owner',
+        bottomNavigationBar: dock,
+      )));
+      await settle(find.text(history));
+      final list = find.byType(ListView).first;
+      final newAction = find.widgetWithText(FloatingActionButton, 'New');
+      final newPosition = tester.getRect(newAction);
+      await tester.drag(list, const Offset(0, -740));
+      await tester.pumpAndSettle();
+      final profitability = find.ancestor(
+        of: find.text('Job Profitability'),
+        matching: find.byType(Card),
+      ).first;
+      expect(profitability.hitTestable(), findsOneWidget);
+      expect(newAction.hitTestable(), findsOneWidget);
+      expect(tester.getRect(newAction), newPosition);
+      expect(tester.getBottomRight(profitability).dy,
+          lessThan(tester.getTopRight(newAction).dy));
+    }
+    await tester.ensureVisible(find.text('Work Notes'));
+    await tester.tap(find.text('Work Notes'));
+    await settle(find.text('Add note'));
+    expect(find.text('No work notes yet.'), findsOneWidget);
+    expect(find.text('Saved locally • waiting to sync'), findsNothing);
+    await tester.tap(find.text('Add note'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'Rechecked coolant level.');
+    await tester.tap(find.text('Save'));
+    await settle(find.text('Rechecked coolant level.'));
+    expect(find.text('Edit notes'), findsOneWidget);
+    expect(find.text('Rechecked coolant level.'), findsOneWidget);
+    await tester.tap(find.byTooltip('Close'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text(history));
+    await tester.tap(find.text(history));
+    await settle(find.textContaining('Replace radiator'));
+    expect(find.text('Completed work'), findsOneWidget);
+    expect(find.textContaining('Replace radiator\nChris · 1.50 hrs'), findsOneWidget);
+    await settle(find.text('Replace front sway bar links'));
+    expect(find.text('Replace front sway bar links'), findsOneWidget);
+    expect(find.text('Replace oil lines orings'), findsOneWidget);
+    expect(find.text('Replace radiator.'), findsNothing);
+    expect(find.text('Other job invoice work'), findsNothing);
+    expect(find.text('Cancelled invoice work'), findsNothing);
+    expect(find.text('Oil line O-ring'), findsNothing);
+    expect(find.textContaining('Inspect coolant level'), findsNothing);
+    expect(find.textContaining('Replace brake pads'), findsNothing);
+    expect(find.text('Visit 1'), findsNothing);
+    expect(find.text('Initial visit'), findsNothing);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
   testWidgets(
     'offline history searches collapsed repairs/dates/invoices, filters vehicle and survives reopen',
     (tester) async {

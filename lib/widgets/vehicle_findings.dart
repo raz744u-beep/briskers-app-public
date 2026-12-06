@@ -27,6 +27,8 @@ class VehicleFindings extends StatelessWidget {
     this.canManage = true,
     this.canIncludeOnInvoice = true,
     this.showVehicle = false,
+    this.compact = false,
+    this.onAddFinding,
   });
 
   final List<Map<String, dynamic>> findings;
@@ -38,6 +40,8 @@ class VehicleFindings extends StatelessWidget {
   photoBuilder;
   final String? jobId;
   final bool busy, canEdit, canManage, canIncludeOnInvoice, showVehicle;
+  final bool compact;
+  final VoidCallback? onAddFinding;
 
   static List<Map<String, dynamic>> unique(List<Map<String, dynamic>> rows) => {
     for (final row in rows)
@@ -133,7 +137,35 @@ class VehicleFindings extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Padding(
+        if (compact)
+          Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Wrap(spacing: 6, runSpacing: 4, children: [
+                Chip(
+                  avatar: const Icon(Icons.warning_amber_rounded, size: 16),
+                  backgroundColor: const Color(0xFFFFF0DE),
+                  label: Text('Unresolved ${open.length}'),
+                ),
+                Chip(
+                  backgroundColor: const Color(0xFFEDF7F0),
+                  label: Text('Resolved ${inJob.length + resolved.length}'),
+                ),
+              ]),
+              if (onAddFinding != null)
+                TextButton.icon(
+                  onPressed: busy ? null : onAddFinding,
+                  style: TextButton.styleFrom(foregroundColor: BriskersColors.customersPage),
+                  icon: const Icon(Icons.add),
+                  label: const Text('Add finding'),
+                ),
+            ],
+          )
+        else
+          Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
           child: Text(
             'Unresolved ${open.length} • Resolved ${inJob.length+resolved.length}${notApplicable.isEmpty?'':' • Not Applicable ${notApplicable.length}'}',
@@ -141,7 +173,7 @@ class VehicleFindings extends StatelessWidget {
             style: Theme.of(context).textTheme.labelLarge,
           ),
         ),
-        if (open.isEmpty)
+        if (open.isEmpty && (!compact || rows.isEmpty))
           const Padding(
             padding: EdgeInsets.all(16),
             child: Text('No unresolved findings for this vehicle.'),
@@ -149,7 +181,14 @@ class VehicleFindings extends StatelessWidget {
         for (final row in [...open, ...inJob])
           _maybeCollapsedRow(context, row,
               collapsed: open.length + inJob.length > 1),
-        if(notApplicable.isNotEmpty) ExpansionTile(title:Text('${notApplicable.length} Not Applicable'),children:[for(final row in notApplicable)_row(context,row)]),
+        if (notApplicable.isNotEmpty)
+          ExpansionTile(
+            title: Text('${notApplicable.length} Not Applicable'),
+            children: [
+              for (final row in notApplicable)
+                compact ? _compactCard(context, row) : _row(context, row),
+            ],
+          ),
         if (resolved.isNotEmpty)
           ExpansionTile(
             key: const ValueKey('vehicle-findings-resolved'),
@@ -176,6 +215,7 @@ class VehicleFindings extends StatelessWidget {
     Map<String, dynamic> finding, {
     required bool collapsed,
   }) {
+    if (compact) return _compactCard(context, finding);
     if (!collapsed) return _row(context, finding);
     final id = finding['id']?.toString() ?? '';
     final status = _actionState(finding);
@@ -190,6 +230,53 @@ class VehicleFindings extends StatelessWidget {
           : status == 'In Job' ? Icons.handyman_outlined
           : Icons.warning_amber_rounded),
       children: [_row(context, finding)],
+    );
+  }
+
+  Widget _compactCard(BuildContext context, Map<String, dynamic> finding) {
+    final status = _actionState(finding);
+    final color = switch (status) {
+      'Resolved' => BriskersColors.tabGreen,
+      'In Job' => BriskersColors.appointments,
+      'Not Applicable' => BriskersColors.tabGray,
+      _ => BriskersColors.customersPage,
+    };
+    final vehicle = finding['_vehicle_label']?.toString().trim() ?? '';
+    final media = (finding['attachments'] as List? ?? const []).whereType<Map>().length;
+    return Card(
+      key: ValueKey('compact-finding-${finding['id']}'),
+      color: Theme.of(context).colorScheme.surface,
+      clipBehavior: Clip.antiAlias,
+      margin: const EdgeInsets.symmetric(vertical: 4),
+      child: DecoratedBox(
+        decoration: BoxDecoration(border: BorderDirectional(
+          start: BorderSide(color: color, width: 4),
+        )),
+        child: ExpansionTile(
+          key: PageStorageKey('compact-finding-toggle-${finding['id']}'),
+          shape: const Border(),
+          tilePadding: const EdgeInsets.symmetric(horizontal: 13, vertical: 4),
+          leading: CircleAvatar(
+            backgroundColor: color.withValues(alpha: .1),
+            foregroundColor: color,
+            child: Icon(status == 'Open' ? Icons.warning_amber_rounded :
+                status == 'Not Applicable' ? Icons.remove_circle_outline :
+                Icons.check_circle_outline),
+          ),
+          title: Text(
+            finding['body']?.toString() ?? '',
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontWeight: FontWeight.w800),
+          ),
+          subtitle: Text([
+            statusLabel(finding),
+            if (showVehicle && vehicle.isNotEmpty) vehicle,
+            if (media > 0) '$media attachment${media == 1 ? '' : 's'}',
+          ].join(' · '), maxLines: 2, overflow: TextOverflow.ellipsis),
+          children: [_row(context, finding)],
+        ),
+      ),
     );
   }
 
@@ -209,6 +296,90 @@ class VehicleFindings extends StatelessWidget {
         : status == 'In Job'
         ? Colors.blue
         : status == 'Not Applicable' ? Colors.grey : Colors.deepOrange;
+    final dateOrJob = status == 'In Job'
+        ? finding['repair_job_number']?.toString() ?? ''
+        : finding['resolved_job_number']?.toString() ?? '';
+    final body = finding['body']?.toString() ?? '';
+    final canDelete = onDelete != null && finding['can_delete'] == true &&
+        !id.startsWith('local-finding-') && finding['row_version'] != null;
+    final addToJob = canManage && status == 'Open';
+    if (compact) {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(15, 0, 13, 13),
+        child: Column(
+          key: ValueKey('vehicle-finding-$id'),
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const Divider(),
+            if (body.length > 80) Padding(
+              padding: const EdgeInsets.only(bottom: 8), child: Text(body),
+            ),
+            if (dateOrJob.isNotEmpty) Text('Job $dateOrJob'),
+            Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                if (canManage && onNotApplicable != null)
+                  ActionChip(
+                    key: ValueKey('finding-status-$id'),
+                    avatar: const Icon(Icons.arrow_drop_down, size: 18),
+                    label: Text(statusLabel(finding)),
+                    onPressed: enabled ? () => _chooseStatus(context, finding) : null,
+                    tooltip: 'Change status',
+                  ),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (canEdit && finding['can_edit'] != false)
+                      TextButton.icon(
+                        onPressed: enabled ? () => onEdit(finding) : null,
+                        icon: const Icon(Icons.edit_outlined, size: 17),
+                        label: const Text('Edit'),
+                      ),
+                    if (canDelete)
+                      PopupMenuButton<String>(
+                        enabled: enabled,
+                        tooltip: 'More finding actions',
+                        onSelected: (_) => onDelete!(finding),
+                        itemBuilder: (_) => const [
+                          PopupMenuItem(value: 'delete', child: Text('Delete finding')),
+                        ],
+                      ),
+                  ],
+                ),
+              ],
+            ),
+            if (conflict) const Text('This finding has a sync conflict.'),
+            if (attachments.isNotEmpty && photoBuilder != null)
+              Wrap(spacing: 8, runSpacing: 8, children: [
+                for (final photo in attachments) photoBuilder!(finding, photo),
+              ]),
+            if (canEdit)
+              OutlinedButton.icon(
+                onPressed: enabled ? () => onAddPhotos(finding) : null,
+                icon: const Icon(Icons.add_a_photo_outlined),
+                label: const Text('Add photos or video'),
+                style: OutlinedButton.styleFrom(alignment: AlignmentDirectional.centerStart),
+              ),
+            if (canIncludeOnInvoice && status != 'Not Applicable')
+              _invoiceFlag(finding, enabled, compact: true),
+            if (addToJob)
+              FilledButton.icon(
+                key: ValueKey('finding-add-job-$id'),
+                onPressed: enabled ? () => onAddToJob(finding) : null,
+                icon: const Icon(Icons.add),
+                label: const Text('Add to Job'),
+                style: FilledButton.styleFrom(backgroundColor: BriskersColors.customersPage),
+              ),
+            if (canManage && status == 'In Job' && inThisJob && onRemoveFromJob != null)
+              TextButton(
+                onPressed: enabled ? () => onRemoveFromJob!(finding) : null,
+                child: const Text('Remove from Job'),
+              ),
+          ],
+        ),
+      );
+    }
     return Container(
       key: ValueKey('vehicle-finding-$id'),
       padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
@@ -312,24 +483,7 @@ class VehicleFindings extends StatelessWidget {
               label: const Text('Change status'),
             ),
           if (canIncludeOnInvoice && status!='Not Applicable')
-            CheckboxListTile(
-              key: ValueKey('finding-invoice-$id'),
-              contentPadding: EdgeInsets.zero,
-              controlAffinity: ListTileControlAffinity.leading,
-              title: const Text('Include in Invoice Notes'),
-              subtitle:
-                  finding['include_on_invoice'] == true &&
-                      (finding['repair_job_id'] ?? finding['found_job_id']) ==
-                          null
-                  ? const Text(
-                      'Selection saved. Add to Job to include it on that Job’s invoice.',
-                    )
-                  : null,
-              value: finding['include_on_invoice'] == true,
-              onChanged: enabled
-                  ? (value) => onInvoiceChanged(finding, value == true)
-                  : null,
-            ),
+            _invoiceFlag(finding, enabled),
           if (canManage && onNotApplicable == null && status != 'In Job' && status != 'Open')
             Align(
               alignment: Alignment.centerRight,
@@ -350,6 +504,23 @@ class VehicleFindings extends StatelessWidget {
             ),
         ],
       ),
+    );
+  }
+
+  Widget _invoiceFlag(Map<String, dynamic> finding, bool enabled, {bool compact = false}) {
+    final include = finding['include_on_invoice'] == true;
+    return CheckboxListTile(
+      key: ValueKey("finding-invoice-${finding['id']}"),
+      contentPadding: EdgeInsets.zero,
+      controlAffinity: ListTileControlAffinity.leading,
+      title: const Text('Include in Invoice Notes'),
+      subtitle: include && (finding['repair_job_id'] ?? finding['found_job_id']) == null
+          ? Text(compact
+              ? 'Applies when this finding is added to a job.'
+              : 'Selection saved. Add to Job to include it on that Job’s invoice.')
+          : null,
+      value: include,
+      onChanged: enabled ? (value) => onInvoiceChanged(finding, value == true) : null,
     );
   }
 }

@@ -31,6 +31,7 @@ class CustomerVehicleFindingsSection extends StatefulWidget {
     this.canManage = false,
     this.canDelete = false,
     this.initiallyExpanded = false,
+    this.standalone = false,
     this.cacheScopeKey,
     this.currentJobId,
   });
@@ -41,6 +42,7 @@ class CustomerVehicleFindingsSection extends StatefulWidget {
   final bool canManage;
   final bool canDelete;
   final bool initiallyExpanded;
+  final bool standalone;
   // Invoice entry uses a vehicle-scoped snapshot so it cannot overwrite
   // the Customer Overview's multi-vehicle cached Findings.
   final String? cacheScopeKey;
@@ -1672,6 +1674,43 @@ class _CustomerVehicleFindingsSectionState
     }
   }
 
+  Future<void> _deleteFromStandalone(Map<String, dynamic> finding) async {
+    final business = widget.businessId;
+    final customer = widget.customerId;
+    final id = finding['id']?.toString() ?? '';
+    final quarantine = _quarantineChanges.value;
+    bool allowed() => mounted && widget.canDelete && !_busy &&
+        widget.businessId == business && widget.customerId == customer &&
+        _quarantineChanges.value == quarantine && finding['can_delete'] == true &&
+        id.isNotEmpty && !id.startsWith('local-finding-') &&
+        !BriskersConnectionModeController.instance.forceOffline;
+    if (!allowed()) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => _guardModal(
+        quarantine,
+        AlertDialog(
+          title: const Text('Delete finding?'),
+          content: const Text('This will permanently delete this vehicle finding.'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialog, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              style: FilledButton.styleFrom(backgroundColor: BriskersColors.destructive),
+              onPressed: () => Navigator.pop(dialog, true),
+              child: const Text('Delete'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (confirmed == true && allowed()) {
+      await _changeFinding(() => _api.deleteVehicleFinding(business, id));
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     if (widget.vehicles.isEmpty) return const SizedBox.shrink();
@@ -1686,6 +1725,65 @@ class _CustomerVehicleFindingsSectionState
             .toList();
 
         final showVehicle = widget.vehicles.length > 1;
+
+        final findings = VehicleFindings(
+          findings: allRows,
+          compact: widget.standalone,
+          onAddFinding: widget.standalone && widget.canManage ? _addFinding : null,
+          onDelete: widget.standalone && widget.canDelete &&
+                  !BriskersConnectionModeController.instance.forceOffline
+              ? _deleteFromStandalone : null,
+          jobId: widget.currentJobId,
+          busy: _busy,
+          canEdit: widget.canManage,
+          canManage: widget.canManage,
+          canIncludeOnInvoice: widget.canManage,
+          showVehicle: showVehicle,
+          onEdit: _openFinding,
+          onAddPhotos: _addFindingPhotos,
+          onAddToJob: _addFindingToJob,
+          onResolve: _resolveFinding,
+          onNotApplicable: _markFindingNotApplicable,
+          onReopen: (finding) => _changeFinding(
+            () => _findingActions.reopen(
+              widget.businessId,
+              finding,
+              customerId: widget.customerId,
+            ),
+          ),
+          onRemoveFromJob: (finding) => _changeFinding(
+            () => _findingActions.removeFromJob(
+              widget.businessId,
+              finding,
+              finding['repair_job_id'].toString(),
+              customerId: widget.customerId,
+            ),
+          ),
+          onInvoiceChanged: (finding, include) => _changeFinding(
+            () => _findingActions.setInvoiceFlag(
+              widget.businessId,
+              finding,
+              include,
+              customerId: widget.customerId,
+            ),
+          ),
+          photoBuilder: (finding, photo) =>
+              _findingThumbnail(context, [photo]),
+        );
+
+        if (widget.standalone) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (_error != null)
+                Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+              if (snapshot.connectionState == ConnectionState.waiting && !snapshot.hasData)
+                const LinearProgressIndicator()
+              else
+                findings,
+            ],
+          );
+        }
 
         return Card(
           clipBehavior: Clip.antiAlias,
@@ -1752,45 +1850,7 @@ class _CustomerVehicleFindingsSectionState
                     ),
                   ),
                 ),
-              VehicleFindings(
-                findings: allRows,
-                jobId: widget.currentJobId,
-                busy: _busy,
-                canEdit: widget.canManage,
-                canManage: widget.canManage,
-                canIncludeOnInvoice: widget.canManage,
-                showVehicle: showVehicle,
-                onEdit: _openFinding,
-                onAddPhotos: _addFindingPhotos,
-                onAddToJob: _addFindingToJob,
-                onResolve: _resolveFinding,
-                onNotApplicable: _markFindingNotApplicable,
-                onReopen: (finding) => _changeFinding(
-                  () => _findingActions.reopen(
-                    widget.businessId,
-                    finding,
-                    customerId: widget.customerId,
-                  ),
-                ),
-                onRemoveFromJob: (finding) => _changeFinding(
-                  () => _findingActions.removeFromJob(
-                    widget.businessId,
-                    finding,
-                    finding['repair_job_id'].toString(),
-                    customerId: widget.customerId,
-                  ),
-                ),
-                onInvoiceChanged: (finding, include) => _changeFinding(
-                  () => _findingActions.setInvoiceFlag(
-                    widget.businessId,
-                    finding,
-                    include,
-                    customerId: widget.customerId,
-                  ),
-                ),
-                photoBuilder: (finding, photo) =>
-                    _findingThumbnail(context, [photo]),
-              ),
+              findings,
             ],
           ),
         );

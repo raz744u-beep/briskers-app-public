@@ -2,8 +2,8 @@ import 'package:flutter/material.dart' hide showDialog, showModalBottomSheet;
 
 import '../core/formatters.dart';
 import '../core/briskers_colors.dart';
-import '../core/module_modal_theme.dart';
 import '../core/briskers_i18n.dart';
+import '../core/module_modal_theme.dart';
 import '../services/invoice_labor_work_summary.dart';
 
 class WorkPerformedEditorSheet extends StatefulWidget {
@@ -133,7 +133,7 @@ class _WorkPerformedEditorSheetState extends State<WorkPerformedEditorSheet>
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
-            tr('workPerformed'),
+            tr('jobWorkNotes'),
             style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
           ),
           if (widget.loadInvoiceLabor != null)
@@ -168,7 +168,7 @@ class _WorkPerformedEditorSheetState extends State<WorkPerformedEditorSheet>
             maxLines: 9,
             cursorColor: BriskersColors.jobs,
             decoration: InputDecoration(
-              hintText: tr('workPerformedHint'),
+              hintText: tr('jobWorkNotesHint'),
               border: const OutlineInputBorder(),
             ),
           ),

@@ -16,6 +16,7 @@ case "$(basename "$baseline")" in
   Briskers-v0.10.9-b4863.apk) expected=382839dc39ff3810cf5c6eca3a101218756784486d907516e51f627c1a56efb1 ;;
   Briskers-v0.10.9-b4867.apk) expected=c6708820ec23879f1d24a1f4e539c81577f182bb3e9509b8d82b37b6b16c52b7 ;;
   Briskers-v0.10.9-b4869.apk) expected=32d0bb42b42f616ee972140404735cd15a413a3289f60c3add2ed9db93206f0e ;;
+  Briskers-v0.10.9-b4870.apk) expected=82ee66da4fb92d48eeaa780c2eee91f3156c8a1e28af31d2566be582cdf1fdab ;;
   *) echo "Unknown signed upgrade baseline" >&2; exit 1 ;;
 esac
 printf '%s  %s\n' "$expected" "$baseline" | sha256sum -c
