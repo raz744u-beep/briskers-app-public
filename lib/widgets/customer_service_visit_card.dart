@@ -14,9 +14,13 @@ class CustomerServiceVisitCard extends StatefulWidget {
     required this.invoices,
     required this.onJob,
     this.repairSummary = '',
+    this.initiallyExpanded = false,
+    this.emptyMessage = 'No repair descriptions saved for this visit.',
   });
   final String date, jobNumber, vehicle, status;
   final String repairSummary;
+  final bool initiallyExpanded;
+  final String emptyMessage;
   final List<String> completed, pending;
   final List<({String number, VoidCallback open})> invoices;
   final VoidCallback? onJob;
@@ -26,7 +30,7 @@ class CustomerServiceVisitCard extends StatefulWidget {
 }
 
 class _CustomerServiceVisitCardState extends State<CustomerServiceVisitCard> {
-  bool _expanded = false;
+  late bool _expanded = widget.initiallyExpanded;
   @override
   Widget build(BuildContext context) {
     final color = operationalJobStatusColor(
@@ -163,7 +167,7 @@ class _CustomerServiceVisitCardState extends State<CustomerServiceVisitCard> {
                       widget.pending,
                     ),
                   if (widget.completed.isEmpty && widget.pending.isEmpty)
-                    const Text('No repair descriptions saved for this visit.'),
+                    Text(widget.emptyMessage),
                 ],
               ],
             ),

@@ -10,6 +10,8 @@ import 'package:briskers_app/local/briskers_local_database.dart';
 import 'package:briskers_app/local/local_database_provider.dart';
 import 'package:briskers_app/services/customer_detail_cache.dart';
 import 'package:briskers_app/screens/customers/customer_service_history_section.dart';
+import 'package:briskers_app/screens/jobs/job_detail_screen.dart';
+import 'package:briskers_app/services/local_payroll_repository.dart';
 import 'package:briskers_app/widgets/customer_service_visit_card.dart';
 import 'bugs35_shared_design_test.dart' show capture;
 
@@ -21,6 +23,69 @@ class _NoNetwork extends HttpOverrides {
 
 void main() {
   setUp(loadHandoffFonts);
+  testWidgets('job history opens with saved completed work and keeps the visit timestamps', (tester) async {
+    tester.view.physicalSize = const Size(360, 820);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    SharedPreferences.setMockInitialValues({});
+    await BriskersConnectionModeController.instance.setMode(BriskersConnectionMode.offline);
+    final db = BriskersLocalDatabase(NativeDatabase.memory());
+    debugUseLocalDatabase(db);
+    addTearDown(() async {
+      debugUseLocalDatabase(null);
+      await db.close();
+      await BriskersConnectionModeController.instance.setMode(BriskersConnectionMode.auto);
+    });
+    await tester.runAsync(() async {
+      final repo = LocalPayrollRepository(db, business: 'shop', owner: true,
+          deviceId: 'owner', assertLanWriter: () async {});
+      await repo.prepare();
+      await db.customStatement(
+        "INSERT INTO local_jobs(id,business_id,access_scope,job_number,title,status,customer_name,vehicle_label) "
+        "VALUES('job','shop','full','J-77','Repair','in_progress','Sample customer','Sample BMW')",
+      );
+      await db.customStatement(
+        "INSERT INTO local_job_visits(id,business_id,job_id,visit_number,reason,opened_at) "
+        "VALUES('visit','shop','job',1,'Initial visit',1796313600)",
+      );
+      await repo.saveEmployeeCompensation(
+        employee: 'chris', name: 'Chris', rate: 4000, weeklyBase: false,
+      );
+      for (final (operation, description, status) in [
+        ('finished', 'Replace radiator', 'Done'),
+        ('open', 'Inspect coolant level', 'Open'),
+      ]) {
+        await repo.saveServiceTask(
+          operation: operation, job: 'job', description: description,
+          mechanics: [{'employee': 'chris', 'name': 'Chris', 'minutes': 90}],
+          start: '2026-12-03', end: '2026-12-03',
+          priority: 'Normal', status: status, treatment: 'unpaid',
+        );
+      }
+    });
+    Future<void> settle(Finder until) async {
+      for (var i = 0; i < 30 && until.evaluate().isEmpty; i++) {
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      await tester.pumpAndSettle();
+    }
+    const history = 'Work / Visit History';
+    await tester.pumpWidget(const MaterialApp(home: JobDetailScreen(
+      businessId: 'shop', jobId: 'job', roleCode: 'owner',
+    )));
+    await settle(find.text(history));
+    await tester.ensureVisible(find.text(history));
+    await tester.tap(find.text(history));
+    await settle(find.textContaining('Replace radiator'));
+    expect(find.text('Completed work'), findsOneWidget);
+    expect(find.textContaining('Replace radiator\nChris · 1.50 hrs'), findsOneWidget);
+    expect(find.textContaining('Inspect coolant level'), findsNothing);
+    expect(find.text('Visit 1'), findsOneWidget);
+    expect(find.text('Initial visit'), findsNothing);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
   testWidgets(
     'offline history searches collapsed repairs/dates/invoices, filters vehicle and survives reopen',
     (tester) async {
