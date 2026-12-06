@@ -23,7 +23,7 @@ class _NoNetwork extends HttpOverrides {
 
 void main() {
   setUp(loadHandoffFonts);
-  testWidgets('job history opens with saved completed work and keeps the visit timestamps', (tester) async {
+  testWidgets('job history shows only completed work for the open job', (tester) async {
     tester.view.physicalSize = const Size(360, 820);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -41,8 +41,9 @@ void main() {
           deviceId: 'owner', assertLanWriter: () async {});
       await repo.prepare();
       await db.customStatement(
-        "INSERT INTO local_jobs(id,business_id,access_scope,job_number,title,status,customer_name,vehicle_label) "
-        "VALUES('job','shop','full','J-77','Repair','in_progress','Sample customer','Sample BMW')",
+        "INSERT INTO local_jobs(id,business_id,access_scope,job_number,title,status,customer_id,customer_name,vehicle_label) "
+        "VALUES('job','shop','full','J-77','Repair','in_progress','customer','Sample customer','Sample BMW'),"
+        "('other','shop','full','J-60','Repair','completed','customer','Sample customer','Sample BMW')",
       );
       await db.customStatement(
         "INSERT INTO local_job_visits(id,business_id,job_id,visit_number,reason,opened_at) "
@@ -51,12 +52,13 @@ void main() {
       await repo.saveEmployeeCompensation(
         employee: 'chris', name: 'Chris', rate: 4000, weeklyBase: false,
       );
-      for (final (operation, description, status) in [
-        ('finished', 'Replace radiator', 'Done'),
-        ('open', 'Inspect coolant level', 'Open'),
+      for (final (job, operation, description, status) in [
+        ('job', 'finished', 'Replace radiator', 'Done'),
+        ('job', 'open', 'Inspect coolant level', 'Open'),
+        ('other', 'other-finished', 'Replace brake pads', 'Done'),
       ]) {
         await repo.saveServiceTask(
-          operation: operation, job: 'job', description: description,
+          operation: operation, job: job, description: description,
           mechanics: [{'employee': 'chris', 'name': 'Chris', 'minutes': 90}],
           start: '2026-12-03', end: '2026-12-03',
           priority: 'Normal', status: status, treatment: 'unpaid',
@@ -81,7 +83,8 @@ void main() {
     expect(find.text('Completed work'), findsOneWidget);
     expect(find.textContaining('Replace radiator\nChris · 1.50 hrs'), findsOneWidget);
     expect(find.textContaining('Inspect coolant level'), findsNothing);
-    expect(find.text('Visit 1'), findsOneWidget);
+    expect(find.textContaining('Replace brake pads'), findsNothing);
+    expect(find.text('Visit 1'), findsNothing);
     expect(find.text('Initial visit'), findsNothing);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
