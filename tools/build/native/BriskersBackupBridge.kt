@@ -12,6 +12,7 @@ import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
 import java.io.IOException
+import java.io.InputStream
 import java.security.DigestInputStream
 import java.security.MessageDigest
 import java.util.Locale
@@ -28,7 +29,7 @@ class BriskersBackupBridge(private val activity: Activity, messenger: BinaryMess
 
     init {
         channel.setMethodCallHandler { call, result ->
-            if (call.method in setOf("pickFolder", "pickRestoreFolder", "pickExpenseIqOriginalsFolder")) {
+            if (call.method in setOf("pickFolder", "pickRestoreFolder", "pickExpenseIqOriginalsFolder", "pickBackupRepository")) {
                 if (pending != null || working) { result.error("busy", "A backup operation is already running", null) }
                 else {
                     pending = result
@@ -93,30 +94,21 @@ class BriskersBackupBridge(private val activity: Activity, messenger: BinaryMess
                                 requireFolderPermission(tree, write = true)
                                 exportFolder(source, tree, name)
                             }
+                            "incrementalIndex" -> {
+                                val tree = Uri.parse(call.argument<String>("tree")!!)
+                                requireFolderPermission(tree, write = true)
+                                incrementalIndex(tree, call.argument<String>("businessId")!!)
+                            }
                             "importFolder" -> {
                                 val tree = Uri.parse(call.argument<String>("tree")!!)
                                 requireFolderPermission(tree, write = false)
                                 val source = DC.buildDocumentUriUsingTree(tree, DC.getTreeDocumentId(tree))
                                 val target = ownedFile(call.argument<String>("destination")!!)
                                 require(!target.exists()) { "Restore staging already exists" }
-                                require(children(source).any { it.name == "backup-info.json" && !it.directory }) {
-                                    "Select one dated backup folder containing backup-info.json"
-                                }
-                                var remaining = 100000
-                                fun copyFolder(uri: Uri, folder: File, depth: Int) {
-                                    require(depth < 32) { "Backup folders too deep" }
-                                    require(folder.mkdirs()) { "Cannot create restore folder" }
-                                    for (child in children(uri)) {
-                                        require(--remaining >= 0) { "Too many backup files" }
-                                        val file = File(folder, safeName(child.name))
-                                        require(!file.exists()) { "Duplicate backup filename" }
-                                        if (child.directory) copyFolder(child.uri, file, depth + 1)
-                                        else read(child.uri).use { input ->
-                                            file.outputStream().use { output -> input.copyTo(output) }
-                                        }
-                                    }
-                                }
-                                copyFolder(source, target, 0)
+                                importFolder(
+                                    source, target, call.argument<String>("repository")?.let(Uri::parse),
+                                    call.argument<String>("businessId")!!,
+                                )
                                 null
                             }
                             else -> throw IllegalArgumentException("Unknown backup operation")
@@ -134,6 +126,7 @@ class BriskersBackupBridge(private val activity: Activity, messenger: BinaryMess
                         }
                         val permission = causes.any { it is SecurityException }
                         val code = when {
+                            error is BackupRepositoryRequired -> "backup_repository_required"
                             outOfSpace -> "storage_full"
                             permission -> "folder_permission"
                             error is UnsupportedOperationException && call.method == "copyApk" -> "apk_unsupported"
@@ -259,29 +252,218 @@ class BriskersBackupBridge(private val activity: Activity, messenger: BinaryMess
     private fun write(uri: Uri) = resolver.openOutputStream(uri, "w")
         ?: throw IOException("Android could not open a backup file for writing.")
 
-    private fun exportFolder(source: File, tree: Uri, name: String): String {
-        val manifestName = "backup-info.json"
-        val manifest = File(source, manifestName).readBytes()
-        val files = JSONObject(String(manifest, Charsets.UTF_8)).getJSONObject("files")
-        val payload = files.keys().asSequence().map { path ->
+    private class BackupRepositoryRequired : IOException(
+        "Select the storage folder containing Briskers_Backup to open this incremental backup."
+    )
+
+    private companion object {
+        const val MANIFEST = "backup-info.json"
+        const val DATABASE = "Database/briskers_local.sqlite"
+    }
+
+    private fun find(parent: Uri, name: String, directory: Boolean): Uri? {
+        val matches = children(parent).filter { it.name == name }
+        require(matches.size <= 1) { "Duplicate backup entry: $name" }
+        return matches.singleOrNull()?.takeIf { it.directory == directory }?.uri
+    }
+
+    private fun manifest(folder: Uri): JSONObject? {
+        val uri = find(folder, MANIFEST, directory = false) ?: return null
+        return read(uri).bufferedReader(Charsets.UTF_8).use { JSONObject(it.readText()) }
+    }
+
+    private fun backupSet(tree: Uri): Uri? {
+        val root = DC.buildDocumentUriUsingTree(tree, DC.getTreeDocumentId(tree))
+        val home = find(root, "Briskers_Backup", directory = true) ?: return null
+        return find(home, "Backups", directory = true)
+    }
+
+    private fun payload(info: JSONObject): List<BackupPayload> {
+        val files = info.getJSONObject("files")
+        return files.keys().asSequence().map { path ->
             val parts = path.split('/')
             parts.forEach { safeName(it) }
             require(parts.size == 2) { "Invalid backup payload path" }
             val entry = files.getJSONObject(path)
             val length = entry.getLong("bytes")
-            require(length >= 0) { "Invalid backup file length" }
-            BackupPayload(path, length, entry.getString("sha256"))
+            val hash = entry.getString("sha256")
+            require(length >= 0 && hash.length == 64 && hash.all { it in "0123456789abcdef" }) {
+                "Invalid backup file information"
+            }
+            BackupPayload(path, length, hash)
+        }.toList()
+    }
+
+    private fun storedPath(folder: String, path: String, info: JSONObject): String =
+        info.optJSONObject("stored_files")?.optString(path)?.takeIf { it.isNotEmpty() }
+            ?: "$folder/$path"
+
+    // Cache complete SAF listings. One query per photograph is prohibitively slow.
+    private inner class BackupFiles(private val backups: Uri) {
+        private val listings = mutableMapOf<Uri, Map<String, Child>>()
+        private fun entry(parent: Uri, name: String, directory: Boolean): Uri? =
+            listings.getOrPut(parent) {
+                val entries = children(parent)
+                val byName = entries.associateBy { it.name }
+                require(byName.size == entries.size) { "Duplicate backup filenames" }
+                byName
+            }[name]?.takeIf { it.directory == directory }?.uri
+
+        fun locate(path: String): Uri? {
+            val parts = path.split('/')
+            require(parts.size == 3 && parts[0].startsWith("backup-")) {
+                "Invalid saved backup path"
+            }
+            parts.forEach { safeName(it) }
+            val dated = entry(backups, parts[0], directory = true) ?: return null
+            val area = entry(dated, parts[1], directory = true) ?: return null
+            return entry(area, parts[2], directory = false)
+        }
+
+        fun open(path: String): InputStream = read(
+            locate(path) ?: throw IOException(
+                "A required backup file is missing. Keep the dated backups together."
+            )
+        )
+    }
+
+    private fun incrementalIndex(tree: Uri, businessId: String): Map<String, String>? {
+        val backups = backupSet(tree) ?: return null
+        val savedFiles = BackupFiles(backups)
+        for (folder in children(backups).filter {
+            it.directory && it.name.startsWith("backup-")
+        }.sortedByDescending { it.name }) {
+            val info = try {
+                manifest(folder.uri)
+            } catch (_: org.json.JSONException) {
+                continue
+            } ?: continue
+            if (info.optInt("format") !in 1..2 || info.optString("business_id") != businessId) continue
+            val index = mutableMapOf<String, String>()
+            for (item in payload(info)) {
+                if (item.path == DATABASE && info.has("database_parts")) continue
+                val path = storedPath(folder.name, item.path, info)
+                if (savedFiles.locate(path) != null) index["${item.bytes}:${item.sha256}"] = path
+            }
+            return index
+        }
+        return null
+    }
+
+    private fun importFolder(source: Uri, target: File, repository: Uri?, businessId: String) {
+        val info = manifest(source) ?: throw IOException(
+            "Select one dated backup folder containing backup-info.json."
+        )
+        require(info.optString("business_id") == businessId && info.optInt("format") in 1..2) {
+            "Unsupported backup or different business."
+        }
+        if (info.getInt("format") == 1) {
+            var remaining = 100000
+            fun copyFolder(uri: Uri, folder: File, depth: Int) {
+                require(depth < 32) { "Backup folders too deep" }
+                require(folder.mkdirs()) { "Cannot create restore folder" }
+                for (child in children(uri)) {
+                    require(--remaining >= 0) { "Too many backup files" }
+                    val file = File(folder, safeName(child.name))
+                    require(!file.exists()) { "Duplicate backup filename" }
+                    if (child.directory) copyFolder(child.uri, file, depth + 1)
+                    else read(child.uri).use { input ->
+                        file.outputStream().use { output -> input.copyTo(output) }
+                    }
+                }
+            }
+            copyFolder(source, target, 0)
+            return
+        }
+
+        val root = repository ?: throw BackupRepositoryRequired()
+        try {
+            requireFolderPermission(root, write = false)
+        } catch (_: SecurityException) {
+            throw BackupRepositoryRequired()
+        }
+        val backups = backupSet(root) ?: throw BackupRepositoryRequired()
+        val dated = children(backups).singleOrNull {
+            it.directory && DC.getDocumentId(it.uri) == DC.getDocumentId(source)
+        } ?: throw BackupRepositoryRequired()
+        if (dated.uri.authority != source.authority) throw BackupRepositoryRequired()
+        val files = BackupFiles(backups)
+        val entries = payload(info).associateBy { it.path }
+        val parts = info.optJSONArray("database_parts")?.let { array ->
+            List(array.length()) { index -> array.getString(index) }
+        }.orEmpty()
+        require(entries.size <= 100000 && parts.size == parts.toSet().size && parts.all {
+            it.startsWith("DatabasePages/") && entries.containsKey(it)
+        }) { "Invalid database blocks" }
+        require(entries.keys.filter { it.startsWith("DatabasePages/") }.toSet() == parts.toSet()) {
+            "Backup database blocks are incomplete"
+        }
+        require(target.mkdirs()) { "Cannot create restore folder" }
+        for ((path, item) in entries) {
+            if (path.startsWith("DatabasePages/")) continue
+            val output = File(target, path)
+            require(output.parentFile!!.isDirectory || output.parentFile!!.mkdirs()) {
+                "Cannot create restore folder"
+            }
+            output.outputStream().use { destination ->
+                for (part in if (path == DATABASE && parts.isNotEmpty()) parts else listOf(path)) {
+                    val entry = entries.getValue(part)
+                    BriskersBackupTransfer.copyChecked(
+                        files.open(storedPath(dated.name, part, info)), destination, entry,
+                    )
+                }
+            }
+            // This also checks the exact order and length of the reconstructed SQLite snapshot.
+            if (path == DATABASE && parts.isNotEmpty()) {
+                BriskersBackupTransfer.verify(output.inputStream(), item)
+            }
+        }
+        for (part in parts) info.getJSONObject("files").remove(part)
+        info.remove("stored_files")
+        info.remove("database_parts")
+        info.put("format", 1)
+        File(target, MANIFEST).writeText(info.toString())
+    }
+
+    private fun exportFolder(source: File, tree: Uri, name: String): String {
+        val manifestName = MANIFEST
+        val manifest = File(source, manifestName).readBytes()
+        val info = JSONObject(String(manifest, Charsets.UTF_8))
+        val increments = info.optJSONObject("stored_files")
+        val allPayload = payload(info)
+        val payload = allPayload.filterNot {
+            increments?.has(it.path) == true || (it.path == DATABASE && info.has("database_parts"))
         }.sortedWith(compareBy {
             when (it.path.substringBefore('/')) {
-                "Database" -> 0
+                "Database", "DatabasePages" -> 0
                 "Photos", "Receipts" -> 1
                 "App" -> 3
                 else -> 2
             }
-        }).toList()
+        })
 
         val root = DC.buildDocumentUriUsingTree(tree, DC.getTreeDocumentId(tree))
         val backups = directory(directory(root, "Briskers_Backup"), "Backups")
+        if (increments != null) {
+            val savedFiles = BackupFiles(backups)
+            val checked = mutableSetOf<Pair<String, String>>()
+            val reused = allPayload.filter { increments.has(it.path) }
+            var lastReport = 0L
+            for ((index, item) in reused.withIndex()) {
+                val path = increments.getString(item.path)
+                if (checked.add(path to "${item.bytes}:${item.sha256}")) {
+                    BriskersBackupTransfer.verify(savedFiles.open(path), item)
+                }
+                val now = SystemClock.elapsedRealtime()
+                if (now - lastReport >= 200) {
+                    lastReport = now
+                    val update = mapOf("operation" to "Checking saved files",
+                        "copied" to index + 1, "total" to reused.size,
+                        "bytes" to 0L, "checked" to 0L, "verified" to 0L, "totalBytes" to 0L)
+                    activity.runOnUiThread { channel.invokeMethod("backupProgress", update) }
+                }
+            }
+        }
         require(children(backups).none { it.name == name }) { "Backup already exists" }
         val destination = create(backups, DC.Document.MIME_TYPE_DIR, name)
         val folders = mutableMapOf<String, Uri>()

@@ -126,8 +126,9 @@ class BackupArchive {
     required String appVersion,
     required Map<String, String> sourceFiles,
     required List<String> warnings,
+    Map<String, Map<String, Object>> reusedFiles = const {},
   }) async {
-    final files = <String, dynamic>{};
+    final files = <String, dynamic>{...reusedFiles};
     await for (final entry in folder.list(
       recursive: true,
       followLinks: false,

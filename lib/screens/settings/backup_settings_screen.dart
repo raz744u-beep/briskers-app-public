@@ -158,7 +158,8 @@ class _BackupSettingsScreenState extends State<BackupSettingsScreen> {
           subtitle: _status == null
               ? null
               : Text(
-                  '${DateTime.parse(_status!['created_at'] as String).toLocal()}\n${_status!['files']} files verified',
+                  '${DateTime.parse(_status!['created_at'] as String).toLocal()}\n'
+                  '${_status!['incremental'] == true ? 'Incremental' : 'Full'} · ${_status!['files']} files verified',
                 ),
         ),
         if (_status?['warnings'] is List)
@@ -189,7 +190,20 @@ class _BackupSettingsScreenState extends State<BackupSettingsScreen> {
                   await LocalBackupService.create(widget.businessId);
                 }),
           icon: const Icon(Icons.save_outlined),
-          label: const Text('Create Backup'),
+          label: const Text('Create Full Backup'),
+        ),
+        OutlinedButton.icon(
+          style: BriskersDialog.cancelStyle,
+          onPressed: _busy || _folder == null
+              ? null
+              : () => _run(() async {
+                  await LocalBackupService.create(
+                    widget.businessId,
+                    incremental: true,
+                  );
+                }),
+          icon: const Icon(Icons.backup_outlined),
+          label: const Text('Create Incremental Backup'),
         ),
         const SizedBox(height: 12),
         ValueListenableBuilder<String>(
@@ -218,7 +232,7 @@ class _BackupSettingsScreenState extends State<BackupSettingsScreen> {
           contentPadding: EdgeInsets.zero,
           title: const Text('Automatic daily backup'),
           subtitle: const Text(
-            'Runs while Briskers is open. Keeps dated copies; older backups are never automatically deleted.',
+            'Saves changes while Briskers is open. The first run makes a full backup if needed. Keep all dated folders together.',
           ),
           value: _automatic,
           onChanged: _busy || _folder == null
@@ -263,7 +277,7 @@ class _BackupSettingsScreenState extends State<BackupSettingsScreen> {
         ),
         const SizedBox(height: 12),
         const Text(
-          'A copy on this phone alone cannot protect against losing the phone. Verify that your chosen storage or folder-sync app has copied the dated backup elsewhere. Backups contain private shop records; keep the destination private.',
+          'Copy the entire Briskers_Backup folder to private storage off this device. An incremental restore may need files from earlier dated folders.',
         ),
       ],
     ),

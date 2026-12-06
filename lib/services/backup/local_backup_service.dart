@@ -15,6 +15,7 @@ import '../device_owner_authorization.dart';
 import '../offline_attachment_mirror_service.dart';
 import 'backup_archive.dart';
 import 'expenseiq_originals_import.dart';
+import 'incremental_backup.dart';
 import 'restored_attachment_lookup.dart';
 
 class LocalBackupService {
@@ -136,7 +137,10 @@ class LocalBackupService {
     }
   }
 
-  static Future<Map<String, dynamic>> create(String businessId) async {
+  static Future<Map<String, dynamic>> create(
+    String businessId, {
+    bool incremental = false,
+  }) async {
     await authorize(businessId);
     if (_busy) throw StateError('A backup or restore is already running');
     _busy = true;
@@ -147,10 +151,24 @@ class LocalBackupService {
       final prefs = await SharedPreferences.getInstance();
       final tree = prefs.getString(rootKey);
       if (tree == null) throw StateError('Choose a backup folder first');
+      Map<Object?, Object?>? priorFiles;
+      if (incremental) {
+        progress.value = 'Finding saved backup files';
+        priorFiles = await channel.invokeMapMethod<Object?, Object?>(
+          'incrementalIndex',
+          {'tree': tree, 'businessId': businessId},
+        );
+      }
+      final plan = priorFiles == null ? null : IncrementalBackup(priorFiles);
       final root = await getTemporaryDirectory();
       scratch = await root.createTemp('briskers-backup-');
       progress.value = 'Database · Saving a SQLite snapshot';
-      final manifest = await snapshot(businessId, scratch);
+      final manifest = await snapshot(businessId, scratch, incremental: plan);
+      final fileCount = (manifest['files'] as Map).length;
+      if (plan != null) {
+        progress.value = 'Preparing changed database blocks';
+        await plan.prepare(scratch, manifest);
+      }
       progress.value = 'Copying backup to your folder and checking every file';
       final name =
           'backup-${DateTime.now().toUtc().toIso8601String().replaceAll(':', '-')}-${DateTime.now().microsecondsSinceEpoch}';
@@ -167,14 +185,17 @@ class LocalBackupService {
         'complete': manifest['complete'],
         'warnings': manifest['warnings'],
         'folder': exported,
-        'files': (manifest['files'] as Map).length,
+        'files': fileCount,
+        'incremental': plan != null,
+        'destination': tree,
       };
       await prefs.setString(statusKey, jsonEncode(status));
       final update = transferProgress.value;
       final summary = update == null ? '' : '\n${update.byteSummary}';
+      final type = plan == null ? 'Full backup' : 'Incremental backup';
       progress.value = manifest['complete'] == true
-          ? 'Backup verified$summary'
-          : 'Backup saved with warnings$summary';
+          ? '$type verified$summary'
+          : '$type saved with warnings$summary';
       return status;
     } catch (error) {
       progress.value = '';
@@ -196,8 +217,9 @@ class LocalBackupService {
 
   static Future<Map<String, dynamic>> snapshot(
     String businessId,
-    Directory folder,
-  ) async {
+    Directory folder, {
+    IncrementalBackup? incremental,
+  }) async {
     final dbFile = File('${folder.path}/Database/briskers_local.sqlite');
     await dbFile.parent.create(recursive: true);
     // SQLite's own snapshot includes committed WAL pages; copying a live .sqlite
@@ -245,10 +267,25 @@ class LocalBackupService {
           if (type != FileSystemEntityType.file) {
             throw StateError('Original unavailable');
           }
-          await File(path).copy(destination.path);
+          final file = File(path);
+          if (await file.length() == 0) {
+            throw StateError('Original is empty');
+          }
+          if (incremental == null || !await incremental.reuse(relative, file)) {
+            final copied = await file.copy(destination.path);
+            if (await copied.length() == 0) {
+              throw StateError('Original is empty');
+            }
+          }
         }
-        if (await destination.length() == 0) {
-          throw StateError('Original is empty');
+        if (original.startsWith('content://')) {
+          if (await destination.length() == 0) {
+            throw StateError('Original is empty');
+          }
+          if (incremental != null &&
+              await incremental.reuse(relative, destination)) {
+            await destination.delete();
+          }
         }
         sourceFiles[original] = relative;
         if (!original.startsWith('content://')) {
@@ -369,6 +406,7 @@ class LocalBackupService {
       appVersion: '${info.version}+${info.buildNumber}',
       sourceFiles: sourceFiles,
       warnings: warnings,
+      reusedFiles: incremental?.reusedFiles ?? const {},
     );
   }
 
@@ -386,10 +424,29 @@ class LocalBackupService {
       container = await root.createTemp('backup-review-');
       progress.value = 'Reading and verifying backup';
       final imported = Directory('${container.path}/import');
-      await channel.invokeMethod<void>('importFolder', {
+      final prefs = await SharedPreferences.getInstance();
+      final arguments = <String, Object?>{
         'tree': tree,
         'destination': imported.path,
-      });
+        'repository': prefs.getString(rootKey),
+        'businessId': businessId,
+      };
+      try {
+        await channel.invokeMethod<void>('importFolder', arguments);
+      } on PlatformException catch (error) {
+        if (error.code != 'backup_repository_required') rethrow;
+        progress.value = 'Select the folder containing Briskers_Backup';
+        final repository = await channel.invokeMethod<String>(
+          'pickBackupRepository',
+        );
+        if (repository == null) {
+          await container.delete(recursive: true);
+          progress.value = '';
+          return null;
+        }
+        arguments['repository'] = repository;
+        await channel.invokeMethod<void>('importFolder', arguments);
+      }
       await BackupArchive.verify(imported, businessId: businessId);
       final restored = Directory('${container.path}/Restored');
       await BackupArchive.restoreTo(imported, restored, businessId: businessId);
@@ -642,13 +699,15 @@ class LocalBackupService {
         final status = jsonDecode(raw) as Map;
         final time = DateTime.tryParse(status['created_at'] as String? ?? '');
         if (time != null &&
+            (status['destination'] == null ||
+                status['destination'] == prefs.getString(rootKey)) &&
             DateTime.now().toUtc().difference(time) < const Duration(days: 1)) {
           return;
         }
       }
       final business = prefs.getString('briskers_backup_business_v1');
       if (business == null) return;
-      await create(business);
+      await create(business, incremental: true);
     } catch (error) {
       progress.value = 'Automatic backup failed. ${failureMessage(error)}';
     }
@@ -680,7 +739,8 @@ class BackupTransferProgress {
   String get byteSummary =>
       '${_size(transferred)} transferred · ${_size(verified)} verified';
 
-  String get description =>
-      '$operation · Copying ${_count.format(copied)} of ${_count.format(total)} files'
-      '\n$byteSummary';
+  String get description => operation == 'Checking saved files'
+      ? '$operation · ${_count.format(copied)} of ${_count.format(total)}'
+      : '$operation · Copying ${_count.format(copied)} of ${_count.format(total)} files'
+            '\n$byteSummary';
 }

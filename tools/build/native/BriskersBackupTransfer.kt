@@ -47,7 +47,7 @@ internal class BriskersBackupTransfer(
                 throw IOException("Invalid backup source path: ${entry.path}")
             }
             val operation = when (entry.path.substringBefore('/')) {
-                "Database" -> "Database"
+                "Database", "DatabasePages" -> "Database"
                 "App" -> "APK"
                 "Photos", "Receipts" -> "Photos"
                 else -> "Documents"
@@ -79,10 +79,15 @@ internal class BriskersBackupTransfer(
     }
 
     companion object {
+        fun copyChecked(input: InputStream, output: OutputStream, entry: BackupPayload) {
+            verify(input, entry, onChunk = { buffer, count -> output.write(buffer, 0, count) })
+        }
+
         fun verify(
             input: InputStream,
             entry: BackupPayload,
             buffer: ByteArray = ByteArray(128 * 1024),
+            onChunk: (ByteArray, Int) -> Unit = { _, _ -> },
             onRead: (Int) -> Unit = {},
         ) {
             val digest = MessageDigest.getInstance("SHA-256")
@@ -94,6 +99,7 @@ internal class BriskersBackupTransfer(
                     bytes += count
                     if (bytes > entry.bytes) throw IOException("Backup copy verification failed: ${entry.path}")
                     digest.update(buffer, 0, count)
+                    onChunk(buffer, count)
                     onRead(count)
                 }
             }
