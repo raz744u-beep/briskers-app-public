@@ -23,8 +23,8 @@ class _NoNetwork extends HttpOverrides {
 
 void main() {
   setUp(loadHandoffFonts);
-  testWidgets('job history shows only completed work for the open job', (tester) async {
-    tester.view.physicalSize = const Size(360, 820);
+  testWidgets('offline job detail keeps tiles reachable, saves notes and scopes history', (tester) async {
+    tester.view.physicalSize = const Size(360, 740);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     SharedPreferences.setMockInitialValues({});
@@ -46,8 +46,8 @@ void main() {
         "('other','shop','full','J-60','Repair','completed','customer','Sample customer','Sample BMW')",
       );
       await db.customStatement(
-        "INSERT INTO local_job_visits(id,business_id,job_id,visit_number,reason,opened_at) "
-        "VALUES('visit','shop','job',1,'Initial visit',1796313600)",
+        "INSERT INTO local_job_visits(id,business_id,job_id,visit_number,reason,opened_at,sync_state) "
+        "VALUES('visit','shop','job',1,'Initial visit',1796313600,'pending')",
       );
       await repo.saveEmployeeCompensation(
         employee: 'chris', name: 'Chris', rate: 4000, weeklyBase: false,
@@ -73,10 +73,41 @@ void main() {
       await tester.pumpAndSettle();
     }
     const history = 'Work / Visit History';
-    await tester.pumpWidget(const MaterialApp(home: JobDetailScreen(
-      businessId: 'shop', jobId: 'job', roleCode: 'owner',
-    )));
-    await settle(find.text(history));
+    for (final dock in [null, const SizedBox(height: 64)]) {
+      await tester.pumpWidget(MaterialApp(home: JobDetailScreen(
+        businessId: 'shop', jobId: 'job', roleCode: 'owner',
+        bottomNavigationBar: dock,
+      )));
+      await settle(find.text(history));
+      final list = find.byType(ListView).first;
+      final newAction = find.widgetWithText(FloatingActionButton, 'New');
+      final newPosition = tester.getRect(newAction);
+      await tester.drag(list, const Offset(0, -740));
+      await tester.pumpAndSettle();
+      final profitability = find.ancestor(
+        of: find.text('Job Profitability'),
+        matching: find.byType(Card),
+      ).first;
+      expect(profitability.hitTestable(), findsOneWidget);
+      expect(newAction.hitTestable(), findsOneWidget);
+      expect(tester.getRect(newAction), newPosition);
+      expect(tester.getBottomRight(profitability).dy,
+          lessThan(tester.getTopRight(newAction).dy));
+    }
+    await tester.ensureVisible(find.text('Work Notes'));
+    await tester.tap(find.text('Work Notes'));
+    await settle(find.text('Add note'));
+    expect(find.text('No work notes yet.'), findsOneWidget);
+    expect(find.text('Saved locally • waiting to sync'), findsNothing);
+    await tester.tap(find.text('Add note'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'Rechecked coolant level.');
+    await tester.tap(find.text('Save'));
+    await settle(find.text('Rechecked coolant level.'));
+    expect(find.text('Edit notes'), findsOneWidget);
+    expect(find.text('Rechecked coolant level.'), findsOneWidget);
+    await tester.tap(find.byTooltip('Close'));
+    await tester.pumpAndSettle();
     await tester.ensureVisible(find.text(history));
     await tester.tap(find.text(history));
     await settle(find.textContaining('Replace radiator'));

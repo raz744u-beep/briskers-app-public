@@ -327,6 +327,13 @@ class _JobDetailScreenState extends State<JobDetailScreen>
       _jobCapability('request_job');
   bool get _canEditWork =>
       _job?['_first_frame_only'] != true && _jobCapability('edit_work');
+  bool get _canEditWorkNotes =>
+      !_contentBlocked &&
+      (_canEditWork ||
+          (!_onlineReady &&
+              _owner &&
+              _job?['_first_frame_only'] != true &&
+              _job?['_local_snapshot'] == true));
   bool get _canEditFindings => canEditJobFindings(
     firstFrameOnly: _job?['_first_frame_only'] == true,
     contentBlocked: _contentBlocked,
@@ -2315,25 +2322,34 @@ class _JobDetailScreenState extends State<JobDetailScreen>
   }
 
   Future<void> _editWorkSummary({bool fillFromInvoice = false}) async {
-    if (!_canEditWork) return;
-    final visits = List<dynamic>.from(_job?['visits'] ?? const []);
-    if (visits.isEmpty || _busy) return;
-    final current = Map<String, dynamic>.from(visits.first as Map);
+    if (!_canEditWorkNotes || _busy) return;
+    final visits = _job?['visits'] as List? ?? const [];
+    final current = visits.isEmpty ? null : visits.first as Map;
+    final initialValue = current?['work_summary']?.toString().trim() ?? '';
 
-    if (current['sync_state'] == 'conflict') return;
+    if (current?['sync_state'] == 'conflict') return;
+    final business = widget.businessId;
+    final job = _jobId;
     final value = await showModalBottomSheet<String>(
       context: context,
       showDragHandle: true,
       isScrollControlled: true,
       useSafeArea: true,
       builder: (editorContext) => WorkPerformedEditorSheet(
-        initialValue: current['work_summary']?.toString() ?? '',
+        initialValue: initialValue,
         loadInvoiceLabor: _canSeeFinancial
             ? () => _loadInvoiceLabor(editorContext) : null,
         fillOnOpen: fillFromInvoice,
       ),
     );
-    if (!mounted || value == null || _contentBlocked || !_canEditWork) return;
+    if (!mounted ||
+        value == null ||
+        value == initialValue ||
+        business != widget.businessId ||
+        job != _jobId ||
+        !_canEditWorkNotes) {
+      return;
+    }
 
     setState(() {
       _busy = true;
@@ -2342,8 +2358,8 @@ class _JobDetailScreenState extends State<JobDetailScreen>
 
     try {
       await _offlineWorkFindings.saveLocalWorkSummary(
-        widget.businessId,
-        _jobId,
+        business,
+        job,
         workSummary: await _jobTextForStorage(value),
       );
       await _refreshLocalWorkFindings();
@@ -4830,7 +4846,7 @@ class _JobDetailScreenState extends State<JobDetailScreen>
   ) {
     final syncState =
         currentVisit?['sync_state']?.toString() ?? 'synced';
-    final waiting = syncState == 'pending';
+    final waiting = syncState == 'pending' && workSummary.isNotEmpty;
     final conflict = syncState == 'conflict';
 
     return _JobDrawerSurface(
@@ -4895,11 +4911,11 @@ class _JobDetailScreenState extends State<JobDetailScreen>
                   ],
                 ),
               ),
-            const Text('Additional / historical work notes',style:TextStyle(fontWeight:FontWeight.w700)),
-            const SizedBox(height:8),
-            Text(workSummary.isEmpty?'Optional notes. Completed work is recorded automatically from tasks.':workSummary,
-              style:const TextStyle(fontSize:19,height:1.45,fontWeight:FontWeight.w500)),
-            if (currentVisit != null && _canEditWork) ...[
+            Text(
+              workSummary.isEmpty ? tr('jobWorkNotesEmpty') : workSummary,
+              style: const TextStyle(fontSize: 16, height: 1.45),
+            ),
+            if (_canEditWorkNotes) ...[
               const SizedBox(height: 8),
               Wrap(
                 alignment: WrapAlignment.end,
@@ -4914,7 +4930,9 @@ class _JobDetailScreenState extends State<JobDetailScreen>
                   TextButton.icon(
                     onPressed: _busy || conflict ? null : _editWorkSummary,
                     icon: Icon(workSummary.isEmpty ? Icons.add_circle_outline : Icons.edit_outlined),
-                    label: Text(workSummary.isEmpty ? 'Add' : 'Edit'),
+                    label: Text(
+                      tr(workSummary.isEmpty ? 'jobWorkNotesAdd' : 'jobWorkNotesEdit'),
+                    ),
                   ),
                 ],
               ),
@@ -5379,7 +5397,7 @@ class _JobDetailScreenState extends State<JobDetailScreen>
       case 'findings':
         return tr('vehicleFindings');
       case 'work':
-        return 'Work Notes';
+        return tr('jobWorkNotes');
       case 'history':
         return tr('jobHistory');
       case 'documents':
@@ -5860,6 +5878,12 @@ class _JobDetailScreenState extends State<JobDetailScreen>
       );
     }
 
+    final showNew = (_canEditFindings || _canManage || _canRecordJobExpense) &&
+        MediaQuery.viewInsetsOf(context).bottom == 0;
+    final bottomInset = widget.bottomNavigationBar == null
+        ? MediaQuery.paddingOf(context).bottom
+        : 0.0;
+
     return MediaQuery(
       data: MediaQuery.of(context).copyWith(textScaler: TextScaler.noScaling),
       child: Scaffold(
@@ -5953,11 +5977,8 @@ class _JobDetailScreenState extends State<JobDetailScreen>
           ),
         ],
       ),
-      // The navigation dock is the only bottom bar. Keep the New action
-      // floating above it so the surrounding area remains transparent.
       bottomNavigationBar: widget.bottomNavigationBar,
-      floatingActionButton: (_canEditFindings || _canManage || _canRecordJobExpense) &&
-              MediaQuery.viewInsetsOf(context).bottom == 0
+      floatingActionButton: showNew
           ? FloatingActionButton.extended(
               heroTag: 'job-detail-new-$_jobId',
               onPressed: _busy ? null : _showNewMenu,
@@ -5972,11 +5993,15 @@ class _JobDetailScreenState extends State<JobDetailScreen>
             )
           : null,
       floatingActionButtonLocation: FloatingActionButtonLocation.endFloat,
-      body: Stack(
-        children: [
-          RefreshIndicator(
+      // Keep scrolling content above the fixed action even at the bottom.
+      body: Padding(
+        padding: EdgeInsets.only(bottom: bottomInset + (showNew ? 76 : 0)),
+        child: RefreshIndicator(
         onRefresh: _load,
-        child: ListView(controller: _scrollController, padding: const EdgeInsets.fromLTRB(10, 5, 10, 74), children: [
+        child: ListView(
+          controller: _scrollController,
+          padding: const EdgeInsets.fromLTRB(10, 5, 10, 12),
+          children: [
           _summaryCard(
             customerName: customerName,
             vehicle: vehicle,
@@ -6076,7 +6101,7 @@ class _JobDetailScreenState extends State<JobDetailScreen>
                   Expanded(
                     child: categoryTile(
                       'work',
-                      'Work Notes',
+                      tr('jobWorkNotes'),
                       Icons.build_outlined,
                       const Color(0xFF15988F),
                       badge(workCount),
@@ -6142,7 +6167,6 @@ class _JobDetailScreenState extends State<JobDetailScreen>
           ],
         ]),
       ),
-        ],
       ),
       ),
     );
