@@ -1032,6 +1032,44 @@ void main() {
     expect(find.textContaining('waiting to sync'), findsNothing);
   });
 
+  testWidgets('compact findings fit a phone and expand only the chosen record', (tester) async {
+    tester.view.physicalSize = const Size(360, 720);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final events = <String>[];
+    Future<void> ignored(Map<String, dynamic> finding) async {}
+    await tester.pumpWidget(MaterialApp(home: Scaffold(
+      body: SingleChildScrollView(
+        padding: const EdgeInsets.all(14),
+        child: VehicleFindings(
+          compact: true,
+          findings: [finding('fixture-f1')],
+          onAddFinding: () => events.add('add'),
+          onEdit: ignored,
+          onAddPhotos: ignored,
+          onAddToJob: (row) async => events.add('job:${row['id']}'),
+          onResolve: ignored,
+          onReopen: ignored,
+          onNotApplicable: (row, note) async {},
+          onInvoiceChanged: (row, include) async => events.add('invoice:${row['id']}:$include'),
+        ),
+      ),
+    )));
+    expect(find.text('Unresolved 1'), findsOneWidget);
+    expect(find.text('Resolved 0'), findsOneWidget);
+    expect(find.text('Add to Job'), findsNothing);
+    await tester.tap(find.text('Add finding'));
+    await tester.tap(find.byKey(const PageStorageKey('compact-finding-toggle-fixture-f1')));
+    await tester.pumpAndSettle();
+    expect(find.text('Add photos or video'), findsOneWidget);
+    expect(find.byTooltip('Change status'), findsOneWidget);
+    expect(find.text('Include in Invoice Notes'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('finding-invoice-fixture-f1')));
+    await tester.tap(find.text('Add to Job'));
+    expect(events, ['add', 'invoice:fixture-f1:true', 'job:fixture-f1']);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets(
     'shared interface deduplicates IDs and labels all three statuses',
     (tester) async {

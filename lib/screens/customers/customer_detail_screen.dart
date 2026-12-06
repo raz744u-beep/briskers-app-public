@@ -606,8 +606,15 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen>
       context,
       MaterialPageRoute(
         builder: (_) => Scaffold(
-          appBar: AppBar(title: const Text('All Vehicle Findings')),
-          body: ListView(children: [
+          backgroundColor: const Color(0xFFF3F5FA),
+          appBar: const ApprovedTasksHeader(
+            title: 'All Vehicle Findings',
+            titleFontSize: 17,
+            titleMaxLines: 2,
+          ),
+          body: ListView(padding: EdgeInsets.fromLTRB(
+            14, 12, 14, 24 + MediaQuery.viewPaddingOf(context).bottom,
+          ), children: [
             CustomerVehicleFindingsSection(
               businessId: widget.businessId,
               customerId: _customerId,
@@ -615,6 +622,7 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen>
               canManage: _canManageQuickActions,
               canDelete: widget.roleCode == 'owner',
               initiallyExpanded: true,
+              standalone: true,
             ),
           ]),
         ),
