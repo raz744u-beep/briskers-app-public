@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -14,6 +15,8 @@ import '../../core/connection_mode.dart';
 import '../device_owner_authorization.dart';
 import '../offline_attachment_mirror_service.dart';
 import 'backup_archive.dart';
+import 'backup_record_changes.dart';
+import 'backup_summary.dart';
 import 'expenseiq_originals_import.dart';
 import 'incremental_backup.dart';
 import 'restored_attachment_lookup.dart';
@@ -21,6 +24,7 @@ import 'restored_attachment_lookup.dart';
 class LocalBackupService {
   static const channel = MethodChannel('com.briskers/backup');
   static final progress = ValueNotifier<String>('');
+  static final backupsSaved = ValueNotifier<int>(0);
   static final transferProgress = ValueNotifier<BackupTransferProgress?>(null);
 
   static void listenForTransferProgress() {
@@ -151,30 +155,63 @@ class LocalBackupService {
       final prefs = await SharedPreferences.getInstance();
       final tree = prefs.getString(rootKey);
       if (tree == null) throw StateError('Choose a backup folder first');
-      Map<Object?, Object?>? priorFiles;
-      if (incremental) {
-        progress.value = 'Finding saved backup files';
-        priorFiles = await channel.invokeMapMethod<Object?, Object?>(
-          'incrementalIndex',
-          {'tree': tree, 'businessId': businessId},
-        );
-      }
-      final plan = priorFiles == null ? null : IncrementalBackup(priorFiles);
       final root = await getTemporaryDirectory();
       scratch = await root.createTemp('briskers-backup-');
+      final payload = Directory('${scratch.path}/payload');
+      final previousPath = '${scratch.path}/previous.sqlite';
+      Map<Object?, Object?>? baseline;
+      if (incremental) {
+        progress.value = 'Finding saved backup files';
+        baseline = await channel.invokeMapMethod<Object?, Object?>(
+          'incrementalIndex',
+          {
+            'tree': tree,
+            'businessId': businessId,
+            'previousDatabase': previousPath,
+          },
+        );
+      }
+      final plan = baseline == null
+          ? null
+          : IncrementalBackup(baseline['index'] as Map<Object?, Object?>);
       progress.value = 'Database · Saving a SQLite snapshot';
-      final manifest = await snapshot(businessId, scratch, incremental: plan);
-      final fileCount = (manifest['files'] as Map).length;
+      final manifest = await snapshot(businessId, payload, incremental: plan);
+      Map<String, Map<String, int>>? recordChanges;
+      if (baseline?['canCompareRecords'] == true) {
+        progress.value = 'Comparing shop records';
+        final currentPath = '${payload.path}/${IncrementalBackup.databasePath}';
+        try {
+          recordChanges = await Isolate.run(
+            () => BackupRecordChanges.compare(
+              previousPath,
+              currentPath,
+              businessId,
+            ),
+          );
+        } on SqliteException {
+          // A comparison failure must not prevent the new snapshot from saving.
+        }
+        await File(previousPath).delete();
+      }
       if (plan != null) {
         progress.value = 'Preparing changed database blocks';
-        await plan.prepare(scratch, manifest);
+        await plan.prepare(payload, manifest);
       }
+      final details = summarizeBackup(
+        manifest,
+        baseline: baseline,
+        recordChanges: recordChanges,
+      );
+      manifest['summary'] = details;
+      await File(
+        '${payload.path}/${BackupArchive.manifestName}',
+      ).writeAsString(jsonEncode(manifest), flush: true);
       progress.value = 'Copying backup to your folder and checking every file';
       final name =
           'backup-${DateTime.now().toUtc().toIso8601String().replaceAll(':', '-')}-${DateTime.now().microsecondsSinceEpoch}';
       final exported = await channel.invokeMethod<String>('exportFolder', {
         'tree': tree,
-        'source': scratch.path,
+        'source': payload.path,
         'name': name,
       });
       if (exported == null) {
@@ -185,11 +222,13 @@ class LocalBackupService {
         'complete': manifest['complete'],
         'warnings': manifest['warnings'],
         'folder': exported,
-        'files': fileCount,
+        'files': details['current_files'],
+        'summary': details,
         'incremental': plan != null,
         'destination': tree,
       };
       await prefs.setString(statusKey, jsonEncode(status));
+      backupsSaved.value++;
       final update = transferProgress.value;
       final summary = update == null ? '' : '\n${update.byteSummary}';
       final type = plan == null ? 'Full backup' : 'Incremental backup';

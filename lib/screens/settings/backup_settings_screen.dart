@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:intl/intl.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/briskers_colors.dart';
@@ -25,8 +26,29 @@ class _BackupSettingsScreenState extends State<BackupSettingsScreen> {
   @override
   void initState() {
     super.initState();
+    LocalBackupService.backupsSaved.addListener(_load);
     _load();
   }
+
+  @override
+  void dispose() {
+    LocalBackupService.backupsSaved.removeListener(_load);
+    super.dispose();
+  }
+
+  Future<void> _showBackupDetails(Map details) => showDialog<void>(
+    context: context,
+    builder: (context) => BriskersDialog(
+      title: 'Backup details',
+      content: _BackupDetails(details: details),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Close'),
+        ),
+      ],
+    ),
+  );
 
   Future<void> _load() async {
     final prefs = await SharedPreferences.getInstance();
@@ -162,6 +184,15 @@ class _BackupSettingsScreenState extends State<BackupSettingsScreen> {
                   '${_status!['incremental'] == true ? 'Incremental' : 'Full'} · ${_status!['files']} files verified',
                 ),
         ),
+        if (_status?['summary'] case final Map details)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              icon: const Icon(Icons.list_alt_outlined),
+              label: const Text('View backup details'),
+              onPressed: () => _showBackupDetails(details),
+            ),
+          ),
         if (_status?['warnings'] is List)
           for (final warning in (_status!['warnings'] as List))
             Padding(
@@ -279,6 +310,99 @@ class _BackupSettingsScreenState extends State<BackupSettingsScreen> {
         const Text(
           'Copy the entire Briskers_Backup folder to private storage off this device. An incremental restore may need files from earlier dated folders.',
         ),
+      ],
+    ),
+  );
+}
+
+class _BackupDetails extends StatelessWidget {
+  const _BackupDetails({required this.details});
+
+  final Map details;
+
+  static final _number = NumberFormat.decimalPattern();
+
+  String _filesAndSize(String prefix) {
+    final files = details['${prefix}_files'] as int;
+    final bytes = details['${prefix}_bytes'] as int;
+    final count = '${_number.format(files)} ${files == 1 ? 'file' : 'files'}';
+    final size = bytes >= 1073741824
+        ? '${(bytes / 1073741824).toStringAsFixed(2)} GiB'
+        : bytes >= 1048576
+        ? '${(bytes / 1048576).toStringAsFixed(2)} MiB'
+        : '${_number.format(bytes)} bytes';
+    return '$count · $size';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final previous = details['previous_files'] is int;
+    final previousDate = DateTime.tryParse(
+      details['previous_at']?.toString() ?? '',
+    );
+    final records = details['record_changes'];
+    final photosCopied = _number.format(details['photos_copied']);
+    final photosReused = _number.format(details['photos_reused']);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (previous) ...[
+          _line('Previous restore point', _filesAndSize('previous')),
+          if (previousDate != null)
+            Text(DateFormat.yMMMd().add_jm().format(previousDate.toLocal())),
+          const SizedBox(height: 10),
+        ],
+        _line('This restore point', _filesAndSize('current')),
+        const SizedBox(height: 10),
+        _line('Data written this run', _filesAndSize('written')),
+        const SizedBox(height: 10),
+        _line(
+          'Photos',
+          '$photosCopied copied${previous ? ' · $photosReused reused' : ''}',
+        ),
+        if (previous) ...[
+          const Divider(height: 24),
+          const Text(
+            'Shop record changes',
+            style: TextStyle(fontWeight: FontWeight.w700),
+          ),
+          const SizedBox(height: 6),
+          if (records is! Map)
+            const Text(
+              'Record counts could not be compared with the previous backup.',
+            )
+          else if (records.isEmpty)
+            const Text('No changes found in the tracked shop records.')
+          else
+            for (final entry in records.entries)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: _line(
+                  entry.key.toString(),
+                  (entry.value as Map).entries
+                      .where((count) => count.value != 0)
+                      .map(
+                        (count) =>
+                            '${_number.format(count.value)} ${count.key}',
+                      )
+                      .join(' · '),
+                ),
+              ),
+        ],
+        const SizedBox(height: 10),
+        const Text('File totals exclude the backup index.'),
+      ],
+    );
+  }
+
+  Widget _line(String title, String value) => Text.rich(
+    TextSpan(
+      children: [
+        TextSpan(
+          text: '$title\n',
+          style: const TextStyle(fontWeight: FontWeight.w600),
+        ),
+        TextSpan(text: value),
       ],
     ),
   );

@@ -97,7 +97,10 @@ class BriskersBackupBridge(private val activity: Activity, messenger: BinaryMess
                             "incrementalIndex" -> {
                                 val tree = Uri.parse(call.argument<String>("tree")!!)
                                 requireFolderPermission(tree, write = true)
-                                incrementalIndex(tree, call.argument<String>("businessId")!!)
+                                incrementalIndex(
+                                    tree, call.argument<String>("businessId")!!,
+                                    ownedFile(call.argument<String>("previousDatabase")!!),
+                                )
                             }
                             "importFolder" -> {
                                 val tree = Uri.parse(call.argument<String>("tree")!!)
@@ -327,7 +330,7 @@ class BriskersBackupBridge(private val activity: Activity, messenger: BinaryMess
         )
     }
 
-    private fun incrementalIndex(tree: Uri, businessId: String): Map<String, String>? {
+    private fun incrementalIndex(tree: Uri, businessId: String, previousDatabase: File): Map<String, Any>? {
         val backups = backupSet(tree) ?: return null
         val savedFiles = BackupFiles(backups)
         for (folder in children(backups).filter {
@@ -339,15 +342,70 @@ class BriskersBackupBridge(private val activity: Activity, messenger: BinaryMess
                 continue
             } ?: continue
             if (info.optInt("format") !in 1..2 || info.optString("business_id") != businessId) continue
+            val entries = payload(info).associateBy { it.path }
             val index = mutableMapOf<String, String>()
-            for (item in payload(info)) {
+            for (item in entries.values) {
                 if (item.path == DATABASE && info.has("database_parts")) continue
                 val path = storedPath(folder.name, item.path, info)
                 if (savedFiles.locate(path) != null) index["${item.bytes}:${item.sha256}"] = path
             }
-            return index
+            val originals = entries.values.filterNot { it.path.startsWith("DatabasePages/") }
+            // The earlier database is staged only for reporting; its absence
+            // must not prevent a new backup from the current database.
+            val canCompare = try {
+                val parts = databaseParts(info, entries)
+                copySavedFile(savedFiles, folder.name, info, entries, DATABASE, parts, previousDatabase)
+                true
+            } catch (_: IOException) {
+                previousDatabase.delete()
+                false
+            } catch (_: IllegalArgumentException) {
+                previousDatabase.delete()
+                false
+            }
+            return mapOf(
+                "index" to index,
+                "previousFiles" to originals.size,
+                "previousBytes" to originals.sumOf { it.bytes },
+                "previousCreatedAt" to info.optString("created_at"),
+                "canCompareRecords" to canCompare,
+            )
         }
         return null
+    }
+
+    private fun databaseParts(info: JSONObject, entries: Map<String, BackupPayload>): List<String> {
+        val parts = info.optJSONArray("database_parts")?.let { array ->
+            List(array.length()) { index -> array.getString(index) }
+        }.orEmpty()
+        require(entries.containsKey(DATABASE) && entries.size <= 100000 &&
+            parts.size == parts.toSet().size && parts.all {
+                it.startsWith("DatabasePages/") && entries.containsKey(it)
+            }) { "Invalid database blocks" }
+        require(entries.keys.filter { it.startsWith("DatabasePages/") }.toSet() == parts.toSet()) {
+            "Backup database blocks are incomplete"
+        }
+        return parts
+    }
+
+    private fun copySavedFile(
+        files: BackupFiles, name: String, info: JSONObject, entries: Map<String, BackupPayload>,
+        path: String, databaseParts: List<String>, output: File,
+    ) {
+        val parts = if (path == DATABASE && databaseParts.isNotEmpty()) databaseParts else listOf(path)
+        require(output.parentFile!!.isDirectory || output.parentFile!!.mkdirs()) {
+            "Cannot create backup staging folder"
+        }
+        output.outputStream().use { destination ->
+            for (part in parts) {
+                BriskersBackupTransfer.copyChecked(
+                    files.open(storedPath(name, part, info)), destination, entries.getValue(part),
+                )
+            }
+        }
+        if (path == DATABASE && databaseParts.isNotEmpty()) {
+            BriskersBackupTransfer.verify(output.inputStream(), entries.getValue(path))
+        }
     }
 
     private fun importFolder(source: Uri, target: File, repository: Uri?, businessId: String) {
@@ -389,34 +447,11 @@ class BriskersBackupBridge(private val activity: Activity, messenger: BinaryMess
         if (dated.uri.authority != source.authority) throw BackupRepositoryRequired()
         val files = BackupFiles(backups)
         val entries = payload(info).associateBy { it.path }
-        val parts = info.optJSONArray("database_parts")?.let { array ->
-            List(array.length()) { index -> array.getString(index) }
-        }.orEmpty()
-        require(entries.size <= 100000 && parts.size == parts.toSet().size && parts.all {
-            it.startsWith("DatabasePages/") && entries.containsKey(it)
-        }) { "Invalid database blocks" }
-        require(entries.keys.filter { it.startsWith("DatabasePages/") }.toSet() == parts.toSet()) {
-            "Backup database blocks are incomplete"
-        }
+        val parts = databaseParts(info, entries)
         require(target.mkdirs()) { "Cannot create restore folder" }
-        for ((path, item) in entries) {
+        for (path in entries.keys) {
             if (path.startsWith("DatabasePages/")) continue
-            val output = File(target, path)
-            require(output.parentFile!!.isDirectory || output.parentFile!!.mkdirs()) {
-                "Cannot create restore folder"
-            }
-            output.outputStream().use { destination ->
-                for (part in if (path == DATABASE && parts.isNotEmpty()) parts else listOf(path)) {
-                    val entry = entries.getValue(part)
-                    BriskersBackupTransfer.copyChecked(
-                        files.open(storedPath(dated.name, part, info)), destination, entry,
-                    )
-                }
-            }
-            // This also checks the exact order and length of the reconstructed SQLite snapshot.
-            if (path == DATABASE && parts.isNotEmpty()) {
-                BriskersBackupTransfer.verify(output.inputStream(), item)
-            }
+            copySavedFile(files, dated.name, info, entries, path, parts, File(target, path))
         }
         for (part in parts) info.getJSONObject("files").remove(part)
         info.remove("stored_files")
