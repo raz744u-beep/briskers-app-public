@@ -6049,14 +6049,12 @@ class _JobDetailScreenState extends State<JobDetailScreen>
             )
           : null,
       floatingActionButtonLocation: FloatingActionButtonLocation.endFloat,
-      // Keep scrolling content above the fixed action even at the bottom.
-      body: Padding(
-        padding: EdgeInsets.only(bottom: bottomInset + (showNew ? 76 : 0)),
-        child: RefreshIndicator(
+      body: RefreshIndicator(
         onRefresh: _load,
         child: ListView(
           controller: _scrollController,
-          padding: const EdgeInsets.fromLTRB(10, 5, 10, 12),
+          // Leave room to scroll the last tile clear of the fixed New button.
+          padding: EdgeInsets.fromLTRB(10, 5, 10, bottomInset + (showNew ? 88 : 12)),
           children: [
           _summaryCard(
             customerName: customerName,
@@ -6222,7 +6220,6 @@ class _JobDetailScreenState extends State<JobDetailScreen>
             ),
           ],
         ]),
-      ),
       ),
       ),
     );
