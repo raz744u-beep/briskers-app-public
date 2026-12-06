@@ -1,5 +1,6 @@
 package com.briskers.briskers_app
 
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FilterOutputStream
 import java.io.IOException
@@ -103,6 +104,19 @@ fun main() {
             transfer("corrupt", listOf(document), change = { it.writeBytes(byteArrayOf(1, 2, 4)) })
         }.exceptionOrNull()
         check(badHash is IOException && badHash.message!!.contains("verification failed"))
+
+        val assembled = ByteArrayOutputStream()
+        for (entry in listOf(document, database)) {
+            BriskersBackupTransfer.copyChecked(File(source, entry.path).inputStream(), assembled, entry)
+        }
+        check(assembled.size().toLong() == document.bytes + database.bytes)
+        check(assembled.toByteArray().contentEquals(
+            File(source, document.path).readBytes() + File(source, database.path).readBytes()
+        ))
+        val damagedBlock = runCatching {
+            BriskersBackupTransfer.copyChecked(byteArrayOf(1, 2, 4).inputStream(), assembled, document)
+        }.exceptionOrNull()
+        check(damagedBlock is IOException)
 
         val revoked = runCatching {
             transfer("revoked", listOf(document), beforeWrite = { throw SecurityException("Revoked") })

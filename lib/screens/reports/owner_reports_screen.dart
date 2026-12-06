@@ -186,12 +186,17 @@ class _OwnerReportsScreenState extends State<OwnerReportsScreen>
           borderRadius: BorderRadius.circular(18), border: Border.all(color: const Color(0xFFE1E8F4), width: 2),
           gradient: LinearGradient(colors: [Colors.white, color.withValues(alpha: .18)])),
           child: onEdit == null ? Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Row(children: [CircleAvatar(radius: 15, backgroundColor: color.withValues(alpha: .12),
-              child: Icon(icon, color: color, size: 22)), const SizedBox(width: 6),
-              Expanded(child: Text(title, maxLines: 3, overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 12, height: 1.1, fontWeight: FontWeight.w800))),
-            ]), const Spacer(),
-            FittedBox(fit: BoxFit.scaleDown, child: Text(value,
+            CircleAvatar(radius: 15, backgroundColor: color.withValues(alpha: .12),
+              child: Icon(icon, color: color, size: 22)),
+            const SizedBox(height: 4),
+            FittedBox(
+              alignment: AlignmentDirectional.centerStart,
+              fit: BoxFit.scaleDown,
+              child: Text(title, softWrap: false, semanticsLabel: title.replaceAll('\n', ' '),
+                style: const TextStyle(fontSize: 12, height: 1.1, fontWeight: FontWeight.w800)),
+            ),
+            const Spacer(),
+            FittedBox(fit: BoxFit.scaleDown, alignment: AlignmentDirectional.centerStart, child: Text(value,
               style: const TextStyle(fontSize: 25, height: 1.1, fontWeight: FontWeight.w800, color: Color(0xFF111A31)))),
           ]) : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
@@ -397,11 +402,16 @@ class _OwnerReportsScreenState extends State<OwnerReportsScreen>
     documentId: doc['id'].toString(), isOwner: true, roleCode: 'owner', canManageExpenses: true,
     initialDocumentSummary: doc, sharedBottomNavigationBar: widget.sharedBottomNavigationBar));
 
-  Widget _summaries(List<({String title, String value, IconData icon, Color color})> entries) => SizedBox(height: MediaQuery.textScalerOf(context).scale(112),
-    child: Row(children: [for (final (index, entry) in entries.indexed) ...[
-      if (index != 0) const SizedBox(width: 7),
-      Expanded(child: _tile(entry.title, entry.value, entry.icon, entry.color)),
-    ]]));
+  Widget _summaries(List<({String title, String value, IconData icon, Color color})> entries) {
+    final scaler = MediaQuery.textScalerOf(context);
+    return SizedBox(
+      height: 65 + 2.2 * scaler.scale(12) + 1.1 * scaler.scale(25),
+      child: Row(children: [for (final (index, entry) in entries.indexed) ...[
+        if (index != 0) const SizedBox(width: 7),
+        Expanded(child: _tile(entry.title, entry.value, entry.icon, entry.color)),
+      ]]),
+    );
+  }
   Widget _selector(String value, List<String> values, ValueChanged<String> changed, {String? label, bool expanded = false}) => DropdownButton<String>(
     value: value, isDense: true, isExpanded: expanded, underline: const SizedBox.shrink(),
     items: [for (final v in values) DropdownMenuItem(value: v, child: Text(v))],
@@ -422,9 +432,9 @@ class _OwnerReportsScreenState extends State<OwnerReportsScreen>
     final shown = _allCustomers ? rows : rows.take(5).toList();
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       _summaries([
-        (title: 'Total Customers', value: '${customers.length}', icon: Icons.people_outline, color: BriskersColors.tabBlue),
-        (title: 'New Customers', value: '$newCount', icon: Icons.person_add_alt, color: BriskersColors.confirm),
-        (title: 'Repeat Customers', value: '${customers.length - newCount}', icon: Icons.refresh, color: BriskersColors.tabPurple),
+        (title: 'Total\nCustomers', value: '${customers.length}', icon: Icons.people_outline, color: BriskersColors.tabBlue),
+        (title: 'New\nCustomers', value: '$newCount', icon: Icons.person_add_alt, color: BriskersColors.confirm),
+        (title: 'Repeat\nCustomers', value: '${customers.length - newCount}', icon: Icons.refresh, color: BriskersColors.tabPurple),
       ]),
       const SizedBox(height: 14),
       _card(Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -574,7 +584,7 @@ class _OwnerReportsScreenState extends State<OwnerReportsScreen>
     final label = ReportPeriod.registerPresets[_period.preset] ?? switch (_period.preset) {'thisMonth' => 'This Month', 'lastMonth' => 'Last Month', '30days' => 'Last 30 Days',
       '60days' => 'Last 60 Days', '90days' => 'Last 90 Days', 'thisYear' => 'This Year', _ => 'Custom'};
     return Scaffold(backgroundColor: taskCanvas,
-      appBar: ApprovedTasksHeader(title: 'Owner Reports', actions: [IconButton(tooltip: 'Refresh local reports',
+      appBar: ApprovedTasksHeader(title: 'Owner Reports', titleFontSize: 20, titleMaxLines: 2, actions: [IconButton(tooltip: 'Refresh local reports',
         onPressed: () => _tabs.index == 3 ? _employeeReports.currentState?.refresh() : _load(),
         icon: const Icon(Icons.refresh, color: Colors.white))]),
       bottomNavigationBar: widget.sharedBottomNavigationBar,
