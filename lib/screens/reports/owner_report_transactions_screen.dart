@@ -541,6 +541,136 @@ class _OwnerReportTransactionsScreenState
     ),
   );
 
+  Widget _summaryTile(
+    String label,
+    String value,
+    Color accent, {
+    VoidCallback? onTap,
+    (String, IconData)? action,
+  }) {
+    final theme = Theme.of(context);
+    final foreground = theme.brightness == Brightness.dark
+        ? Color.lerp(accent, theme.colorScheme.onSurface, .65)!
+        : accent;
+    return Material(
+      color: Color.alphaBlend(
+        accent.withValues(alpha: .07),
+        theme.colorScheme.surface,
+      ),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(10),
+        side: BorderSide(color: accent.withValues(alpha: .22)),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Semantics(
+          button: onTap != null,
+          hint: action?.$1,
+          child: Container(
+            decoration: BoxDecoration(
+              border: BorderDirectional(
+                start: BorderSide(color: accent, width: 4),
+              ),
+            ),
+            padding: const EdgeInsets.fromLTRB(12, 9, 10, 10),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Expanded(child: Text(label, style: TextStyle(
+                      color: foreground,
+                      fontWeight: FontWeight.w700,
+                    ))),
+                    if (action != null)
+                      Tooltip(
+                        message: action.$1,
+                        excludeFromSemantics: true,
+                        child: Icon(action.$2, size: 17, color: foreground),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 3),
+                FittedBox(
+                  alignment: AlignmentDirectional.centerStart,
+                  fit: BoxFit.scaleDown,
+                  child: Text(value, style: theme.textTheme.titleLarge?.copyWith(
+                    color: foreground,
+                    fontWeight: FontWeight.w800,
+                  )),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _summary(OwnerReportPeriod report, int reviewCount) {
+    const warning = Color(0xFF8B4A12);
+    final canToggleReview = reviewCount > 0 || _reviewOnly;
+    final totals = report.basis == ReportTransactionBasis.payments
+        ? null
+        : report.totals;
+    final balance = totals?.amountDue;
+    final balanceColor = balance == 0 ? BriskersColors.tabGreen : warning;
+    final tiles = switch (report.basis) {
+      ReportTransactionBasis.invoices => [
+        _summaryTile('Total paid', _money(totals?.paid), BriskersColors.tabGreen),
+        _summaryTile('Balance due', _money(balance), balanceColor),
+      ],
+      ReportTransactionBasis.payments => [
+        _summaryTile('Verified income', _money(report.verifiedIncome),
+            BriskersColors.tabGreen),
+        _summaryTile(
+          'Payments to review',
+          reviewCount.toString(),
+          reviewCount == 0 ? BriskersColors.reports : warning,
+          onTap: canToggleReview
+              ? () => setState(() => _reviewOnly = !_reviewOnly)
+              : null,
+          action: !canToggleReview
+              ? null
+              : (_reviewOnly
+                  ? ('Show all payments', Icons.close)
+                  : ('Review payments', Icons.filter_list)),
+        ),
+      ],
+      ReportTransactionBasis.unpaid => [
+        _summaryTile('Balance due', _money(balance), balanceColor),
+        _summaryTile('Invoices listed', report.entries.length.toString(),
+            BriskersColors.reports),
+      ],
+    };
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
+      child: IntrinsicHeight(
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Expanded(child: tiles.first),
+            const SizedBox(width: 8),
+            Expanded(child: tiles.last),
+          ],
+        ),
+      ),
+    );
+  }
+
+  String _entryStatus(ReportPeriodEntry entry, {required bool payments}) {
+    if (payments) {
+      if (entry.confirmedPaymentMatch != null) return 'Matched';
+      return entry.paymentReviewReason == null ? 'Verified' : 'Needs review';
+    }
+    final paid = entry.paid;
+    final due = entry.amountDue;
+    if (paid == null || due == null) return 'Needs review';
+    if (due == 0) return 'Paid';
+    return paid > 0 ? 'Partly paid' : 'Open';
+  }
+
   @override
   Widget build(BuildContext context) {
     if (!widget.isOwner || widget.data.business != widget.businessId) {
@@ -566,6 +696,8 @@ class _OwnerReportTransactionsScreenState
       backgroundColor: taskCanvas,
       appBar: ApprovedTasksHeader(
         title: payments ? 'Payments Received' : 'Sales Register',
+        titleFontSize: payments ? 15 : null,
+        titleMaxLines: payments ? 2 : 1,
         subtitle: range,
         actions: [
           IconButton(
@@ -635,19 +767,6 @@ class _OwnerReportTransactionsScreenState
                     'Some entries have no date. Period totals need review.',
                     style: TextStyle(color: BriskersColors.destructive),
                   ),
-                if (payments && report.verifiedIncome != null)
-                  _totalsCard('Income by payment date', [
-                    (
-                      reviewEntries.isEmpty && !report.unavailable
-                          ? 'Income received' : 'Verified subtotal',
-                      report.verifiedIncome,
-                      BriskersColors.tabGreen,
-                    ),
-                  ]),
-                if (reviewEntries.isNotEmpty)
-                  PaymentReviewNotice(count: reviewEntries.length,
-                    reviewing: _reviewOnly,
-                    onPressed: () => setState(() => _reviewOnly = !_reviewOnly)),
                 if (!payments && entries.any((r) => r.review))
                   const Text('Some payment references need review.',
                     style: TextStyle(color: BriskersColors.destructive)),
@@ -674,6 +793,7 @@ class _OwnerReportTransactionsScreenState
               ],
             ),
           ),
+          _summary(report, reviewEntries.length),
           if (payments && _reviewOnly)
             Expanded(child: entries.isEmpty
               ? const Center(child: Text('No payments need review.'))
@@ -728,9 +848,7 @@ class _OwnerReportTransactionsScreenState
                 itemCount: entries.length,
                 itemBuilder: (context, index) {
                   final entry = entries[index];
-                  final status = entry.confirmedPaymentMatch != null ? 'Matched'
-                    : entry.paid == null || entry.amountDue == null ? 'Needs review'
-                    : entry.amountDue == 0 ? 'Paid' : entry.paid! > 0 ? 'Partly paid' : 'Open';
+                  final status = _entryStatus(entry, payments: payments);
                   return _registerRow([
                     entry.date == null ? 'Date missing' : DateFormat('MMM d, yyyy').format(entry.date!),
                     entry.invoiceNumber.isEmpty ? '—' : '#${entry.invoiceNumber}', entry.name,

@@ -120,7 +120,13 @@ void main() {
     expect(find.text('Flagged customer'), findsOneWidget);
     expect(find.text('Confirmed customer'), findsNothing);
     expect(find.textContaining('Payment reference could not be matched'), findsOneWidget);
-    expect(find.text('Verified subtotal'), findsOneWidget);
+    expect(find.text('Verified income'), findsOneWidget);
+    expect(find.byTooltip('Show all payments'), findsOneWidget);
+    await tester.tap(find.text('Payments to review'));
+    await tester.pumpAndSettle();
+    expect(find.text('Confirmed customer'), findsOneWidget);
+    await tester.tap(find.text('Payments to review'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Flagged customer'));
     await tester.pumpAndSettle();
     expect(find.text('Payment review'), findsOneWidget);
@@ -210,8 +216,8 @@ void main() {
     await tester.tap(find.text('Mark as same payment'));
     await tester.pumpAndSettle();
     expect(confirmed, isTrue);
-    expect(find.text('Income received'), findsOneWidget);
-    expect(find.text('1 payment needs review'), findsNothing);
+    expect(find.text('Verified income'), findsOneWidget);
+    expect(find.byTooltip('Review payments'), findsNothing);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
   });
@@ -392,8 +398,10 @@ void main() {
       expect(find.text('Paid'), findsOneWidget);
       expect(find.text('Balance'), findsOneWidget);
       expect(find.text(r'$108.00'), findsOneWidget);
-      expect(find.text(r'$50.00'), findsOneWidget);
-      expect(find.text(r'$58.00'), findsOneWidget);
+      expect(find.text('Total paid'), findsOneWidget);
+      expect(find.text('Balance due'), findsOneWidget);
+      expect(find.text(r'$50.00'), findsNWidgets(2));
+      expect(find.text(r'$58.00'), findsNWidgets(2));
       expect(find.byKey(const ValueKey('installed-dock')), findsOneWidget);
 
       Finder total(String value) => find.descendant(
@@ -414,6 +422,9 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Unpaid / Needs Review').last);
       await tester.pumpAndSettle();
+      expect(find.text('Invoices listed'), findsOneWidget);
+      expect(find.text('1'), findsOneWidget);
+      expect(find.text('Balance due'), findsOneWidget);
       await tester.tap(find.text('View totals'));
       await tester.pumpAndSettle();
       expect(total('Tax billed'), findsOneWidget);
@@ -425,6 +436,10 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Payments received').last);
       await tester.pumpAndSettle();
+      expect(find.text('Verified income'), findsOneWidget);
+      expect(find.text(r'$62.50'), findsOneWidget);
+      expect(find.text('Payments to review'), findsOneWidget);
+      expect(find.text('Verified'), findsNWidgets(2));
       await tester.tap(find.text('View totals'));
       await tester.pumpAndSettle();
       expect(total('Payments received totals'), findsOneWidget);
@@ -474,6 +489,22 @@ void main() {
     expect(find.text(r'Nov 26 · Net Profit: $30.00'),findsOneWidget);
     await capture('overview');await tab(tester,'Customers');await capture('customers');
     await tab(tester,'Items');await capture('items');
+    await tab(tester,'Overview');
+    final transactions = find.byKey(const ValueKey('view-period-transactions'));
+    await tester.ensureVisible(transactions);
+    await tester.tap(transactions);
+    await tester.pumpAndSettle();
+    await capture('sales-register');
+    for (final (label, name) in [
+      ('Payments received', 'payments-received'),
+      ('Unpaid / Needs Review', 'unpaid-review'),
+    ]) {
+      await tester.tap(find.byKey(const ValueKey('report-transaction-basis')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(label).last);
+      await tester.pumpAndSettle();
+      await capture(name);
+    }
     expect(tester.takeException(),isNull);
     await tester.pumpWidget(const SizedBox());
   });
