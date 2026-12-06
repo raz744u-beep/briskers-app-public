@@ -778,6 +778,76 @@ void main() {
     },
   );
 
+  test(
+    'incremental export saves the baseline comparison and copied photo totals',
+    () async {
+      LocalBackupService.debugOwnerAuthorization = (_) async {};
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(
+        LocalBackupService.rootKey,
+        'content://selected-folder',
+      );
+      final earlier = await BackupArchive.verify(source, businessId: 'shop');
+      final files = earlier['files'] as Map;
+      final photos = File('${root.path}/briskers_media/shop/new-photo.jpg');
+      await photos.writeAsBytes([5, 3, 1]);
+      final calls = <String>[];
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(LocalBackupService.channel, (call) async {
+            calls.add(call.method);
+            final args = call.arguments as Map;
+            if (call.method == 'incrementalIndex') {
+              await File(
+                '${source.path}/Database/briskers_local.sqlite',
+              ).copy(args['previousDatabase'] as String);
+              return {
+                'index': {
+                  for (final entry in files.entries)
+                    '${entry.value['bytes']}:${entry.value['sha256']}':
+                        'backup-original/${entry.key}',
+                },
+                'previousFiles': files.length,
+                'previousBytes': files.values.fold<int>(
+                  0,
+                  (sum, entry) => sum + (entry['bytes'] as int),
+                ),
+                'previousCreatedAt': earlier['created_at'],
+                'canCompareRecords': true,
+              };
+            }
+            expect(call.method, 'exportFolder');
+            final payload = Directory(args['source'] as String);
+            final manifest =
+                jsonDecode(
+                      await File(
+                        '${payload.path}/${BackupArchive.manifestName}',
+                      ).readAsString(),
+                    )
+                    as Map;
+            expect(manifest['format'], 2);
+            expect(
+              manifest['summary']['record_changes']['Customers']['updated'],
+              1,
+            );
+            expect(manifest['summary']['photos_copied'], 1);
+            expect(manifest['summary']['photos_reused'], 1);
+            expect(
+              await File('${payload.parent.path}/previous.sqlite').exists(),
+              isFalse,
+            );
+            return 'content://verified-incremental-backup';
+          });
+      final saved = await LocalBackupService.create('shop', incremental: true);
+      expect(calls, ['incrementalIndex', 'exportFolder']);
+      expect(saved['incremental'], true);
+      expect(
+        saved['summary'],
+        jsonDecode(prefs.getString(LocalBackupService.statusKey)!)['summary'],
+      );
+      expect(await Directory('${root.path}/cache').list().isEmpty, true);
+    },
+  );
+
   test('restore selection creates a staging folder and verifies an isolated restore', () async {
     LocalBackupService.debugOwnerAuthorization = (_) async {};
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
