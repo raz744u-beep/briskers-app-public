@@ -237,7 +237,7 @@ void main() {
     expect(find.text('Projected Net Income'),findsOneWidget);
     // Fixed customer/item summaries never acquire Overview's metric or edit control.
     await tab(tester,'Customers');
-    expect(find.text('Total Customers'),findsOneWidget);
+    expect(find.text('Total\nCustomers'),findsOneWidget);
     expect(find.text('Projected Net Income'),findsNothing);
     expect(find.byTooltip('Change report'),findsNothing);
     await tab(tester,'Items');
@@ -277,7 +277,20 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('choose-report-projected')));
       await tester.pumpAndSettle();
       expect(tester.takeException(),isNull);
-      await tab(tester,'Customers');expect(tester.takeException(),isNull);
+      await tab(tester,'Customers');
+      for (final prefix in ['Total', 'New', 'Repeat']) {
+        final label = find.text('$prefix\nCustomers');
+        expect(label, findsOneWidget);
+        final paragraph = tester.renderObject<RenderParagraph>(
+          find.descendant(of: label, matching: find.byType(RichText)),
+        );
+        expect(paragraph.didExceedMaxLines, isFalse);
+        final lines = paragraph.getBoxesForSelection(
+          TextSelection(baseOffset: prefix.length + 1, extentOffset: prefix.length + 10),
+        );
+        expect(lines, hasLength(1));
+      }
+      expect(tester.takeException(),isNull);
       await tab(tester,'Items');expect(tester.takeException(),isNull);
       await tester.pumpWidget(const SizedBox());
     });
@@ -466,6 +479,10 @@ void main() {
     await tester.pumpWidget(RepaintBoundary(key:boundary,child:MaterialApp(debugShowCheckedModeBanner:false,
       theme:ThemeData(fontFamily:'Roboto'),home:OwnerReportsScreen(businessId:'shop',isOwner:true,repository:reports))));
     await tester.pumpAndSettle();
+    expect(
+      tester.renderObject<RenderParagraph>(find.text('Owner Reports')).didExceedMaxLines,
+      isFalse,
+    );
     Future<void> capture(String name) async {
       await tester.runAsync(() async {
         final image=await (boundary.currentContext!.findRenderObject()! as RenderRepaintBoundary).toImage(pixelRatio:2);
