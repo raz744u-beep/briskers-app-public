@@ -9,6 +9,8 @@ import 'package:briskers_app/core/connection_mode.dart';
 import 'package:briskers_app/local/briskers_local_database.dart';
 import 'package:briskers_app/local/local_database_provider.dart';
 import 'package:briskers_app/services/customer_detail_cache.dart';
+import 'package:briskers_app/services/local_document_detail_cache.dart';
+import 'package:briskers_app/services/local_document_repository.dart';
 import 'package:briskers_app/screens/customers/customer_service_history_section.dart';
 import 'package:briskers_app/screens/jobs/job_detail_screen.dart';
 import 'package:briskers_app/services/local_payroll_repository.dart';
@@ -64,6 +66,37 @@ void main() {
           priority: 'Normal', status: status, treatment: 'unpaid',
         );
       }
+      final invoices = [
+        {
+          'id': 'invoice-6397', 'job_id': 'job', 'kind': 'invoice',
+          'document_number': '6397', 'status': 'open',
+          'lines': [
+            {'name': 'Labor', 'description': 'Replace radiator.'},
+            {'name': 'Labor', 'description': 'Replace front sway bar links'},
+            {'name': 'Labor', 'description': 'Replace oil lines orings'},
+            {'line_kind': 'part', 'name': 'Oil line O-ring'},
+          ],
+        },
+        {
+          'id': 'other-invoice', 'job_id': 'other', 'kind': 'invoice',
+          'status': 'open',
+          'lines': [
+            {'name': 'Labor', 'description': 'Other job invoice work'},
+          ],
+        },
+        {
+          'id': 'void-invoice', 'job_id': 'job', 'kind': 'invoice',
+          'status': 'void',
+          'lines': [
+            {'name': 'Labor', 'description': 'Cancelled invoice work'},
+          ],
+        },
+      ];
+      await LocalDocumentRepository(database: db).upsertFromServer('shop', invoices);
+      for (final invoice in invoices) {
+        await LocalDocumentDetailCache(database: db)
+            .save('shop', invoice['id'] as String, invoice);
+      }
     });
     Future<void> settle(Finder until) async {
       for (var i = 0; i < 30 && until.evaluate().isEmpty; i++) {
@@ -113,6 +146,13 @@ void main() {
     await settle(find.textContaining('Replace radiator'));
     expect(find.text('Completed work'), findsOneWidget);
     expect(find.textContaining('Replace radiator\nChris · 1.50 hrs'), findsOneWidget);
+    await settle(find.text('Replace front sway bar links'));
+    expect(find.text('Replace front sway bar links'), findsOneWidget);
+    expect(find.text('Replace oil lines orings'), findsOneWidget);
+    expect(find.text('Replace radiator.'), findsNothing);
+    expect(find.text('Other job invoice work'), findsNothing);
+    expect(find.text('Cancelled invoice work'), findsNothing);
+    expect(find.text('Oil line O-ring'), findsNothing);
     expect(find.textContaining('Inspect coolant level'), findsNothing);
     expect(find.textContaining('Replace brake pads'), findsNothing);
     expect(find.text('Visit 1'), findsNothing);

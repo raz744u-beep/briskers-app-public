@@ -2393,18 +2393,7 @@ class _JobDetailScreenState extends State<JobDetailScreen>
       forceOnline: mode.forceOnline,
     );
     if (!mounted || !editorContext.mounted || !editorActive()) return null;
-    final invoices = documents
-        .where(
-          (row) =>
-              row['kind'] == 'invoice' &&
-              !const {
-                'void',
-                'voided',
-                'cancelled',
-                'canceled',
-              }.contains(row['status']?.toString().toLowerCase()),
-        )
-        .toList();
+    final invoices = documents.where(_isWorkInvoice).toList();
     if (invoices.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('No invoice is linked to this Job.')),
@@ -2426,13 +2415,54 @@ class _JobDetailScreenState extends State<JobDetailScreen>
     );
     if (!mounted || !editorContext.mounted || !editorActive()) return null;
     if (detail == null || detail['job_id']?.toString() != _jobId ||
-        detail['kind'] != 'invoice' ||
-        const {'void', 'voided', 'cancelled', 'canceled'}.contains(detail['status']?.toString().toLowerCase())) {
+        !_isWorkInvoice(detail)) {
       throw StateError(
         'Connect and open this invoice before copying its labor.',
       );
     }
     return invoiceLaborWorkSummary(detail);
+  }
+
+  bool _isWorkInvoice(Map<String, dynamic> document) =>
+      document['kind'] == 'invoice' &&
+      !const {'void', 'voided', 'cancelled', 'canceled'}.contains(
+        document['status']?.toString().trim().toLowerCase(),
+      );
+
+  Future<List<String>> _jobInvoiceWork(String business, String job) async {
+    if (!_canSeeFinancial || _contentBlocked) return const [];
+    final mode = BriskersConnectionModeController.instance;
+    final cachedOnly = mode.forceOffline || (!_onlineReady && !mode.forceOnline);
+    final documents = cachedOnly
+        ? await _localDocuments.listByJob(business, job)
+        : _documents;
+    final work = <String>[];
+    for (final invoice in documents.where(_isWorkInvoice)) {
+      if (!mounted || _contentBlocked || !_canSeeFinancial ||
+          business != widget.businessId || job != _jobId) {
+        return const [];
+      }
+      final id = invoice['id']?.toString() ?? '';
+      if (id.isEmpty) continue;
+      try {
+        final detail = await readInvoiceLaborSource<Map<String, dynamic>?>(
+          onlineRead: () => _api.documentDetail(business, id),
+          cachedRead: () => _documentDetailCache.load(business, id),
+          forceOffline: cachedOnly || id.startsWith('local-invoice-'),
+          forceOnline: mode.forceOnline,
+        );
+        if (detail == null || detail['job_id']?.toString() != job ||
+            (detail['business_id'] != null &&
+                detail['business_id']?.toString() != business) ||
+            !_isWorkInvoice(detail)) {
+          continue;
+        }
+        work.addAll(invoiceLaborDescriptions(detail));
+      } catch (_) {
+        // A missing invoice cannot hide completed tasks or other invoices.
+      }
+    }
+    return work;
   }
 
   String _imageMime(String name) {
@@ -4945,6 +4975,7 @@ class _JobDetailScreenState extends State<JobDetailScreen>
 
   Widget _workHistoryDrawer(
     Future<List<Map<String, dynamic>>> completedWork,
+    Future<List<String>> invoiceWork,
     VoidCallback returnToJob,
   ) {
     final jobNumber = _job?['job_number']?.toString().trim() ?? '';
@@ -4974,29 +5005,50 @@ class _JobDetailScreenState extends State<JobDetailScreen>
         final latest = DateTime.tryParse(
           snapshot.data?.firstOrNull?['completed_date']?.toString() ?? '',
         );
-        return CustomerServiceVisitCard(
-          key: ValueKey('job-completed-work-$_jobId'),
-          date: latest == null ? 'Work log' : DateFormat.yMMMd().format(latest.toLocal()),
-          jobNumber: jobNumber.isEmpty ? 'Job' : jobNumber,
-          vehicle: vehicle.isEmpty ? 'Vehicle not recorded' : vehicle,
-          status: _job?['status']?.toString() ?? 'open',
-          completed: work,
-          pending: const [],
-          onJob: returnToJob,
-          invoices: [
-            for (final invoice in documents)
-              (
-                number: invoice['document_number'] == null
-                    ? 'Invoice' : 'Invoice #${invoice['document_number']}',
-                open: () => _openDocument(invoice['id'].toString()),
-              ),
-          ],
-          initiallyExpanded: true,
-          emptyMessage: snapshot.connectionState != ConnectionState.done
-              ? 'Loading saved work…'
-              : snapshot.hasError
-                  ? 'Completed work could not be read.'
-                  : 'No completed tasks are saved for this job.',
+        return FutureBuilder<List<String>>(
+          future: invoiceWork,
+          builder: (context, invoiceSnapshot) {
+            String descriptionKey(String text) => text
+                .trim()
+                .toLowerCase()
+                .replaceAll(RegExp(r'\s+'), ' ')
+                .replaceFirst(RegExp(r'[.!?]+$'), '');
+            final seen = tasks.values
+                .map((group) => descriptionKey(group.first['description']?.toString() ?? ''))
+                .toSet();
+            final pending = _canSeeFinancial
+                ? (invoiceSnapshot.data ?? const <String>[])
+                    .where((description) => seen.add(descriptionKey(description)))
+                    .toList()
+                : const <String>[];
+            return CustomerServiceVisitCard(
+              key: ValueKey('job-completed-work-$_jobId'),
+              date: latest == null
+                  ? 'Work log'
+                  : DateFormat.yMMMd().format(latest.toLocal()),
+              jobNumber: jobNumber.isEmpty ? 'Job' : jobNumber,
+              vehicle: vehicle.isEmpty ? 'Vehicle not recorded' : vehicle,
+              status: _job?['status']?.toString() ?? 'open',
+              completed: work,
+              pending: pending,
+              onJob: returnToJob,
+              invoices: [
+                for (final invoice in documents)
+                  (
+                    number: invoice['document_number'] == null
+                        ? 'Invoice' : 'Invoice #${invoice['document_number']}',
+                    open: () => _openDocument(invoice['id'].toString()),
+                  ),
+              ],
+              initiallyExpanded: true,
+              emptyMessage: snapshot.connectionState != ConnectionState.done ||
+                  invoiceSnapshot.connectionState != ConnectionState.done
+                  ? 'Loading saved work…'
+                  : snapshot.hasError || invoiceSnapshot.hasError
+                      ? 'Saved work could not be read.'
+                      : 'No work descriptions are saved for this job.',
+            );
+          },
         );
       },
     );
@@ -5366,6 +5418,7 @@ class _JobDetailScreenState extends State<JobDetailScreen>
     required String workSummary,
     required Map<String, dynamic>? currentVisit,
     required Future<List<Map<String, dynamic>>>? completedWork,
+    required Future<List<String>>? invoiceWork,
     required VoidCallback returnToJob,
   }) {
     switch (key) {
@@ -5378,7 +5431,7 @@ class _JobDetailScreenState extends State<JobDetailScreen>
       case 'work':
         return _workPerformedDrawer(workSummary, currentVisit);
       case 'history':
-        return _workHistoryDrawer(completedWork!, returnToJob);
+        return _workHistoryDrawer(completedWork!, invoiceWork!, returnToJob);
       case 'documents':
         return _documentsDrawer();
       case 'expenses':
@@ -5533,6 +5586,7 @@ class _JobDetailScreenState extends State<JobDetailScreen>
     final sheetBusiness = widget.businessId;
     final sheetJob = _jobId;
     Future<List<Map<String, dynamic>>>? completedWork;
+    Future<List<String>>? invoiceWork;
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -5550,6 +5604,7 @@ class _JobDetailScreenState extends State<JobDetailScreen>
               completedWork ??= CompletedTaskHistory(localDatabase).read(
                 sheetBusiness, job: sheetJob, wholeTasksOnly: true,
               );
+              invoiceWork ??= _jobInvoiceWork(sheetBusiness, sheetJob);
             }
             _modalRefresh = () {
               if (mounted) setModalState(() {});
@@ -5739,6 +5794,7 @@ class _JobDetailScreenState extends State<JobDetailScreen>
                         workSummary: workSummary,
                         currentVisit: currentVisit,
                         completedWork: completedWork,
+                        invoiceWork: invoiceWork,
                         returnToJob: () => Navigator.pop(sheetContext),
                       ),
                     ),

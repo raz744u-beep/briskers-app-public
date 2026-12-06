@@ -24,14 +24,17 @@ bool isInvoiceLaborLine(Map line) {
 
 /// Only labor description text is copied. Quantities, rates, tax and totals
 /// never participate, so the Work Performed draft contains no billing fields.
-String invoiceLaborWorkSummary(Map<String, dynamic> invoice) {
-  if (invoice['kind'] != 'invoice') return '';
+String invoiceLaborWorkSummary(Map<String, dynamic> invoice) =>
+    invoiceLaborDescriptions(invoice).join('\n');
+
+List<String> invoiceLaborDescriptions(Map<String, dynamic> invoice) {
+  if (invoice['kind'] != 'invoice') return const [];
   // Online document detail and the offline snapshot may use different
   // collection/type keys. Never infer labor from a price or description.
   final lines = invoice['lines'] is List
       ? invoice['lines']
       : invoice['items'];
-  if (lines is! List) return '';
+  if (lines is! List) return const [];
   final seen = <String>{};
   return lines
       .whereType<Map>()
@@ -43,7 +46,7 @@ String invoiceLaborWorkSummary(Map<String, dynamic> invoice) {
             : line['name']?.toString().trim() ?? '';
       })
       .where((text) => text.isNotEmpty && seen.add(_descriptionKey(text)))
-      .join('\n');
+      .toList();
 }
 
 /// Keep the manual text intact, appending only description lines not present.
