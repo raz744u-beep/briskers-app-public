@@ -4,13 +4,16 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:briskers_app/core/connection_mode.dart';
 import 'package:briskers_app/local/briskers_local_database.dart'
     show BriskersLocalDatabase;
 import 'package:briskers_app/services/briskers_api.dart';
+import 'package:briskers_app/services/expenseiq_local_photo_sync.dart';
 import 'package:briskers_app/services/local_financial_cache.dart';
 import 'package:briskers_app/services/offline_financial_write_service.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 const _business = 'synthetic-photo-shop';
 const _transaction = 'synthetic-existing-transaction';
@@ -37,7 +40,16 @@ class _Api extends BriskersApi {
   int updateCalls = 0;
   int createCalls = 0;
   int uploadCalls = 0;
+  final archived = <(String, String, String)>[];
   bool failNextUploadAcknowledgement = false;
+
+  @override
+  Future<void> deleteExpensePhoto(
+    String businessId, String transactionId, String attachmentId, {
+    required String bucket, required String key,
+  }) async {
+    archived.add((businessId, transactionId, attachmentId));
+  }
 
   @override
   Future<void> updateManualTransaction(
@@ -211,6 +223,91 @@ void main() {
     database = BriskersLocalDatabase(NativeDatabase(dbFile));
     cache = LocalFinancialCache(database: database);
   }
+
+  test('receipt removal survives a stale refresh and syncs without deleting the expense', () async {
+    SharedPreferences.setMockInitialValues({});
+    await seed();
+    final before = {
+      'id': _transaction, 'direction': 'expense', 'amount': 10,
+      'attachments': [_existingAttachment], 'receipt_count': 1,
+    };
+    await cache.saveTransactionDetail(_business, _transaction, before);
+    await BriskersConnectionModeController.instance.setMode(BriskersConnectionMode.offline);
+    addTearDown(() => BriskersConnectionModeController.instance.setMode(BriskersConnectionMode.auto));
+    final id = _existingAttachment['attachment_id'] as String;
+    await expectLater(service().removeSavedReceipt(
+      _business, _transaction, attachmentId: id,
+      assertAuthorized: () => throw StateError('No grant'),
+    ), throwsStateError);
+    await service().removeSavedReceipt(
+      _business, _transaction, attachmentId: id, assertAuthorized: () {},
+    );
+    await service().flush(_business);
+    expect(api.archived, isEmpty);
+    await restart();
+    await cache.saveTransactionDetail(_business, _transaction, before);
+    final after = await cache.loadTransactionDetail(_business, _transaction);
+    expect(after?['amount'], 10);
+    expect(after?['receipt_count'], 0);
+    expect(after?['attachments'], isEmpty);
+    await BriskersConnectionModeController.instance.setMode(BriskersConnectionMode.auto);
+    await service().flush(_business);
+    await service().flush(_business);
+    expect(api.archived, [(_business, _transaction, id)]);
+    expect(await photoPayloads(), isEmpty);
+    expect(await cache.locallyVoidedExpenseIds(_business), isEmpty);
+  });
+
+  test('removing an unsent receipt cancels only its pending upload', () async {
+    await seed();
+    await edit(service(), receipts: [_receipt(1), _receipt(2)]);
+    final before = await cache.loadTransactionDetail(_business, _transaction);
+    final attachments = (before!['attachments'] as List).whereType<Map>().toList();
+    final pending = attachments.where((row) => row['upload_state'] == 'pending').toList();
+    final removed = LocalFinancialCache.receiptId(pending.first);
+    await service().removeSavedReceipt(
+      _business, _transaction, attachmentId: removed, assertAuthorized: () {},
+    );
+    expect(await photoPayloads(), hasLength(1));
+    await service().flush(_business);
+    expect(api.uploadCalls, 1);
+    expect(api.archived, isEmpty);
+    final saved = await cache.loadTransactionDetail(_business, _transaction);
+    expect(saved?['amount'], 25);
+    expect(saved?['receipt_count'], 2);
+    expect((saved?['attachments'] as List).whereType<Map>().map(
+      LocalFinancialCache.receiptId,
+    ), isNot(contains(removed)));
+  });
+
+  test('removing an imported original preserves its file and survives a new scan', () async {
+    const filename = 'synthetic-original.jpg';
+    final original = File('${directory.path}/$filename');
+    await original.writeAsBytes([1, 2, 3]);
+    final uri = original.uri.toString();
+    final photos = ExpenseIqLocalPhotoSync(database: database, api: api);
+    Future<void> index() => photos.indexPhotos(_business,
+      candidates: [{'transaction_id': _transaction, 'photo_id': 'synthetic-original'}],
+      files: [{'name': filename, 'uri': uri}],
+    );
+    await seed();
+    await cache.saveTransactionDetail(_business, _transaction, {
+      'id': _transaction, 'direction': 'expense', 'amount': 10,
+      'attachments': [_existingAttachment], 'receipt_count': 1,
+    });
+    await index();
+    expect(await photos.localForExpense(_business, _transaction), isNotNull);
+    await service().removeSavedReceipt(
+      _business, _transaction, attachmentId: '', assertAuthorized: () {},
+      originalFilename: filename, originalUri: uri,
+    );
+    await index();
+    expect(await photos.localForExpense(_business, _transaction), isNull);
+    expect(await original.readAsBytes(), [1, 2, 3]);
+    final saved = await cache.loadTransactionDetail(_business, _transaction);
+    expect(saved?['attachments'], [_existingAttachment]);
+    expect(await photoPayloads(), isEmpty);
+  });
 
   test('Owner void hides only verified manual expense and retains its audited receipt', () async {
     final original = {

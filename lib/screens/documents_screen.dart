@@ -1806,6 +1806,8 @@ class _DocumentsScreenState extends State<DocumentsScreen>
                                     builder: (_) => ExpenseDetailScreen(
                                       businessId: widget.businessId,
                                       transactionId: id,
+                                      roleCode: widget.roleCode,
+                                      canDeleteTransaction: widget.isOwner && widget.roleCode == 'owner',
                                       cachedDetail: offline
                                           ? Map<String, dynamic>.from(expense)
                                           : null,

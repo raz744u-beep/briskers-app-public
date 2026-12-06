@@ -140,6 +140,8 @@ class ExpenseIqLocalPhotoSync {
         source_uri=CASE WHEN $_table.photo_id=excluded.photo_id AND $_table.source_uri LIKE 'file:%'
                         THEN $_table.source_uri ELSE coalesce(excluded.source_uri, $_table.source_uri) END,
         state=CASE
+          WHEN $_table.state='detached' AND $_table.photo_id=excluded.photo_id
+            THEN 'detached'
           WHEN $_table.state='uploaded' THEN 'uploaded'
           WHEN coalesce(excluded.source_uri,$_table.source_uri) IS NULL
             THEN 'missing'
@@ -232,7 +234,7 @@ class ExpenseIqLocalPhotoSync {
       '''
       SELECT filename, source_uri, state, last_error
       FROM $_table
-      WHERE business_id = ? AND transaction_id = ?
+      WHERE business_id = ? AND transaction_id = ? AND state <> 'detached'
       LIMIT 1
       ''',
       variables: [
@@ -242,6 +244,28 @@ class ExpenseIqLocalPhotoSync {
     ).get();
     if (rows.isEmpty) return null;
     return rows.first.data;
+  }
+
+  /// Break the link without touching the source file in the user's folder.
+  Future<void> detachOriginal(
+    String businessId, String transactionId, String filename, String uri, {
+    required bool hasServerAttachment,
+  }) async {
+    await _database.transaction(() async {
+      final photo = await localForExpense(businessId, transactionId);
+      if (photo?['filename'] != filename || photo?['source_uri'] != uri) {
+        throw StateError('The original receipt changed. Reopen the expense.');
+      }
+      if (photo?['state'] == 'uploading' ||
+          (!hasServerAttachment && const {'uploaded', 'failed'}.contains(photo?['state']))) {
+        throw StateError('This receipt has an upload to reconcile. Refresh the expense before removing it.');
+      }
+      await _database.customStatement(
+        "UPDATE $_table SET state='detached', claimed_at=NULL, last_error=NULL "
+        "WHERE business_id=? AND transaction_id=? AND filename=? AND source_uri=?",
+        [businessId, transactionId, filename, uri],
+      );
+    });
   }
 
   Future<Uint8List?> recoveredOriginal(

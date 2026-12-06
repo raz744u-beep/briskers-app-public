@@ -1813,6 +1813,8 @@ class _JobDocumentScreenState extends State<JobDocumentScreen>
                     builder: (_) => ExpenseDetailScreen(
                       businessId: widget.businessId,
                       transactionId: id,
+                      roleCode: _navigationRoleCode,
+                      canDeleteTransaction: widget.isOwner && _navigationRoleCode == 'owner',
                       // Existing visible transaction is safe as read-only preview.
                       cachedDetail: Map<String, dynamic>.from(item),
                     ),
@@ -1979,6 +1981,8 @@ class _JobDocumentScreenState extends State<JobDocumentScreen>
                                       builder: (_) => ExpenseDetailScreen(
                                         businessId: widget.businessId,
                                         transactionId: id,
+                                        roleCode: _navigationRoleCode,
+                                        canDeleteTransaction: widget.isOwner && _navigationRoleCode == 'owner',
                                         cachedDetail: Map<String, dynamic>.from(expense),
                                       ),
                                     ),

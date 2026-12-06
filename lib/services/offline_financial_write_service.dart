@@ -9,6 +9,7 @@ import '../core/connection_mode.dart';
 import '../local/briskers_local_database.dart' show BriskersLocalDatabase;
 import '../local/local_database_provider.dart';
 import 'briskers_api.dart';
+import 'expenseiq_local_photo_sync.dart';
 import 'local_job_quarantine.dart';
 import 'local_financial_cache.dart';
 import 'local_employee_reports.dart';
@@ -840,6 +841,78 @@ class OfflineFinancialWriteService {
     });
   }
 
+  Future<void> removeSavedReceipt(
+    String businessId,
+    String transactionId, {
+    required String attachmentId,
+    required void Function() assertAuthorized,
+    String? originalFilename,
+    String? originalUri,
+  }) async {
+    assertAuthorized();
+    await _database.transaction(() async {
+      final detail = await _cache.loadTransactionDetail(businessId, transactionId);
+      if (detail == null || detail['direction'] != 'expense') {
+        throw StateError('Open the saved expense before removing a receipt.');
+      }
+      if (attachmentId.isNotEmpty) {
+        final attachment = (detail['attachments'] as List? ?? const [])
+            .whereType<Map>().where((row) =>
+                LocalFinancialCache.receiptId(row) == attachmentId).singleOrNull;
+        if (attachment == null) {
+          throw StateError('This receipt is no longer attached to the expense.');
+        }
+        if (attachmentId.startsWith('local-')) {
+          // The upload writer records each request before using its response.
+          // A prior or in-flight request needs reconciliation before removal.
+          final upload = await _database.customSelect(
+            "SELECT id FROM sync_outbox WHERE business_id=? AND entity_type='financial_photo' "
+            "AND entity_id=? AND operation='upload' AND state='pending' AND attempt_count=0 "
+            "AND json_extract(payload_json,'\$.transaction_id')=?",
+            variables: [Variable(businessId), Variable(attachmentId), Variable(transactionId)],
+          ).getSingleOrNull();
+          if (upload == null) throw StateError('Reconcile this receipt upload before removing it.');
+          final uploadId = upload.read<int>('id');
+          for (final (table, predicate, value) in [
+            ('sync_replay_fences_v1', 'replay_key', 'outbox:$uploadId'),
+            ('local_job_recovery_receipts', 'outbox_id', uploadId),
+          ]) {
+            final exists = await _database.customSelect(
+              "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
+              variables: [Variable(table)],
+            ).getSingleOrNull();
+            if (exists != null && (await _database.customSelect(
+              'SELECT 1 FROM $table WHERE business_id=? AND $predicate=? LIMIT 1',
+              variables: [Variable(businessId), Variable(value)],
+            ).getSingleOrNull()) != null) {
+              throw StateError('Reconcile this receipt upload before removing it.');
+            }
+          }
+          await _database.customStatement(
+            'DELETE FROM sync_outbox WHERE business_id=? AND id=?',
+            [businessId, uploadId],
+          );
+        } else {
+          await _enqueue(businessId, 'financial_photo', attachmentId, 'archive', {
+            'transaction_id': transactionId,
+            'attachment_id': attachmentId,
+            'bucket': attachment['bucket']?.toString() ?? 'briskers-private',
+            'key': attachment['key']?.toString() ?? '',
+          });
+        }
+        await _cache.recordReceiptRemoval(businessId, transactionId, attachmentId);
+        await _cache.saveTransactionDetail(businessId, transactionId, detail);
+      }
+      if (originalFilename != null && originalUri != null) {
+        await ExpenseIqLocalPhotoSync(database: _database).detachOriginal(
+          businessId, transactionId, originalFilename, originalUri,
+          hasServerAttachment: attachmentId.isNotEmpty && !attachmentId.startsWith('local-'),
+        );
+      }
+      assertAuthorized();
+    });
+  }
+
   Future<void> voidSavedExpense(
     String business, String transaction, {
     required String ownerId,
@@ -1123,7 +1196,7 @@ class OfflineFinancialWriteService {
       // Reload instead of replaying the original, stale snapshot payload.
       final current = await _database
           .customSelect(
-            "SELECT entity_type, payload_json FROM sync_outbox "
+            "SELECT entity_type, operation, payload_json FROM sync_outbox "
             "WHERE business_id = ? AND id = ? AND state = 'pending'",
             variables: [Variable<String>(businessId), Variable<int>(outboxId)],
           )
@@ -1190,7 +1263,23 @@ class OfflineFinancialWriteService {
             [businessId, outboxId],
           );
         } else if (type == 'financial_photo') {
-          await _flushPhoto(businessId, outboxId, payload);
+          if (current.read<String>('operation') == 'archive') {
+            await LocalJobQuarantine.guardReplay(
+              _database, businessId,
+              () => _api.deleteExpensePhoto(
+                businessId, payload['transaction_id'] as String,
+                payload['attachment_id'] as String,
+                bucket: payload['bucket'] as String, key: payload['key'] as String,
+              ),
+              outboxId: outboxId,
+            );
+            await _database.customStatement(
+              'DELETE FROM sync_outbox WHERE business_id=? AND id=?',
+              [businessId, outboxId],
+            );
+          } else {
+            await _flushPhoto(businessId, outboxId, payload);
+          }
         } else if (type == 'financial_receipt_extraction') {
           await _flushReceiptExtraction(businessId, outboxId, payload);
         }

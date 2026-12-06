@@ -963,6 +963,42 @@ class LocalFinancialCache {
     ];
   }
 
+  static String receiptId(Map receipt) =>
+      (receipt['attachment_id'] ?? receipt['id'])?.toString() ?? '';
+
+  Future<Set<String>> removedReceiptIds(
+    String businessId, String transactionId,
+  ) async {
+    final raw = await _load(businessId, 'removed_receipts_$transactionId');
+    return raw == null ? <String>{} :
+        (jsonDecode(raw) as List).whereType<String>().toSet();
+  }
+
+  Future<void> recordReceiptRemoval(
+    String businessId, String transactionId, String attachmentId,
+  ) async {
+    final removed = await removedReceiptIds(businessId, transactionId);
+    if (!removed.add(attachmentId)) return;
+    await _save(businessId, 'removed_receipts_$transactionId',
+        jsonEncode(removed.toList()));
+  }
+
+  static Map<String, dynamic> withoutRemovedReceipts(
+    Map<String, dynamic> detail, Set<String> removed,
+  ) {
+    final attachments = detail['attachments'];
+    if (removed.isEmpty || attachments is! List) return detail;
+    final kept = attachments.where((row) =>
+        row is! Map || !removed.contains(receiptId(row))).toList();
+    if (kept.length == attachments.length) return detail;
+    final count = int.tryParse(detail['receipt_count']?.toString() ?? '');
+    return {
+      ...detail, 'attachments': kept,
+      'receipt_count': (count != null && count > attachments.length)
+          ? count - attachments.length + kept.length : kept.length,
+    };
+  }
+
   Future<void> saveTransactionDetail(
     String businessId,
     String transactionId,
@@ -991,15 +1027,18 @@ class LocalFinancialCache {
         // local receipt. Explicit recurring recovery performs versioned merges.
         return;
       }
+      final visible = withoutRemovedReceipts(
+        detail, await removedReceiptIds(businessId, transactionId),
+      );
       final attachments = _keepSavedReceiptPaths(
-        existing?['attachments'], detail['attachments'],
+        existing?['attachments'], visible['attachments'],
       );
       await _save(
         businessId,
         'transaction_detail_$transactionId',
         jsonEncode({
           'copy_number': ?existing?['copy_number'],
-          ...detail,
+          ...visible,
           'attachments': ?attachments,
           if (existing?['payroll_operation_id'] != null) ...{
             'payroll_operation_id': existing!['payroll_operation_id'],

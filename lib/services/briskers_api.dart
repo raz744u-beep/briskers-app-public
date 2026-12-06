@@ -2412,10 +2412,6 @@ class BriskersApi {
     required String bucket,
     required String key,
   }) async {
-    if (key.isNotEmpty) {
-      await networkSupabase.storage.from(bucket).remove([key]);
-    }
-
     await networkSupabase.rpc(
       'briskers_archive_expense_attachment',
       params: {
@@ -2424,6 +2420,13 @@ class BriskersApi {
         'p_attachment_id': attachmentId,
       },
     );
+    if (key.isNotEmpty) {
+      try {
+        await networkSupabase.storage.from(bucket).remove([key]);
+      } catch (_) {
+        // The attachment has already been archived.
+      }
+    }
   }
 
   Future<void> archiveExpensePhotoForReplace(

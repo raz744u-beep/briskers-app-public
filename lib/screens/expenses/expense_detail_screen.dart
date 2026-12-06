@@ -134,6 +134,8 @@ class _ExpenseDetailScreenState extends State<ExpenseDetailScreen>
   RecurringRow? _sourceSchedule;
   bool _loading = true;
   bool _canDeleteRecords = false;
+  bool _canDeleteSavedReceipts = false;
+  Set<String> _removedReceiptIds = const {};
   bool _canEditPayrollAccount = false;
   Map<String, dynamic>? _linkedPayrollPayment;
   bool _uploading = false;
@@ -228,6 +230,8 @@ class _ExpenseDetailScreenState extends State<ExpenseDetailScreen>
     _loading = true;
     _hasAuthoritativeDetail = false;
     _canDeleteRecords = false;
+    _canDeleteSavedReceipts = false;
+    _removedReceiptIds = const {};
     _canEditPayrollAccount = false;
     _linkedPayrollPayment = null;
     _uploading = false;
@@ -286,6 +290,7 @@ class _ExpenseDetailScreenState extends State<ExpenseDetailScreen>
     final transactionId = widget.transactionId;
     final summary = widget.cachedDetail;
     _canDeleteRecords = false;
+    _canDeleteSavedReceipts = false;
     _canEditPayrollAccount = false;
     _linkedPayrollPayment = null;
     unawaited(_loadLocalExpenseIqPhoto(generation));
@@ -326,10 +331,13 @@ class _ExpenseDetailScreenState extends State<ExpenseDetailScreen>
       });
       unawaited(_enrichVisibleExpense(detail, generation));
       unawaited(_loadPayrollAccountPermission(generation));
-      if (widget.canDeleteTransaction && detail['deletable'] == true &&
-          await DeviceOwnerAuthorization.instance.canViewSavedOwnerPayroll(businessId) &&
+      if (widget.canDeleteTransaction &&
+          await DeviceOwnerAuthorization.instance.isSavedOwner(businessId) &&
           _isCurrent(generation)) {
-        setState(() => _canDeleteRecords = true);
+        setState(() {
+          _canDeleteRecords = detail['deletable'] == true;
+          _canDeleteSavedReceipts = saved != null && detail['direction'] == 'expense';
+        });
       }
     } catch (error) {
       if (!mounted || !_isCurrent(generation)) return;
@@ -431,7 +439,11 @@ class _ExpenseDetailScreenState extends State<ExpenseDetailScreen>
     final businessId = widget.businessId;
     final transactionId = widget.transactionId;
     final api = _api;
-    setState(() => _canDeleteRecords = false);
+    setState(() {
+      _canDeleteRecords = false;
+      _canDeleteSavedReceipts = false;
+    });
+    unawaited(_loadRemovedReceipts(generation));
     unawaited(_loadLocalExpenseIqPhoto(generation));
     final localPreview = hydrateLocal
         ? _localFinancial.loadTransactionDetail(businessId, transactionId) : null;
@@ -545,6 +557,19 @@ class _ExpenseDetailScreenState extends State<ExpenseDetailScreen>
       }
     } catch (_) {
       // Online receipt view remains available.
+    }
+  }
+
+  Future<void> _loadRemovedReceipts(int generation) async {
+    try {
+      final removed = await _localFinancial.removedReceiptIds(
+        widget.businessId, widget.transactionId,
+      );
+      if (_isCurrent(generation) && removed.isNotEmpty) {
+        setState(() => _removedReceiptIds = removed);
+      }
+    } catch (_) {
+      // A read failure does not grant receipt mutation rights.
     }
   }
 
@@ -696,6 +721,7 @@ class _ExpenseDetailScreenState extends State<ExpenseDetailScreen>
     final photo = _localExpenseIqPhoto!;
     final uri = photo['source_uri']?.toString() ?? '';
     final state = photo['state']?.toString() ?? 'pending';
+    final canDelete = _canDeleteReceipt(const {});
     return Card(
       child: ListTile(
         leading: FutureBuilder<Uint8List>(
@@ -726,8 +752,16 @@ class _ExpenseDetailScreenState extends State<ExpenseDetailScreen>
               ? 'Upload pending retry'
               : 'Available locally · awaiting sync',
         ),
-        trailing: const Icon(Icons.zoom_in_outlined),
+        trailing: canDelete
+            ? IconButton(
+                tooltip: 'Delete receipt photo',
+                onPressed: _receiptActionBusy ? null : () => _deleteAttachment(const {}),
+                color: BriskersColors.destructive,
+                icon: const Icon(Icons.delete_outline),
+              )
+            : const Icon(Icons.zoom_in_outlined),
         onTap: () => _openLocalExpenseIqPhoto(uri),
+        onLongPress: canDelete ? () => _showReceiptActions(const {}) : null,
       ),
     );
   }
@@ -1000,7 +1034,6 @@ class _ExpenseDetailScreenState extends State<ExpenseDetailScreen>
         url = await _attachmentUrl(attachment);
       }
       if (!mounted || !_isCurrent(generation)) return;
-      final editable = _detail?['editable'] == true;
       await showDialog<void>(
         context: context,
         builder: (dialogContext) => Dialog(
@@ -1029,7 +1062,7 @@ class _ExpenseDetailScreenState extends State<ExpenseDetailScreen>
                   icon: const Icon(Icons.close),
                 ),
               ),
-              if (editable && _canDeleteRecords)
+              if (_canDeleteReceipt(attachment))
                 Positioned(
                   right: 4,
                   bottom: 4,
@@ -1058,14 +1091,42 @@ class _ExpenseDetailScreenState extends State<ExpenseDetailScreen>
     }
   }
 
-  Future<void> _deleteAttachment(Map<String, dynamic> attachment) async {
-    final attachmentId = attachment['attachment_id']?.toString() ?? '';
-    if (attachmentId.isEmpty ||
-        _deletingAttachmentId != null ||
-        _detail?['editable'] != true ||
-        !_canDeleteRecords) {
-      return;
+  bool get _receiptActionBusy => _deletingAttachmentId != null || _uploading || _busy;
+
+  bool _canDeleteReceipt(Map<String, dynamic> attachment) {
+    final id = LocalFinancialCache.receiptId(attachment);
+    if (id.isEmpty) {
+      return attachment.isEmpty && _canDeleteSavedReceipts &&
+          BriskersConnectionModeController.instance.forceOffline &&
+          (_localExpenseIqPhoto?['source_uri']?.toString().isNotEmpty ?? false);
     }
+    if (_removedReceiptIds.contains(id)) return false;
+    return BriskersConnectionModeController.instance.forceOffline
+        ? _canDeleteSavedReceipts
+        : _detail?['editable'] == true && _canDeleteRecords;
+  }
+
+  Future<void> _showReceiptActions(Map<String, dynamic> attachment) async {
+    if (!_canDeleteReceipt(attachment) || _receiptActionBusy) return;
+    final generation = _loadGeneration;
+    final delete = await showModalBottomSheet<bool>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheetContext) => SafeArea(
+        child: ListTile(
+          leading: const Icon(Icons.delete_outline, color: BriskersColors.destructive),
+          title: const Text('Delete receipt photo',
+            style: TextStyle(color: BriskersColors.destructive)),
+          onTap: () => Navigator.pop(sheetContext, true),
+        ),
+      ),
+    );
+    if (delete == true && _isCurrent(generation)) await _deleteAttachment(attachment);
+  }
+
+  Future<void> _deleteAttachment(Map<String, dynamic> attachment) async {
+    if (!_canDeleteReceipt(attachment) || _receiptActionBusy) return;
+    final attachmentId = LocalFinancialCache.receiptId(attachment);
     final generation = _loadGeneration;
 
     final confirmed = await showDialog<bool>(
@@ -1090,8 +1151,7 @@ class _ExpenseDetailScreenState extends State<ExpenseDetailScreen>
     );
     if (confirmed != true ||
         !_isCurrent(generation) ||
-        _detail?['editable'] != true ||
-        !_canDeleteRecords) {
+        !_canDeleteReceipt(attachment) || _receiptActionBusy) {
       return;
     }
 
@@ -1106,13 +1166,36 @@ class _ExpenseDetailScreenState extends State<ExpenseDetailScreen>
     });
 
     try {
-      await _api.deleteExpensePhoto(
-        businessId,
-        transactionId,
-        attachmentId,
-        bucket: attachment['bucket']?.toString() ?? 'briskers-private',
-        key: attachment['key']?.toString() ?? '',
-      );
+      if (BriskersConnectionModeController.instance.forceOffline) {
+        final originalUri = attachmentId.isEmpty
+            ? (_localExpenseIqPhoto?['source_uri']?.toString())
+            : _originalPhotoUriFor(attachment);
+        final originalFilename = _localExpenseIqPhoto?['filename']?.toString();
+        final grant = await DeviceOwnerAuthorization.instance.authority.authorizeLocal(businessId);
+        if (!_isCurrent(actionGeneration)) return;
+        await OfflineFinancialWriteService(cache: _localFinancial).removeSavedReceipt(
+          businessId, transactionId, attachmentId: attachmentId,
+          originalFilename: originalUri == null ? null : originalFilename,
+          originalUri: originalUri,
+          assertAuthorized: () => grant.assertValid(
+            businessId, DeviceOwnerAuthorization.instance.currentIdentity()?.actorId ?? '',
+          ),
+        );
+        if (_isCurrent(actionGeneration)) {
+          setState(() {
+            if (attachmentId.isNotEmpty) {
+              _removedReceiptIds = {..._removedReceiptIds, attachmentId};
+            }
+            if (originalUri != null) _localExpenseIqPhoto = null;
+          });
+        }
+      } else {
+        await _api.deleteExpensePhoto(
+          businessId, transactionId, attachmentId,
+          bucket: attachment['bucket']?.toString() ?? 'briskers-private',
+          key: attachment['key']?.toString() ?? '',
+        );
+      }
       widget.onChanged?.call();
       if (_isCurrent(actionGeneration)) await _load();
     } catch (error) {
@@ -1600,20 +1683,24 @@ class _ExpenseDetailScreenState extends State<ExpenseDetailScreen>
 
   Future<void> _delete() async {
     final detail = _detail;
-    if (detail == null || _busy || !widget.canDeleteTransaction) return;
-    if (LocalFinancialCache.canDeleteStandaloneExpense(detail)) {
-      await _deleteStandaloneExpense(detail);
+    if (detail == null || _detailSource == 'preview' ||
+        _receiptActionBusy || !widget.canDeleteTransaction ||
+        LocalFinancialCache.requiresOwnerAccountEdit(detail)) {
       return;
     }
-    if (detail['deletable'] != true || !_canDeleteRecords) return;
+    final standalone = LocalFinancialCache.canDeleteStandaloneExpense(detail);
+    if (!standalone && (detail['deletable'] != true || !_canDeleteRecords)) return;
+    final expense = detail['direction'] == 'expense';
     final generation = _loadGeneration;
 
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: const Text('Delete transaction?'),
-        content: const Text(
-          'The transaction will disappear from normal views but remain in the audit history.',
+        title: Text(expense ? 'Delete expense?' : 'Delete transaction?'),
+        content: Text(expense
+            ? 'This removes the whole expense and its receipt links from normal views. '
+              'The expense remains in the audit history.'
+            : 'The transaction will disappear from normal views but remain in the audit history.',
         ),
         actions: [
           TextButton(
@@ -1625,15 +1712,20 @@ class _ExpenseDetailScreenState extends State<ExpenseDetailScreen>
             style: FilledButton.styleFrom(
               backgroundColor: Theme.of(context).colorScheme.error,
             ),
-            child: const Text('Delete'),
+            child: Text(expense ? 'Delete expense' : 'Delete transaction'),
           ),
         ],
       ),
     );
     if (confirmed != true ||
         !_isCurrent(generation) ||
-        !_canDeleteRecords ||
+        _receiptActionBusy ||
+        (!standalone && !_canDeleteRecords) ||
         !widget.canDeleteTransaction) {
+      return;
+    }
+    if (standalone) {
+      await _deleteStandaloneExpense(detail);
       return;
     }
     final actionGeneration = ++_loadGeneration;
@@ -2035,17 +2127,19 @@ class _ExpenseDetailScreenState extends State<ExpenseDetailScreen>
     final editable = detail['editable'] == true &&
         (!LocalFinancialCache.requiresOwnerAccountEdit(detail) || widget.canDeleteTransaction);
     final deletable =
-        widget.canDeleteTransaction &&
+        widget.canDeleteTransaction && _detailSource != 'preview' &&
         (LocalFinancialCache.canDeleteStandaloneExpense(detail) ||
             (_canDeleteRecords && detail['deletable'] == true));
+    final visibleReceipts =
+        LocalFinancialCache.withoutRemovedReceipts(detail, _removedReceiptIds);
     final attachments = List<dynamic>.from(
-      detail['attachments'] ?? const [],
+      visibleReceipts['attachments'] ?? const [],
     ).map((raw) => Map<String, dynamic>.from(raw as Map)).toList();
     // The Invoice/Expense list may know that a receipt exists even when the
     // exact image metadata has not been cached. This is a visibility warning,
     // never an instruction to add or recreate a missing financial receipt.
     final receiptReferenceCount = int.tryParse(
-      (detail['receipt_count'] ??
+      (visibleReceipts['receipt_count'] ??
           widget.cachedDetail?['receipt_count'])?.toString() ?? '',
     ) ?? 0;
     final payee = widget.payrollDisplayName ?? detail['counterparty']?.toString() ?? (income ? 'Income' : 'Expense');
@@ -2147,7 +2241,7 @@ class _ExpenseDetailScreenState extends State<ExpenseDetailScreen>
         ],
       ),
       body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
+        padding: EdgeInsets.fromLTRB(16, 16, 16, 44 + MediaQuery.viewPaddingOf(context).bottom),
         children: [
           Card(
             margin: EdgeInsets.zero,
@@ -2366,6 +2460,8 @@ class _ExpenseDetailScreenState extends State<ExpenseDetailScreen>
                       InkWell(
                         borderRadius: BorderRadius.circular(8),
                         onTap: () => _openAttachment(attachment),
+                        onLongPress: _canDeleteReceipt(attachment)
+                            ? () => _showReceiptActions(attachment) : null,
                         child: _receiptThumbnail(attachment),
                       ),
                       const Spacer(),
@@ -2382,17 +2478,15 @@ class _ExpenseDetailScreenState extends State<ExpenseDetailScreen>
                               : () => _replaceReceipt(attachment),
                           icon: const Icon(Icons.edit_outlined),
                         ),
-                      if (editable && _canDeleteRecords)
+                      if (_canDeleteReceipt(attachment))
                         IconButton(
                           tooltip: 'Delete receipt photo',
-                          onPressed:
-                              _deletingAttachmentId ==
-                                  attachment['attachment_id']?.toString()
-                              ? null
-                              : () => _deleteAttachment(attachment),
+                          color: BriskersColors.destructive,
+                          onPressed: _receiptActionBusy
+                              ? null : () => _deleteAttachment(attachment),
                           icon:
                               _deletingAttachmentId ==
-                                  attachment['attachment_id']?.toString()
+                                  LocalFinancialCache.receiptId(attachment)
                               ? const SizedBox.square(
                                   dimension: 18,
                                   child: CircularProgressIndicator(
@@ -2406,6 +2500,20 @@ class _ExpenseDetailScreenState extends State<ExpenseDetailScreen>
                 ),
               ),
             ),
+          if (!income && deletable && !LocalFinancialCache.requiresOwnerAccountEdit(detail)) ...[
+            const SizedBox(height: 22),
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: OutlinedButton.icon(
+                onPressed: _receiptActionBusy ? null : _delete,
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: BriskersColors.destructive,
+                ),
+                icon: const Icon(Icons.delete_outline),
+                label: const Text('Delete expense'),
+              ),
+            ),
+          ],
           if (_error != null) ...[
             const SizedBox(height: 12),
             Text(

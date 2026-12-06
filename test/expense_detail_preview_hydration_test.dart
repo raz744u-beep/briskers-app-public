@@ -564,6 +564,52 @@ void main() {
     },
   );
 
+  testWidgets('receipt and expense have separate delete actions above the system inset', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(360, 680);
+    tester.view.devicePixelRatio = 1;
+    tester.view.viewPadding = const FakeViewPadding(bottom: 28);
+    addTearDown(tester.view.reset);
+    await open(tester);
+    api.details.single.result.complete(_detail('Long expense notes ' * 45));
+    await flushFrame(tester);
+    api.permissions.single.result.complete(['records.delete']);
+    await flushFrame(tester);
+    final expenseDelete = find.text('Delete expense');
+    final list = find.descendant(
+      of: find.byType(ExpenseDetailScreen), matching: find.byType(ListView),
+    );
+    await tester.scrollUntilVisible(expenseDelete, 300, scrollable: find.descendant(
+      of: list, matching: find.byType(Scrollable),
+    ));
+    await tester.drag(list, const Offset(0, -300));
+    await tester.pumpAndSettle();
+    expect(tester.getBottomRight(expenseDelete).dy, lessThan(680 - 28));
+    await tester.tap(expenseDelete);
+    await tester.pumpAndSettle();
+    expect(find.text('Delete expense?'), findsOneWidget);
+    expect(find.text('Delete receipt photo?'), findsNothing);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+
+    final receipt = find.byTooltip('Delete receipt photo');
+    await tester.ensureVisible(receipt);
+    final thumbnail = find.ancestor(
+      of: receipt, matching: find.byType(Card),
+    ).first;
+    await tester.longPress(find.descendant(of: thumbnail, matching: find.byType(InkWell)).first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Delete receipt photo'));
+    await tester.pumpAndSettle();
+    expect(find.text('Delete receipt photo?'), findsOneWidget);
+    expect(find.text('Delete expense?'), findsNothing);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(api.deletes, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets(
     'an old receipt confirmation cannot delete from the next record',
     (tester) async {

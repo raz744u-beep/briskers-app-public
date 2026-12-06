@@ -1859,14 +1859,21 @@ class _ExpensesScreenState extends State<ExpensesScreen>
     }
   }
 
-  Future<void> _deleteTransactionFromList(String transactionId) async {
+  Future<void> _deleteTransactionFromList(
+    String transactionId, Map<String, dynamic> detail, {
+    required bool standalone,
+  }) async {
+    final businessId = widget.businessId;
+    final expense = detail['direction'] == 'expense';
     final confirmed =
         await showDialog<bool>(
           context: context,
           builder: (dialogContext) => AlertDialog(
-            title: const Text('Delete transaction?'),
-            content: const Text(
-              'The transaction will disappear from normal views but remain in the audit history.',
+            title: Text(expense ? 'Delete expense?' : 'Delete transaction?'),
+            content: Text(expense
+                ? 'This removes the whole expense and its receipt links from normal views. '
+                  'The expense remains in the audit history.'
+                : 'The transaction will disappear from normal views but remain in the audit history.',
             ),
             actions: [
               TextButton(
@@ -1879,16 +1886,31 @@ class _ExpensesScreenState extends State<ExpensesScreen>
                   foregroundColor: Colors.white,
                 ),
                 onPressed: () => Navigator.pop(dialogContext, true),
-                child: const Text('Delete'),
+                child: Text(expense ? 'Delete expense' : 'Delete transaction'),
               ),
             ],
           ),
         ) ??
         false;
-    if (!confirmed) return;
+    if (!confirmed || !mounted || widget.businessId != businessId || !_owner) return;
+    if (standalone) {
+      await _deleteStandaloneExpenseFromList(transactionId, detail);
+      return;
+    }
 
     try {
-      await _api.voidManualTransaction(widget.businessId, transactionId);
+      if (_showingLocal || BriskersConnectionModeController.instance.forceOffline) {
+        final grant = await DeviceOwnerAuthorization.instance.authority.authorizeLocal(businessId);
+        if (!mounted || widget.businessId != businessId || !_owner) return;
+        await OfflineFinancialWriteService().voidSavedExpense(
+          businessId, transactionId, ownerId: grant.actorId,
+          assertAuthorized: () => grant.assertValid(
+            businessId, DeviceOwnerAuthorization.instance.currentIdentity()?.actorId ?? '',
+          ),
+        );
+      } else {
+        await _api.voidManualTransaction(businessId, transactionId);
+      }
       if (mounted) await _load(forceTotals: true);
     } catch (error) {
       if (mounted) setState(() => _error = error.toString());
@@ -1927,6 +1949,7 @@ class _ExpensesScreenState extends State<ExpensesScreen>
   Future<void> _showTransactionActions(Map<String, dynamic> transaction) async {
     final id = transaction['id']?.toString() ?? '';
     if (id.isEmpty) return;
+    final businessId = widget.businessId;
 
     Map<String, dynamic> detail;
     if (_showingLocal) {
@@ -1941,15 +1964,18 @@ class _ExpensesScreenState extends State<ExpensesScreen>
         return;
       }
     }
-    if (!mounted) return;
+    if (!mounted || widget.businessId != businessId) return;
 
     final payroll = LocalFinancialCache.requiresOwnerAccountEdit(detail) ||
         LocalFinancialCache.requiresOwnerAccountEdit(transaction);
     final editable = payroll ? _owner : _showingLocal || detail['editable'] == true;
     final standaloneDelete = _owner &&
         LocalFinancialCache.canDeleteStandaloneExpense(detail);
-    final deletable = standaloneDelete ||
-        (!_showingLocal && _owner && detail['deletable'] == true);
+    final deletable = _owner && !payroll && (standaloneDelete ||
+        (_showingLocal
+            ? LocalFinancialCache.canVoidSavedExpense(detail) &&
+                LocalFinancialCache.validatedEditSource(detail, businessId, id) != null
+            : detail['deletable'] == true));
 
     final action = await showModalBottomSheet<String>(
       context: context,
@@ -1981,9 +2007,9 @@ class _ExpensesScreenState extends State<ExpensesScreen>
               const _ActionSectionLabel('Delete'),
               ListTile(
                 leading: const Icon(Icons.delete_outline, color: Colors.red),
-                title: const Text(
-                  'Delete transaction',
-                  style: TextStyle(color: Colors.red),
+                title: Text(
+                  detail['direction'] == 'expense' ? 'Delete expense' : 'Delete transaction',
+                  style: const TextStyle(color: BriskersColors.destructive),
                 ),
                 onTap: () => Navigator.pop(sheetContext, 'delete'),
               ),
@@ -1994,16 +2020,12 @@ class _ExpensesScreenState extends State<ExpensesScreen>
       ),
     );
 
-    if (!mounted || action == null) return;
+    if (!mounted || widget.businessId != businessId || action == null) return;
     if (action == 'view') await _openTransaction(transaction);
     if (action == 'edit') await _editTransactionFromList(id);
     if (action == 'copy') await _copyTransactionFromList(id);
     if (action == 'delete') {
-      if (standaloneDelete) {
-        await _deleteStandaloneExpenseFromList(id, detail);
-      } else {
-        await _deleteTransactionFromList(id);
-      }
+      await _deleteTransactionFromList(id, detail, standalone: standaloneDelete);
     }
   }
 
