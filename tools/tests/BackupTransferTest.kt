@@ -100,6 +100,15 @@ fun main() {
         check(transfer("retry-after-full", listOf(database, document)).last()["verified"] == database.bytes + document.bytes)
         check(previous.readText() == "unchanged")
 
+        var attempts = 0
+        val repaired = transfer("corrupt-once", listOf(document), change = {
+            if (++attempts == 1) it.writeBytes(byteArrayOf(1, 2, 4, 5))
+        }).last()
+        check(attempts == 2)
+        check(repaired["copied"] == 1)
+        check(repaired["bytes"] == document.bytes && repaired["checked"] == document.bytes)
+        check(File(root, "corrupt-once/${document.path}").readBytes().contentEquals(byteArrayOf(1, 2, 3)))
+
         val badHash = runCatching {
             transfer("corrupt", listOf(document), change = { it.writeBytes(byteArrayOf(1, 2, 4)) })
         }.exceptionOrNull()

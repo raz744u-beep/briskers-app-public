@@ -37,9 +37,7 @@ class IncrementalBackup {
     final files = (manifest['files'] as Map).cast<String, Map>();
     for (final path in ['Settings/preferences.json', 'App/Briskers.apk']) {
       final metadata = files[path];
-      if (metadata != null && _reuseMetadata(path, metadata.cast())) {
-        await File('${folder.path}/$path').delete();
-      }
+      if (metadata != null) _reuseMetadata(path, metadata.cast());
     }
     files.addAll(reusedFiles);
     manifest['format'] = format;

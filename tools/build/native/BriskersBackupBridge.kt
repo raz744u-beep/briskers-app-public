@@ -130,6 +130,7 @@ class BriskersBackupBridge(private val activity: Activity, messenger: BinaryMess
                         val permission = causes.any { it is SecurityException }
                         val code = when {
                             error is BackupRepositoryRequired -> "backup_repository_required"
+                            error is ReusedBackupFilesUnavailable -> "backup_reuse_unavailable"
                             outOfSpace -> "storage_full"
                             permission -> "folder_permission"
                             error is UnsupportedOperationException && call.method == "copyApk" -> "apk_unsupported"
@@ -142,7 +143,7 @@ class BriskersBackupBridge(private val activity: Activity, messenger: BinaryMess
                         }
                         activity.runOnUiThread {
                             working = false
-                            result.error(code, message, null)
+                            result.error(code, message, (error as? ReusedBackupFilesUnavailable)?.paths)
                         }
                     }
                 }.start()
@@ -252,11 +253,15 @@ class BriskersBackupBridge(private val activity: Activity, messenger: BinaryMess
     private fun read(uri: Uri) = resolver.openInputStream(uri)
         ?: throw IOException("Android could not read a backup file.")
 
-    private fun write(uri: Uri) = resolver.openOutputStream(uri, "w")
+    private fun write(uri: Uri, mode: String = "w") = resolver.openOutputStream(uri, mode)
         ?: throw IOException("Android could not open a backup file for writing.")
 
     private class BackupRepositoryRequired : IOException(
         "Select the storage folder containing Briskers_Backup to open this incremental backup."
+    )
+
+    private class ReusedBackupFilesUnavailable(val paths: List<String>) : IOException(
+        "${paths.size} saved backup files could not be verified."
     )
 
     private companion object {
@@ -481,14 +486,21 @@ class BriskersBackupBridge(private val activity: Activity, messenger: BinaryMess
         val backups = directory(directory(root, "Briskers_Backup"), "Backups")
         if (increments != null) {
             val savedFiles = BackupFiles(backups)
-            val checked = mutableSetOf<Pair<String, String>>()
+            val checked = mutableMapOf<Pair<String, String>, Boolean>()
+            val unavailable = mutableListOf<String>()
             val reused = allPayload.filter { increments.has(it.path) }
             var lastReport = 0L
             for ((index, item) in reused.withIndex()) {
                 val path = increments.getString(item.path)
-                if (checked.add(path to "${item.bytes}:${item.sha256}")) {
-                    BriskersBackupTransfer.verify(savedFiles.open(path), item)
+                val verified = checked.getOrPut(path to "${item.bytes}:${item.sha256}") {
+                    try {
+                        BriskersBackupTransfer.verify(savedFiles.open(path), item)
+                        true
+                    } catch (_: IOException) {
+                        false
+                    }
                 }
+                if (!verified) unavailable += item.path
                 val now = SystemClock.elapsedRealtime()
                 if (now - lastReport >= 200) {
                     lastReport = now
@@ -498,28 +510,36 @@ class BriskersBackupBridge(private val activity: Activity, messenger: BinaryMess
                     activity.runOnUiThread { channel.invokeMethod("backupProgress", update) }
                 }
             }
+            if (unavailable.isNotEmpty()) throw ReusedBackupFilesUnavailable(unavailable)
         }
         require(children(backups).none { it.name == name }) { "Backup already exists" }
         val destination = create(backups, DC.Document.MIME_TYPE_DIR, name)
         val folders = mutableMapOf<String, Uri>()
         var currentFile: Uri? = null
+        var currentPath: String? = null
         BriskersBackupTransfer(SystemClock::elapsedRealtime) { update ->
             activity.runOnUiThread { channel.invokeMethod("backupProgress", update) }
         }.export(
             source,
             payload,
             copyToDestination = { path, copy ->
-                val area = path.substringBefore('/')
-                val parent = folders.getOrPut(area) {
-                    create(destination, DC.Document.MIME_TYPE_DIR, area)
+                val retry = currentPath == path
+                val uri = if (retry) {
+                    checkNotNull(currentFile)
+                } else {
+                    val area = path.substringBefore('/')
+                    val parent = folders.getOrPut(area) {
+                        create(destination, DC.Document.MIME_TYPE_DIR, area)
+                    }
+                    val filename = path.substringAfter('/')
+                    val extension = filename.substringAfterLast('.', "").lowercase(Locale.ROOT)
+                    val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension)
+                        ?: "application/octet-stream"
+                    create(parent, mime, filename)
                 }
-                val filename = path.substringAfter('/')
-                val extension = filename.substringAfterLast('.', "").lowercase(Locale.ROOT)
-                val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension)
-                    ?: "application/octet-stream"
-                val uri = create(parent, mime, filename)
                 currentFile = uri
-                write(uri).use(copy)
+                currentPath = path
+                write(uri, if (retry) "wt" else "w").use(copy)
             },
             openDestination = { read(checkNotNull(currentFile)) },
         )

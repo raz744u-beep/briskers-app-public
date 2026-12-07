@@ -779,7 +779,7 @@ void main() {
   );
 
   test(
-    'incremental export saves the baseline comparison and copied photo totals',
+    'incremental export recopies a damaged reused photo and keeps the other references',
     () async {
       LocalBackupService.debugOwnerAuthorization = (_) async {};
       final prefs = await SharedPreferences.getInstance();
@@ -792,6 +792,10 @@ void main() {
       final photos = File('${root.path}/briskers_media/shop/new-photo.jpg');
       await photos.writeAsBytes([5, 3, 1]);
       final calls = <String>[];
+      String? damagedPath, backupName;
+      final stablePhoto = File('${root.path}/briskers_media/shop/stable.jpg');
+      await stablePhoto.writeAsBytes([9, 6, 3]);
+      final stableDigest = await BackupArchive.digest(stablePhoto);
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(LocalBackupService.channel, (call) async {
             calls.add(call.method);
@@ -805,6 +809,7 @@ void main() {
                   for (final entry in files.entries)
                     '${entry.value['bytes']}:${entry.value['sha256']}':
                         'backup-original/${entry.key}',
+                  '3:$stableDigest': 'backup-original/Photos/stable.jpg',
                 },
                 'previousFiles': files.length,
                 'previousBytes': files.values.fold<int>(
@@ -825,7 +830,9 @@ void main() {
                     )
                     as Map;
             expect(manifest['format'], 2);
-            final database = File('${payload.path}/Database/briskers_local.sqlite');
+            final database = File(
+              '${payload.path}/Database/briskers_local.sqlite',
+            );
             expect(manifest.containsKey('database_parts'), isFalse);
             expect(
               await BackupArchive.digest(database),
@@ -835,7 +842,37 @@ void main() {
               manifest['summary']['record_changes']['Customers']['updated'],
               1,
             );
-            expect(manifest['summary']['photos_copied'], 1);
+            final reused = (manifest['stored_files'] as Map)
+                .cast<String, String>();
+            if (damagedPath == null) {
+              expect(manifest['summary']['photos_copied'], 1);
+              expect(manifest['summary']['photos_reused'], 2);
+              damagedPath = reused.keys.singleWhere(
+                (path) =>
+                    reused[path] == 'backup-original/Photos/paid-proof.jpg',
+              );
+              backupName = args['name'] as String;
+              expect(
+                await File('${payload.path}/$damagedPath').exists(),
+                isFalse,
+              );
+              throw PlatformException(
+                code: 'backup_reuse_unavailable',
+                details: [damagedPath],
+              );
+            }
+            expect(args['name'], backupName);
+            expect(await File('${payload.path}/$damagedPath').readAsBytes(), [
+              2,
+              4,
+              6,
+            ]);
+            expect(reused, isNot(contains(damagedPath)));
+            expect(
+              reused.values,
+              contains('backup-original/Photos/stable.jpg'),
+            );
+            expect(manifest['summary']['photos_copied'], 2);
             expect(manifest['summary']['photos_reused'], 1);
             expect(
               await File('${payload.parent.path}/previous.sqlite').exists(),
@@ -844,13 +881,40 @@ void main() {
             return 'content://verified-incremental-backup';
           });
       final saved = await LocalBackupService.create('shop', incremental: true);
-      expect(calls, ['incrementalIndex', 'exportFolder']);
+      expect(calls, ['incrementalIndex', 'exportFolder', 'exportFolder']);
       expect(saved['incremental'], true);
       expect(
         saved['summary'],
         jsonDecode(prefs.getString(LocalBackupService.statusKey)!)['summary'],
       );
       expect(await Directory('${root.path}/cache').list().isEmpty, true);
+    },
+  );
+
+  test(
+    'a manual incremental with no accessible baseline stops before exporting',
+    () async {
+      LocalBackupService.debugOwnerAuthorization = (_) async {};
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(
+        LocalBackupService.rootKey,
+        'content://selected-folder',
+      );
+      const previous = '{"created_at":"2026-11-24T23:56:00Z"}';
+      await prefs.setString(LocalBackupService.statusKey, previous);
+      final calls = <String>[];
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(LocalBackupService.channel, (call) async {
+            calls.add(call.method);
+            return null;
+          });
+      await expectLater(
+        LocalBackupService.create('shop', incremental: true),
+        throwsA(isA<StateError>()),
+      );
+      expect(calls, ['incrementalIndex']);
+      expect(prefs.getString(LocalBackupService.statusKey), previous);
+      expect(await Directory('${root.path}/cache').list().isEmpty, isTrue);
     },
   );
 

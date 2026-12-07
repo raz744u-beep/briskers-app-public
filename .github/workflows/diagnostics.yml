@@ -89,7 +89,10 @@ jobs:
         run: python3 tools/tests/test_estimate_projection_query.py
 
       - name: Verify backup folder bridge integration
-        run: python3 tools/tests/test_backup_bridge.py
+        run: |
+          python3 tools/tests/test_backup_bridge.py
+          kotlinc tools/build/native/BriskersBackupTransfer.kt tools/tests/BackupTransferTest.kt -include-runtime -d "$RUNNER_TEMP/briskers-backup-tests.jar"
+          java -jar "$RUNNER_TEMP/briskers-backup-tests.jar"
 
       - name: Verify offline backup, progress, and isolated restore
         working-directory: generated

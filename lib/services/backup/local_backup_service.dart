@@ -144,6 +144,7 @@ class LocalBackupService {
   static Future<Map<String, dynamic>> create(
     String businessId, {
     bool incremental = false,
+    bool allowInitialFull = false,
   }) async {
     await authorize(businessId);
     if (_busy) throw StateError('A backup or restore is already running');
@@ -170,6 +171,11 @@ class LocalBackupService {
             'previousDatabase': previousPath,
           },
         );
+        if (baseline == null && !allowInitialFull) {
+          throw StateError(
+            'Choose the folder containing your existing Briskers backup.',
+          );
+        }
       }
       final plan = baseline == null
           ? null
@@ -194,23 +200,45 @@ class LocalBackupService {
         await File(previousPath).delete();
       }
       if (plan != null) await plan.prepare(payload, manifest);
-      final details = summarizeBackup(
+      Map<String, Object?> details() => summarizeBackup(
         manifest,
         baseline: baseline,
         recordChanges: recordChanges,
       );
-      manifest['summary'] = details;
-      await File(
-        '${payload.path}/${BackupArchive.manifestName}',
-      ).writeAsString(jsonEncode(manifest), flush: true);
-      progress.value = 'Copying backup to your folder and checking every file';
       final name =
           'backup-${DateTime.now().toUtc().toIso8601String().replaceAll(':', '-')}-${DateTime.now().microsecondsSinceEpoch}';
-      final exported = await channel.invokeMethod<String>('exportFolder', {
-        'tree': tree,
-        'source': payload.path,
-        'name': name,
-      });
+      Future<String?> export() async {
+        manifest['summary'] = details();
+        await File(
+          '${payload.path}/${BackupArchive.manifestName}',
+        ).writeAsString(jsonEncode(manifest), flush: true);
+        progress.value =
+            'Copying backup to your folder and checking every file';
+        return channel.invokeMethod<String>('exportFolder', {
+          'tree': tree,
+          'source': payload.path,
+          'name': name,
+        });
+      }
+
+      String? exported;
+      try {
+        exported = await export();
+      } on PlatformException catch (error) {
+        if (plan == null ||
+            error.code != 'backup_reuse_unavailable' ||
+            error.details is! List) {
+          rethrow;
+        }
+        final paths = (error.details as List).cast<String>().toSet();
+        if (paths.isEmpty || !paths.every(plan.storedFiles.containsKey)) {
+          rethrow;
+        }
+        progress.value = 'Recopying ${paths.length} files from this device';
+        await _replaceReusedFiles(payload, manifest, plan, paths);
+        // The first export checks references before creating the dated folder.
+        exported = await export();
+      }
       if (exported == null) {
         throw StateError('Backup folder copy did not finish');
       }
@@ -219,8 +247,8 @@ class LocalBackupService {
         'complete': manifest['complete'],
         'warnings': manifest['warnings'],
         'folder': exported,
-        'files': details['current_files'],
-        'summary': details,
+        'files': (manifest['summary'] as Map)['current_files'],
+        'summary': manifest['summary'],
         'incremental': plan != null,
         'destination': tree,
       };
@@ -248,6 +276,57 @@ class LocalBackupService {
       } finally {
         _busy = false;
       }
+    }
+  }
+
+  static Future<void> _replaceReusedFiles(
+    Directory folder,
+    Map<String, dynamic> manifest,
+    IncrementalBackup plan,
+    Set<String> paths,
+  ) async {
+    final sources = (manifest['source_files'] as Map).cast<String, String>();
+    final originals = <String, List<String>>{};
+    for (final entry in sources.entries) {
+      if (paths.contains(entry.value)) {
+        originals.putIfAbsent(entry.value, () => []).add(entry.key);
+      }
+    }
+    for (final path in paths) {
+      final destination = File(
+        '${folder.path}/${BackupArchive.safeRelative(path)}',
+      );
+      final expected = plan.reusedFiles[path]!;
+      Future<bool> matches() async =>
+          await destination.exists() &&
+          await destination.length() == expected['bytes'] &&
+          await BackupArchive.digest(destination) == expected['sha256'];
+      var restored = await matches();
+      for (final original in originals[path] ?? const <String>[]) {
+        if (restored) break;
+        await destination.parent.create(recursive: true);
+        if (original.startsWith('content://')) {
+          await channel.invokeMethod<void>('copyOriginal', {
+            'uri': original,
+            'destination': destination.path,
+          });
+        } else {
+          final file = File(
+            original.startsWith('file://')
+                ? Uri.parse(original).toFilePath()
+                : original,
+          );
+          if (!await file.exists()) continue;
+          await file.copy(destination.path);
+        }
+        restored = await matches();
+      }
+      if (!restored) {
+        throw StateError(
+          'The original for $path could not be verified on this device.',
+        );
+      }
+      plan.storedFiles.remove(path);
     }
   }
 
@@ -743,7 +822,7 @@ class LocalBackupService {
       }
       final business = prefs.getString('briskers_backup_business_v1');
       if (business == null) return;
-      await create(business, incremental: true);
+      await create(business, incremental: true, allowInitialFull: raw == null);
     } catch (error) {
       progress.value = 'Automatic backup failed. ${failureMessage(error)}';
     }
