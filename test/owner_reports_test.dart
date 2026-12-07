@@ -137,6 +137,44 @@ void main() {
     expect(rows.singleWhere((r)=>r.labor).quantity,18);
     expect(rows.singleWhere((r)=>r.discount).revenue,-2000);
   });
+  test('generic labor combines catalog and manual invoice lines', () {
+    final docs = [
+      invoice(lines: [
+        {'id': 'line', 'item_id': 'catalog-labor', 'name': 'Labor',
+          'line_kind': 'labor', 'quantity': 1, 'net_amount': 150},
+        {'id': 'manual', 'name': '  labour ', 'line_kind': 'item',
+          'quantity': 2, 'net_amount': 300},
+        {'id': 'service', 'name': 'Diagnostic labor', 'line_kind': 'labor',
+          'quantity': 1, 'net_amount': 100},
+      ]),
+      invoice(id: 'another-invoice', lines: [
+        {'id': 'another-line', 'item_id': 'another-catalog-labor', 'name': 'LABOR',
+          'line_kind': 'labor', 'quantity': 0.5, 'net_amount': 75},
+      ]),
+    ];
+    final credits = [
+      credit(actual: 60, done: true),
+      {...credit(id: 'manual-cost', actual: 120, done: true),
+        'source_line_id': 'manual'},
+      {...credit(id: 'another-cost', actual: 30, done: true),
+        'source_line_id': 'another-line', 'invoice_id': 'another-invoice'},
+    ];
+    final rows = data(docs: docs, credits: credits).items(period);
+    final labor = rows.singleWhere((row) => row.name == 'Labor');
+    expect(labor.quantity, 3.5);
+    expect(labor.revenue, 52500);
+    expect(labor.cost, 14000);
+    expect(labor.invoiceIds, {'invoice', 'another-invoice'});
+    expect(rows.singleWhere((row) => row.name == 'Diagnostic labor').revenue, 10000);
+    final partial = data(docs: docs, credits: credits.take(1).toList()).items(period);
+    final partialLabor = partial.singleWhere((row) => row.name == 'Labor');
+    expect(partialLabor.cost, isNull);
+    expect(partialLabor.linesWithRecordedCost, 1);
+    expect(partialLabor.lineCount, 3);
+    expect(partialLabor.recordedCost, 4000);
+    expect(partialLabor.profitWithRecordedCost, 11000);
+    expect(partialLabor.marginWithRecordedCost, closeTo(73.33, 0.01));
+  });
   test('item labor aliases and duplicate IDs do not add paid or completed cost twice', () {
     final report=data(credits:[credit(actual:60,done:true), credit(actual:60,done:true),
       {...credit(id:'alias',actual:60,done:true),'duplicate_of_task_id':'task'},

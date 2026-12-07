@@ -212,7 +212,15 @@ class ItemReportRow {
   final bool labor, discount;
   double quantity = 0;
   int revenue = 0;
-  int? cost = 0;
+  int lineCount = 0;
+  int linesWithRecordedCost = 0;
+  int recordedCost = 0;
+  int revenueWithRecordedCost = 0;
+  int? get cost => linesWithRecordedCost == lineCount ? recordedCost : null;
+  int get profitWithRecordedCost => revenueWithRecordedCost - recordedCost;
+  double? get marginWithRecordedCost => revenueWithRecordedCost <= 0
+      ? null
+      : profitWithRecordedCost * 100 / revenueWithRecordedCost;
   int get unitCount => quantity.round();
   int? get profit => cost == null ? null : revenue - cost!;
   double? get margin =>
@@ -600,14 +608,19 @@ class OwnerReportData {
         final line = Map<String, dynamic>.from(raw);
         final name = line['name']?.toString() ?? 'Item';
         final laborLine = isInvoiceLaborLine(line);
-        final id =
-            line['item_id']?.toString() ??
-            'manual:${laborLine ? 'labor' : 'item'}:${name.trim().toLowerCase()}';
+        final normalizedName = name.trim().toLowerCase();
+        final genericLabor =
+            laborLine &&
+            (normalizedName == 'labor' || normalizedName == 'labour');
+        final id = genericLabor
+            ? 'manual:labor:labor'
+            : line['item_id']?.toString() ??
+                  'manual:${laborLine ? 'labor' : 'item'}:$normalizedName';
         final group = groups.putIfAbsent(
           id,
           () => ItemReportRow(
             id,
-            name,
+            genericLabor ? 'Labor' : name,
             laborLine,
             discount: line['line_kind'] == 'discount',
           ),
@@ -689,10 +702,11 @@ class OwnerReportData {
             );
           }
         }
-        if (cost == null || group.cost == null) {
-          group.cost = null;
-        } else {
-          group.cost = group.cost! + cost;
+        group.lineCount++;
+        if (cost != null) {
+          group.linesWithRecordedCost++;
+          group.recordedCost += cost;
+          group.revenueWithRecordedCost += revenue ?? 0;
         }
       }
     }
