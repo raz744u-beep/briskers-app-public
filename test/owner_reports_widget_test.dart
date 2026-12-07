@@ -301,7 +301,8 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     reports = SavedReports(db, OwnerReportData(
-      business: 'shop', transactions: [], jobs: [], expenses: [], labor: [],
+      business: 'shop', transactions: [], jobs: [], labor: [],
+      expenses: [{'id': 'saved-expense', 'document_id': 'invoice', 'amount': 45}],
       invoices: [
         {
           ...fixture().invoices.single,
@@ -337,6 +338,13 @@ void main() {
     expect(find.text(r'$60.00' '\nPartial'), findsOneWidget);
     expect(tester.getTopLeft(find.text('Loss part')).dy,
         lessThan(tester.getTopLeft(find.text('Unknown part')).dy));
+    await tester.tap(find.text('Unknown part').hitTestable());
+    await tester.pumpAndSettle();
+    expect(find.text(r'Saved expenses without an item link: $45.00'), findsOneWidget);
+    expect(find.descendant(
+      of: find.byType(Dialog),
+      matching: find.textContaining('Cost: Not recorded'),
+    ), findsOneWidget);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
   });

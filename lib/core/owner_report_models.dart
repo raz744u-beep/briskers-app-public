@@ -667,26 +667,94 @@ class OwnerReportData {
   ({
     Map<(Object?, Object?), List<ReportRow>> expenses,
     Map<(Object?, Object?), List<ReportRow>> labor,
+    Map<Object, Object> jobsByInvoice,
+    Map<Object, List<ReportRow>> unassignedByInvoice,
+    Map<Object, List<ReportRow>> unassignedByJob,
   }) _indexItemCosts() {
+    final linesByInvoice = <(Object?, Object?), List<Object>>{};
+    final linesByJob = <(Object?, Object?), List<Object>>{};
+    final jobsByInvoice = <Object, Object>{};
+    final hasLineLinks = expenses.any((row) =>
+        row['source_line_id'] != null || row['sales_document_line_id'] != null);
+    for (final invoice in invoices) {
+      final invoiceId = invoice['id'] as Object;
+      final jobId = invoice['job_id'];
+      if (jobId != null) jobsByInvoice[invoiceId] = jobId;
+      if (!hasLineLinks) continue;
+      for (final line in (invoice['lines'] as List? ?? const []).whereType<Map>()) {
+        final lineId = line['id'];
+        if (lineId == null || isInvoiceLaborLine(line) || line['line_kind'] == 'discount') {
+          continue;
+        }
+        (linesByInvoice[(invoiceId, lineId)] ??= []).add(invoiceId);
+        if (jobId != null) {
+          (linesByJob[(jobId, lineId)] ??= []).add(invoiceId);
+        }
+      }
+    }
+
     final expensesByLine = <(Object?, Object?), List<ReportRow>>{};
     final laborByLine = <(Object?, Object?), List<ReportRow>>{};
+    final unassignedByInvoice = <Object, List<ReportRow>>{};
+    final unassignedByJob = <Object, List<ReportRow>>{};
     for (final row in expenses) {
+      if (row['direction'] == 'income' || row['payroll_operation_id'] != null) {
+        continue;
+      }
       final invoiceId = row['document_id'];
-      if (invoiceId == null) continue;
+      final jobId = row['job_id'];
+      final matches = <(Object, Object)>{};
+      var ambiguous = false;
+      // Explicit line references on older allocations can be scoped to a job
+      // instead of an invoice. Use them only if they identify a unique line.
       for (final lineId in {row['source_line_id'], row['sales_document_line_id']}) {
-        if (lineId != null) {
-          (expensesByLine[(invoiceId, lineId)] ??= []).add(row);
+        if (lineId == null) continue;
+        final candidates = invoiceId != null
+            ? linesByInvoice[(invoiceId, lineId)]
+            : linesByJob[(jobId, lineId)];
+        if (candidates == null) continue;
+        if (candidates.length > 1) {
+          ambiguous = true;
+          break;
         }
+        matches.add((candidates.single, lineId));
+      }
+      if (matches.singleOrNull case final line? when !ambiguous) {
+        (expensesByLine[line] ??= []).add(row);
+      } else if (invoiceId != null) {
+        (unassignedByInvoice[invoiceId] ??= []).add(row);
+      } else if (jobId != null) {
+        (unassignedByJob[jobId] ??= []).add(row);
       }
     }
     for (final row in labor) {
       final invoiceId = row['invoice_id'];
-      final lineId = row['source_line_id'];
+      final lineId = row['source_line_id'] ?? row['labor_line_id'];
       if (invoiceId != null && lineId != null) {
         (laborByLine[(invoiceId, lineId)] ??= []).add(row);
       }
     }
-    return (expenses: expensesByLine, labor: laborByLine);
+    return (
+      expenses: expensesByLine,
+      labor: laborByLine,
+      jobsByInvoice: jobsByInvoice,
+      unassignedByInvoice: unassignedByInvoice,
+      unassignedByJob: unassignedByJob,
+    );
+  }
+
+  static int? _expenseAmount(ReportRow row) =>
+      row['amount_minor'] is int ? row['amount_minor'] as int : reportCents(row['amount']);
+
+  ({int count, int? amount}) unassignedItemExpenses(ItemReportRow item) {
+    final jobIds = {
+      for (final id in item.invoiceIds) ?_itemCosts.jobsByInvoice[id],
+    };
+    final rows = [
+      for (final id in item.invoiceIds) ...?_itemCosts.unassignedByInvoice[id],
+      for (final id in jobIds) ...?_itemCosts.unassignedByJob[id],
+    ];
+    return (count: rows.length, amount: _sum(rows.map(_expenseAmount)));
   }
 
   ({DateTime start, DateTime end, List<ItemReportRow> rows})? _itemReport;
@@ -741,13 +809,7 @@ class OwnerReportData {
           cost = unit == null ? null : (unit * qty).round();
           final allocations = _itemCosts.expenses[(doc['id'], line['id'])];
           if (allocations != null) {
-            cost = _sum(
-              allocations.map(
-                (e) => e['amount_minor'] is int
-                    ? e['amount_minor'] as int
-                    : reportCents(e['amount']),
-              ),
-            );
+            cost = _sum(allocations.map(_expenseAmount));
           }
         } else {
           final allocations = _itemCosts.labor[(doc['id'], line['id'])] ?? const [];

@@ -239,8 +239,37 @@ void main() {
     expect(report.items(period.shift(-1)).single.cost, 8000);
     expect(report.items(period).single.cost, 12000);
   });
+  test('item costs use explicit saved job allocations and surface unassigned expenses', () {
+    final report = data(
+      docs: [
+        invoice(lines: [
+          {'id': 'pump-line', 'name': 'Pump', 'quantity': 1, 'net_amount': 150},
+          {'id': 'shared-line', 'name': 'Filter', 'quantity': 1, 'net_amount': 25},
+        ]),
+        invoice(id: 'second', lines: [
+          {'id': 'shared-line', 'name': 'Filter', 'quantity': 1, 'net_amount': 25},
+        ]),
+      ],
+      spend: [
+        {...expense('costed', 80), 'document_id': null, 'source_line_id': 'pump-line'},
+        {...expense('ambiguous', 20), 'document_id': null, 'source_line_id': 'shared-line'},
+        expense('invoice-expense', 35),
+        {...expense('other-job', 90), 'job_id': 'other', 'document_id': null},
+        {...expense('payroll', 40), 'payroll_operation_id': 'paid'},
+      ],
+    );
+    final rows = report.items(period);
+    final pump = rows.singleWhere((row) => row.name == 'Pump');
+    final filter = rows.singleWhere((row) => row.name == 'Filter');
+    expect(pump.cost, 8000);
+    expect(filter.cost, isNull);
+    expect(report.unassignedItemExpenses(pump), (count: 2, amount: 5500));
+    expect(report.unassignedItemExpenses(filter), (count: 2, amount: 5500));
+  });
   test('item labor aliases and duplicate IDs do not add paid or completed cost twice', () {
-    final report=data(credits:[credit(actual:60,done:true), credit(actual:60,done:true),
+    final report=data(credits:[
+      {...credit(actual:60,done:true), 'source_line_id': null, 'labor_line_id': 'line'},
+      credit(actual:60,done:true),
       {...credit(id:'alias',actual:60,done:true),'duplicate_of_task_id':'task'},
       {...credit(id:'inactive',actual:0,done:false),'source_active':0}]);
     expect(report.items(period).single.cost,4000);
