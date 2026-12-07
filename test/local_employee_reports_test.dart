@@ -300,6 +300,7 @@ void main() {
       );
       final chris = weekly.employees.singleWhere((row) => row.id == 'chris');
       expect(chris.paidCents, 32000);
+      expect(chris.payments.single.grossCents, 35000);
       expect(chris.payments.single.expense?['id'], 'linked');
       expect(weekly.review.single.expense?['id'], 'ambiguous');
       expect(weekly.years, [2026, 2025]);

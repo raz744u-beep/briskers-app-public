@@ -8,6 +8,7 @@ import '../../services/device_owner_authorization.dart';
 import 'employee_reports_pane.dart';
 import 'owner_report_transactions_screen.dart';
 import 'shop_closeout_screen.dart';
+import 'year_end_report_screen.dart';
 import '../../services/local_owner_reports.dart';
 import '../../services/owner_report_preferences.dart';
 import '../../widgets/briskers_curved_tabs.dart';
@@ -571,6 +572,15 @@ class _OwnerReportsScreenState extends State<OwnerReportsScreen>
     const SizedBox(height: 8), Text(_tabs.index == 1
       ? 'Income, expenses and profit are available in Overview.'
       : 'Choose Tax Billed in the Overview report selector to see invoice tax totals.'),
+    TextButton.icon(
+      style: TextButton.styleFrom(foregroundColor: _tabs.index == 1 ? BriskersColors.tabGreen : BriskersColors.tabGray),
+      onPressed: () => _open(YearEndReportScreen(
+        businessId: widget.businessId, isOwner: widget.isOwner, repository: _repository,
+        sharedBottomNavigationBar: widget.sharedBottomNavigationBar,
+      )),
+      icon: const Icon(Icons.summarize_outlined),
+      label: const Text('Year-End Reports'),
+    ),
     TextButton.icon(onPressed: () => _tabs.animateTo(0), icon: const Icon(Icons.bar_chart),
       label: const Text('View Overview')),
     if (OwnerPayrollScreen.enabled) TextButton.icon(onPressed: () => _open(OwnerPayrollScreen(businessId: widget.businessId,

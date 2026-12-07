@@ -35,6 +35,19 @@ class OwnerReportPreferences {
   }
   Future<void> savePeriod(ReportPeriod period) async => _patch({
     'preset': period.preset, 'start': period.start.toIso8601String(), 'end': period.end.toIso8601String()});
+  Future<Map<String, bool>> yearEndPeople(int year) async {
+    final raw = (await _read())['yearEndPeople_$year'];
+    if (raw is! Map) return {};
+    return {
+      for (final entry in raw.entries)
+        if (entry.key is String && entry.value is bool)
+          entry.key as String: entry.value as bool,
+    };
+  }
+
+  Future<void> saveYearEndPeople(int year, Map<String, bool> people) =>
+      _patch({'yearEndPeople_$year': people});
+
   Future<void> _patch(Map<String, dynamic> patch) {
     final previous = _writes[_key] ?? Future<void>.value();
     final finished = Completer<void>();
