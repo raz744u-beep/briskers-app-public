@@ -30,7 +30,7 @@ fun main() {
         fun transfer(
             name: String,
             entries: List<BackupPayload>,
-            change: (File) -> Unit = {},
+            change: (File, Boolean) -> Unit = { _, _ -> },
             beforeWrite: (String) -> Unit = {},
             interruptWrite: Boolean = false,
             fullDestination: String? = null,
@@ -41,7 +41,7 @@ fun main() {
             BriskersBackupTransfer(clock = { time += 100L; time }, report = { updates += it }).export(
                 source,
                 entries,
-                copyToDestination = { path, write ->
+                copyToDestination = { path, rawRetry, write ->
                     beforeWrite(path)
                     if (path == fullDestination) {
                         // Linux provides a real ENOSPC write failure without filling the runner.
@@ -62,7 +62,7 @@ fun main() {
                             write(output)
                         }
                     }
-                    change(file)
+                    change(file, rawRetry)
                 },
                 openDestination = { File(target, it).inputStream() },
             )
@@ -101,8 +101,10 @@ fun main() {
         check(previous.readText() == "unchanged")
 
         var attempts = 0
-        val repaired = transfer("corrupt-once", listOf(document), change = {
-            if (++attempts == 1) it.writeBytes(byteArrayOf(1, 2, 4, 5))
+        val repaired = transfer("corrupt-once", listOf(document), change = { file, rawRetry ->
+            ++attempts
+            check(rawRetry == (attempts == 2))
+            if (!rawRetry) file.writeBytes(byteArrayOf(1, 2, 4, 5))
         }).last()
         check(attempts == 2)
         check(repaired["copied"] == 1)
@@ -110,9 +112,17 @@ fun main() {
         check(File(root, "corrupt-once/${document.path}").readBytes().contentEquals(byteArrayOf(1, 2, 3)))
 
         val badHash = runCatching {
-            transfer("corrupt", listOf(document), change = { it.writeBytes(byteArrayOf(1, 2, 4)) })
+            transfer("corrupt", listOf(document), change = { file, _ -> file.writeBytes(byteArrayOf(1, 2, 4)) })
         }.exceptionOrNull()
-        check(badHash is IOException && badHash.message!!.contains("verification failed"))
+        check(badHash is IOException && badHash.message!!.contains("saved contents differ"))
+        check(badHash.cause is BackupVerificationMismatch)
+        val changedSource = runCatching {
+            transfer("changed-source", listOf(document), beforeWrite = {
+                File(source, it).writeBytes(byteArrayOf(1, 2, 4))
+            })
+        }.exceptionOrNull()
+        check(changedSource is IOException && changedSource.message!!.contains("staged backup file changed"))
+        fixture(document.path, byteArrayOf(1, 2, 3))
 
         val assembled = ByteArrayOutputStream()
         for (entry in listOf(document, database)) {

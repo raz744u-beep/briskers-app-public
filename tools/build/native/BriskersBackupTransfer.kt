@@ -8,8 +8,10 @@ import java.security.MessageDigest
 
 internal data class BackupPayload(val path: String, val bytes: Long, val sha256: String)
 
-internal class BackupVerificationMismatch(path: String) : IOException(
-    "Backup copy verification failed: $path"
+internal class BackupVerificationMismatch(
+    path: String, val expectedBytes: Long, val actualBytes: Long,
+) : IOException(
+    "Backup copy verification failed: $path (expected $expectedBytes bytes, read $actualBytes bytes)"
 )
 
 internal class BriskersBackupTransfer(
@@ -19,7 +21,7 @@ internal class BriskersBackupTransfer(
     fun export(
         source: File,
         payload: List<BackupPayload>,
-        copyToDestination: (String, (OutputStream) -> Unit) -> Unit,
+        copyToDestination: (String, Boolean, (OutputStream) -> Unit) -> Unit,
         openDestination: (String) -> InputStream,
     ) {
         val totalBytes = payload.sumOf { it.bytes }
@@ -58,9 +60,9 @@ internal class BriskersBackupTransfer(
             }
             val transferredBefore = transferred
             val checkedBefore = checked
-            fun copyAndVerify() {
+            fun copyAndVerify(retry: Boolean) {
                 var size = 0L
-                copyToDestination(entry.path) { output ->
+                copyToDestination(entry.path, retry) { output ->
                     original.inputStream().use { input ->
                         while (true) {
                             val count = input.read(buffer)
@@ -83,9 +85,23 @@ internal class BriskersBackupTransfer(
                 }
             }
             try {
-                copyAndVerify()
+                copyAndVerify(retry = false)
             } catch (_: BackupVerificationMismatch) {
-                copyAndVerify()
+                try {
+                    verify(original.inputStream(), entry, buffer)
+                } catch (error: BackupVerificationMismatch) {
+                    throw IOException("The staged backup file changed: ${entry.path}.", error)
+                }
+                try {
+                    copyAndVerify(retry = true)
+                } catch (error: BackupVerificationMismatch) {
+                    val detail = if (error.expectedBytes == error.actualBytes) {
+                        "the saved contents differ from the original"
+                    } else {
+                        "expected ${error.expectedBytes} bytes and read ${error.actualBytes} bytes"
+                    }
+                    throw IOException("Android could not verify the new copy of ${entry.path}: $detail.", error)
+                }
             }
             copied++
             verified += entry.bytes
@@ -112,7 +128,7 @@ internal class BriskersBackupTransfer(
                     val count = it.read(buffer)
                     if (count < 0) break
                     bytes += count
-                    if (bytes > entry.bytes) throw BackupVerificationMismatch(entry.path)
+                    if (bytes > entry.bytes) throw BackupVerificationMismatch(entry.path, entry.bytes, bytes)
                     digest.update(buffer, 0, count)
                     onChunk(buffer, count)
                     onRead(count)
@@ -120,7 +136,7 @@ internal class BriskersBackupTransfer(
             }
             val hash = digest.digest().joinToString("") { "%02x".format(it) }
             if (bytes != entry.bytes || hash != entry.sha256) {
-                throw BackupVerificationMismatch(entry.path)
+                throw BackupVerificationMismatch(entry.path, entry.bytes, bytes)
             }
         }
     }

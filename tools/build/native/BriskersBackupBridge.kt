@@ -3,6 +3,7 @@ package com.briskers.briskers_app
 import android.app.Activity
 import android.content.Intent
 import android.net.Uri
+import android.os.ParcelFileDescriptor
 import android.provider.DocumentsContract as DC
 import android.os.SystemClock
 import android.system.ErrnoException
@@ -11,6 +12,7 @@ import android.webkit.MimeTypeMap
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
+import java.io.FileNotFoundException
 import java.io.IOException
 import java.io.InputStream
 import java.security.DigestInputStream
@@ -253,8 +255,18 @@ class BriskersBackupBridge(private val activity: Activity, messenger: BinaryMess
     private fun read(uri: Uri) = resolver.openInputStream(uri)
         ?: throw IOException("Android could not read a backup file.")
 
-    private fun write(uri: Uri, mode: String = "w") = resolver.openOutputStream(uri, mode)
+    private fun write(uri: Uri) = resolver.openOutputStream(uri, "w")
         ?: throw IOException("Android could not open a backup file for writing.")
+
+    private fun rawBackupFile(uri: Uri, mode: String): ParcelFileDescriptor =
+        resolver.openFileDescriptor(uri, mode)
+            ?: throw IOException("Android could not open the backup file descriptor.")
+
+    private fun readBackupFile(uri: Uri): InputStream = try {
+        ParcelFileDescriptor.AutoCloseInputStream(rawBackupFile(uri, "r"))
+    } catch (_: FileNotFoundException) {
+        read(uri)
+    }
 
     private class BackupRepositoryRequired : IOException(
         "Select the storage folder containing Briskers_Backup to open this incremental backup."
@@ -328,7 +340,7 @@ class BriskersBackupBridge(private val activity: Activity, messenger: BinaryMess
             return entry(area, parts[2], directory = false)
         }
 
-        fun open(path: String): InputStream = read(
+        fun open(path: String): InputStream = readBackupFile(
             locate(path) ?: throw IOException(
                 "A required backup file is missing. Keep the dated backups together."
             )
@@ -430,7 +442,7 @@ class BriskersBackupBridge(private val activity: Activity, messenger: BinaryMess
                     val file = File(folder, safeName(child.name))
                     require(!file.exists()) { "Duplicate backup filename" }
                     if (child.directory) copyFolder(child.uri, file, depth + 1)
-                    else read(child.uri).use { input ->
+                    else readBackupFile(child.uri).use { input ->
                         file.outputStream().use { output -> input.copyTo(output) }
                     }
                 }
@@ -516,16 +528,22 @@ class BriskersBackupBridge(private val activity: Activity, messenger: BinaryMess
         val destination = create(backups, DC.Document.MIME_TYPE_DIR, name)
         val folders = mutableMapOf<String, Uri>()
         var currentFile: Uri? = null
-        var currentPath: String? = null
+        var readRaw = false
         BriskersBackupTransfer(SystemClock::elapsedRealtime) { update ->
             activity.runOnUiThread { channel.invokeMethod("backupProgress", update) }
         }.export(
             source,
             payload,
-            copyToDestination = { path, copy ->
-                val retry = currentPath == path
-                val uri = if (retry) {
-                    checkNotNull(currentFile)
+            copyToDestination = { path, retry, copy ->
+                if (retry) {
+                    val uri = checkNotNull(currentFile)
+                    readRaw = true
+                    val descriptor = rawBackupFile(uri, "rwt")
+                    val canSync = descriptor.statSize >= 0L
+                    ParcelFileDescriptor.AutoCloseOutputStream(descriptor).use { output ->
+                        copy(output)
+                        if (canSync) output.fd.sync()
+                    }
                 } else {
                     val area = path.substringBefore('/')
                     val parent = folders.getOrPut(area) {
@@ -535,13 +553,17 @@ class BriskersBackupBridge(private val activity: Activity, messenger: BinaryMess
                     val extension = filename.substringAfterLast('.', "").lowercase(Locale.ROOT)
                     val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension)
                         ?: "application/octet-stream"
-                    create(parent, mime, filename)
+                    val uri = create(parent, mime, filename)
+                    currentFile = uri
+                    readRaw = false
+                    write(uri).use(copy)
                 }
-                currentFile = uri
-                currentPath = path
-                write(uri, if (retry) "wt" else "w").use(copy)
             },
-            openDestination = { read(checkNotNull(currentFile)) },
+            openDestination = {
+                val uri = checkNotNull(currentFile)
+                if (readRaw) ParcelFileDescriptor.AutoCloseInputStream(rawBackupFile(uri, "r"))
+                else readBackupFile(uri)
+            },
         )
 
         // Providers may change display names on create. Verify the actual
