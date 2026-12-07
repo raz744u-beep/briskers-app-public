@@ -49,6 +49,7 @@ class _OwnerReportsScreenState extends State<OwnerReportsScreen>
   final _itemSearch = TextEditingController();
   final _employeeReports = GlobalKey<EmployeeReportsPaneState>();
   static final _currency = NumberFormat.simpleCurrency(locale: 'en_US');
+  static final _itemQuantity = NumberFormat('#,##0.##');
   String _money(int? cents) => cents == null ? 'Not recorded' : _currency.format(cents / 100);
   String _percent(double? value) => value == null ? 'Not recorded' : '${value.toStringAsFixed(1)}%';
 
@@ -493,12 +494,24 @@ class _OwnerReportsScreenState extends State<OwnerReportsScreen>
     final all = data.items(_period);
     final rows = all.where((r) => (_itemFilter != 'Parts Only' || !r.labor) &&
       (_itemFilter != 'Labor Only' || r.labor) && r.name.toLowerCase().contains(_itemQuery.toLowerCase())).toList();
-    rows.sort((a, b) => switch (_itemRank) {
-      'Quantity' => b.quantity.compareTo(a.quantity),
-      'Cost' => (b.cost ?? -1).compareTo(a.cost ?? -1),
-      'Profit' => (b.profit ?? -0x7FFFFFFFFFFFFFFF).compareTo(a.profit ?? -0x7FFFFFFFFFFFFFFF),
-      _ => b.revenue.compareTo(a.revenue),
+    final ranksByCosts = _itemRank == 'Cost' || _itemRank == 'Profit';
+    num? rankValue(ItemReportRow row) => switch (_itemRank) {
+      'Quantity' => row.quantity,
+      'Cost' => row.hasPartialCosts ? row.recordedCost : row.cost,
+      'Profit' => row.hasPartialCosts ? row.profitWithRecordedCost : row.profit,
+      _ => row.revenue,
+    };
+    rows.sort((a, b) {
+      final first = rankValue(a), second = rankValue(b);
+      if (first == null) return second == null ? 0 : 1;
+      if (second == null) return -1;
+      return second.compareTo(first);
     });
+    String displayValue(ItemReportRow row) {
+      if (_itemRank == 'Quantity') return _itemQuantity.format(row.quantity);
+      final amount = _money(rankValue(row)?.toInt());
+      return ranksByCosts && row.hasPartialCosts ? '$amount\nPartial' : amount;
+    }
     final shown = _allItems ? rows : rows.take(5).toList();
     final parts = rows.where((r) => !r.labor && !r.discount).toList();
     final quantity = parts.fold<double>(0, (sum, r) => sum + r.quantity);
@@ -528,16 +541,15 @@ class _OwnerReportsScreenState extends State<OwnerReportsScreen>
         const Divider(),
         _tableRow(title: 'Item / Part', quantity: 'Qty Sold', value: _itemRank, header: true, itemRow: true),
         for (final (index, r) in shown.indexed) _tableRow(index: '${index + 1}', title: r.name, itemRow: true,
-          quantity: '${NumberFormat('#,##0.##').format(r.quantity)}${r.labor ? '\nhrs' : ''}',
-          value: _itemRank == 'Quantity' ? NumberFormat('#,##0.##').format(r.quantity) :
-            _money(_itemRank == 'Cost' ? r.cost : _itemRank == 'Profit' ? r.profit : r.revenue),
+          quantity: '${_itemQuantity.format(r.quantity)}${r.labor ? '\nhrs' : ''}',
+          value: displayValue(r),
           onTap: () => _itemDetails(r)),
         if (rows.isEmpty) const Padding(padding: EdgeInsets.all(16), child: Text('No items in this period.')),
         const Divider(),
         Text('Cost: ${_money(costKnown ? cost : null)}\nProfit: ${_money(profit)}\nProfit margin: ${profit == null || revenue <= 0 ? 'Not recorded' : '${(profit * 100 / revenue).toStringAsFixed(1)}%'}',
           style: const TextStyle(fontSize: 12, height: 1.6)),
         const SizedBox(height: 8),
-        const Text('Parts quantities and labor hours are kept separate. Cost and profit require saved item-level cost information; missing costs are not treated as zero.',
+        const Text('Item costs come from saved line costs, linked expense allocations, or mechanic labor records. Partial figures cover only lines with recorded costs.',
           style: TextStyle(fontSize: 11, color: BriskersColors.secondaryText)),
       ])),
       _trendLink('Item Sales Trend', () => _activity(data, customers: false)),
@@ -545,15 +557,14 @@ class _OwnerReportsScreenState extends State<OwnerReportsScreen>
   }
 
   Future<void> _itemDetails(ItemReportRow row) async {
-    final hasPartialLaborCosts = row.labor && row.cost == null && row.linesWithRecordedCost > 0;
     await showDialog<void>(context: context, builder: (context) => BriskersDialog(title: row.name,
       content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         if (row.labor) Text('Billed hours: ${NumberFormat('#,##0.##').format(row.quantity)}'),
         Text('Revenue excluding tax: ${_money(row.revenue)}\nCost: ${_money(row.cost)}\n'
           'Profit: ${_money(row.profit)}\nMargin: ${_percent(row.margin)}'),
-        if (hasPartialLaborCosts) ...[
+        if (row.hasPartialCosts) ...[
           const SizedBox(height: 12),
-          Text('Recorded costs on ${row.linesWithRecordedCost} of ${row.lineCount} labor lines',
+          Text('Recorded costs on ${row.linesWithRecordedCost} of ${row.lineCount} ${row.labor ? 'labor' : 'item'} lines',
             style: const TextStyle(fontWeight: FontWeight.bold)),
           Text('Revenue excluding tax: ${_money(row.revenueWithRecordedCost)}\n'
             'Cost: ${_money(row.recordedCost)}\nProfit: ${_money(row.profitWithRecordedCost)}\n'

@@ -234,6 +234,7 @@ class ItemReportRow {
   int recordedCost = 0;
   int revenueWithRecordedCost = 0;
   int? get cost => linesWithRecordedCost == lineCount ? recordedCost : null;
+  bool get hasPartialCosts => cost == null && linesWithRecordedCost > 0;
   int get profitWithRecordedCost => revenueWithRecordedCost - recordedCost;
   double? get marginWithRecordedCost => revenueWithRecordedCost <= 0
       ? null
@@ -582,7 +583,19 @@ class OwnerReportData {
     );
   }
 
+  ({DateTime start, DateTime end, List<CustomerReportRow> rows})? _customerReport;
+
   List<CustomerReportRow> customers(ReportPeriod p) {
+    final cached = _customerReport;
+    if (cached != null && cached.start == p.start && cached.end == p.end) {
+      return cached.rows;
+    }
+    final rows = _buildCustomerReport(p);
+    _customerReport = (start: p.start, end: p.end, rows: rows);
+    return rows;
+  }
+
+  List<CustomerReportRow> _buildCustomerReport(ReportPeriod p) {
     final groups = <String, CustomerReportRow>{};
     for (final doc in invoicesIn(p)) {
       final id = doc['customer_id']?.toString() ?? '';
@@ -649,7 +662,46 @@ class OwnerReportData {
     return groups.values.toList()..sort((a, b) => b.sales.compareTo(a.sales));
   }
 
+  late final _itemCosts = _indexItemCosts();
+
+  ({
+    Map<(Object?, Object?), List<ReportRow>> expenses,
+    Map<(Object?, Object?), List<ReportRow>> labor,
+  }) _indexItemCosts() {
+    final expensesByLine = <(Object?, Object?), List<ReportRow>>{};
+    final laborByLine = <(Object?, Object?), List<ReportRow>>{};
+    for (final row in expenses) {
+      final invoiceId = row['document_id'];
+      if (invoiceId == null) continue;
+      for (final lineId in {row['source_line_id'], row['sales_document_line_id']}) {
+        if (lineId != null) {
+          (expensesByLine[(invoiceId, lineId)] ??= []).add(row);
+        }
+      }
+    }
+    for (final row in labor) {
+      final invoiceId = row['invoice_id'];
+      final lineId = row['source_line_id'];
+      if (invoiceId != null && lineId != null) {
+        (laborByLine[(invoiceId, lineId)] ??= []).add(row);
+      }
+    }
+    return (expenses: expensesByLine, labor: laborByLine);
+  }
+
+  ({DateTime start, DateTime end, List<ItemReportRow> rows})? _itemReport;
+
   List<ItemReportRow> items(ReportPeriod p) {
+    final cached = _itemReport;
+    if (cached != null && cached.start == p.start && cached.end == p.end) {
+      return cached.rows;
+    }
+    final rows = _buildItemReport(p);
+    _itemReport = (start: p.start, end: p.end, rows: rows);
+    return rows;
+  }
+
+  List<ItemReportRow> _buildItemReport(ReportPeriod p) {
     final groups = <String, ItemReportRow>{};
     for (final doc in invoicesIn(p)) {
       final lines = (doc['lines'] as List? ?? const []).whereType<Map>();
@@ -687,16 +739,8 @@ class OwnerReportData {
         } else if (!laborLine) {
           final unit = reportCents(line['unit_cost'] ?? line['cost_price']);
           cost = unit == null ? null : (unit * qty).round();
-          final allocations = expenses
-              .where(
-                (e) =>
-                    line['id'] != null &&
-                    e['document_id'] == doc['id'] &&
-                    (e['source_line_id'] == line['id'] ||
-                        e['sales_document_line_id'] == line['id']),
-              )
-              .toList();
-          if (line['id'] != null && allocations.isNotEmpty) {
+          final allocations = _itemCosts.expenses[(doc['id'], line['id'])];
+          if (allocations != null) {
             cost = _sum(
               allocations.map(
                 (e) => e['amount_minor'] is int
@@ -706,15 +750,11 @@ class OwnerReportData {
             );
           }
         } else {
-          final byId = <String, ReportRow>{};
-          for (final r in labor.where(
-            (r) =>
-                line['id'] != null &&
-                r['source_line_id'] == line['id'] &&
-                r['invoice_id'] == doc['id'],
-          )) {
-            byId[(r['allocation_id'] ?? r['id']).toString()] = r;
-          }
+          final allocations = _itemCosts.labor[(doc['id'], line['id'])] ?? const [];
+          final byId = {
+            for (final row in allocations)
+              (row['allocation_id'] ?? row['id']).toString(): row,
+          };
           final parts = byId.values
               .where(
                 (r) =>

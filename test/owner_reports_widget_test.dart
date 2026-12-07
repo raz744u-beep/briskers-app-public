@@ -295,6 +295,51 @@ void main() {
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
   });
+  testWidgets('item ranking shows partial costs and puts unknown figures last', (tester) async {
+    tester.view.physicalSize = const Size(360, 780);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    reports = SavedReports(db, OwnerReportData(
+      business: 'shop', transactions: [], jobs: [], expenses: [], labor: [],
+      invoices: [
+        {
+          ...fixture().invoices.single,
+          'lines': [
+            {'id': 'unknown', 'name': 'Unknown part', 'quantity': 1, 'net_amount': 400},
+            {'id': 'partial', 'name': 'Partial part', 'quantity': 1, 'net_amount': 90, 'unit_cost': 30},
+            {'id': 'partial-uncosted', 'name': 'Partial part', 'quantity': 1, 'net_amount': 90},
+            {'id': 'loss', 'name': 'Loss part', 'quantity': 1, 'net_amount': 20, 'unit_cost': 25},
+          ],
+        },
+      ],
+    ));
+    await open(tester);
+    await tab(tester, 'Items');
+    await tester.drag(
+      find.byKey(const ValueKey('owner-report-body-5')),
+      const Offset(0, -310),
+    );
+    await tester.pumpAndSettle();
+
+    Future<void> selectRank(String current, String next) async {
+      final selector = find.byWidgetPredicate((widget) =>
+          widget is DropdownButton<String> && widget.value == current);
+      await tester.tap(selector.hitTestable());
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(next).last);
+      await tester.pumpAndSettle();
+    }
+
+    await selectRank('Revenue', 'Cost');
+    expect(find.text(r'$30.00' '\nPartial'), findsOneWidget);
+    await selectRank('Cost', 'Profit');
+    expect(find.text(r'$60.00' '\nPartial'), findsOneWidget);
+    expect(tester.getTopLeft(find.text('Loss part')).dy,
+        lessThan(tester.getTopLeft(find.text('Unknown part')).dy));
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
   testWidgets('customer summary tiles center and invoice amounts match the invoice label', (tester) async {
     tester.view.physicalSize = const Size(360, 780);
     tester.view.devicePixelRatio = 1;

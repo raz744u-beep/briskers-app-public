@@ -213,6 +213,32 @@ void main() {
     expect(partialLabor.profitWithRecordedCost, 11000);
     expect(partialLabor.marginWithRecordedCost, closeTo(73.33, 0.01));
   });
+  test('item report reuses the date range and matches saved costs to the invoice line', () {
+    final report = data(
+      docs: [
+        invoice(lines: [
+          {'id': 'shared-line', 'name': 'Pump', 'quantity': 1, 'net_amount': 200},
+        ]),
+        invoice(id: 'previous', date: '2026-10-12', lines: [
+          {'id': 'shared-line', 'name': 'Pump', 'quantity': 1, 'net_amount': 150},
+        ]),
+      ],
+      spend: [
+        {...expense('unassigned', 35), 'job_id': 'job'},
+        {...expense('linked', 120), 'source_line_id': 'shared-line',
+          'sales_document_line_id': 'shared-line'},
+        {...expense('previous-cost', 80), 'document_id': 'previous',
+          'sales_document_line_id': 'shared-line'},
+      ],
+    );
+    final rows = report.items(period);
+    expect(rows.single.cost, 12000);
+    expect(report.items(ReportPeriod(period.start, period.end)), same(rows));
+    final customers = report.customers(period);
+    expect(report.customers(ReportPeriod(period.start, period.end)), same(customers));
+    expect(report.items(period.shift(-1)).single.cost, 8000);
+    expect(report.items(period).single.cost, 12000);
+  });
   test('item labor aliases and duplicate IDs do not add paid or completed cost twice', () {
     final report=data(credits:[credit(actual:60,done:true), credit(actual:60,done:true),
       {...credit(id:'alias',actual:60,done:true),'duplicate_of_task_id':'task'},
