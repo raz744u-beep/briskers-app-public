@@ -74,15 +74,19 @@ void main() {
   });
 
   test('invoice detail dock owns the bottom inset exactly once', () {
-    final code=File('lib/screens/jobs/job_document_screen.dart')
+    final code = File('lib/screens/jobs/job_document_screen.dart')
         .readAsStringSync();
-    final a=code.lastIndexOf('bottomNavigationBar: Column(');
-    final b=code.indexOf('class _DocumentTabsHeaderDelegate',a);
-    expect(a,greaterThan(0));
-    final dock=code.substring(a,b);
-    expect(dock,contains('bottom: widget.sharedBottomNavigationBar == null'));
-    expect(dock,contains('widget.sharedBottomNavigationBar!'));
-    expect(dock,isNot(contains('bottom: MediaQuery.viewPaddingOf(context).bottom')));
+    const footerStart = 'bottomNavigationBar: SafeArea(';
+    final start = code.lastIndexOf(footerStart);
+    expect(start, greaterThanOrEqualTo(0));
+    final end = code.indexOf('class _DocumentTabsHeaderDelegate', start);
+    expect(end, greaterThan(start));
+    final dock = code.substring(start, end);
+    expect(dock, contains('maintainBottomViewPadding: true'));
+    expect(dock, contains('child: Column('));
+    expect(dock, contains('widget.sharedBottomNavigationBar!'));
+    expect(RegExp(r'\bSafeArea\(').allMatches(dock), hasLength(1));
+    expect(dock, isNot(contains('bottom: MediaQuery.viewPaddingOf(context).bottom')));
   });
 
   test('unresolved invoice tax blocks payment finalization action', () {
