@@ -348,6 +348,46 @@ void main() {
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
   });
+  testWidgets('item details identify the costs recovered from a reviewed receipt', (tester) async {
+    tester.view.physicalSize = const Size(360, 780);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    reports = SavedReports(db, OwnerReportData(
+      business: 'shop', jobs: [], labor: [],
+      invoices: [
+        {
+          ...fixture().invoices.single,
+          'lines': [
+            {'id': 'pump', 'name': 'Water pump', 'description': 'Electric coolant pump', 'quantity': 1, 'net_amount': 200},
+          ],
+        },
+      ],
+      expenses: [{'id': 'receipt', 'document_id': 'invoice', 'amount': 80}],
+      transactions: [
+        {'id': 'receipt', 'direction': 'expense', 'amount': 80,
+          'receipt_extraction': {'review_confirmed': true, 'items': [
+            {'description': 'Electric coolant pump', 'quantity': 1, 'total_amount': 80},
+          ]}},
+      ],
+    ));
+    await open(tester);
+    await tab(tester, 'Items');
+    await tester.drag(
+      find.byKey(const ValueKey('owner-report-body-5')),
+      const Offset(0, -280),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Water pump').hitTestable());
+    await tester.pumpAndSettle();
+    expect(find.text('Vendor receipt matches included on 1 of 1 item lines.'), findsOneWidget);
+    expect(find.descendant(
+      of: find.byType(Dialog),
+      matching: find.textContaining(r'Cost: $80.00'),
+    ), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
   testWidgets('customer summary tiles center and invoice amounts match the invoice label', (tester) async {
     tester.view.physicalSize = const Size(360, 780);
     tester.view.devicePixelRatio = 1;

@@ -549,7 +549,7 @@ class _OwnerReportsScreenState extends State<OwnerReportsScreen>
         Text('Cost: ${_money(costKnown ? cost : null)}\nProfit: ${_money(profit)}\nProfit margin: ${profit == null || revenue <= 0 ? 'Not recorded' : '${(profit * 100 / revenue).toStringAsFixed(1)}%'}',
           style: const TextStyle(fontSize: 12, height: 1.6)),
         const SizedBox(height: 8),
-        const Text('Item costs come from saved line costs, linked expense allocations, or mechanic labor records. Partial figures cover only lines with recorded costs.',
+        const Text('Item costs use saved line costs, linked expenses, matched vendor receipts, or mechanic labor records. Partial figures cover only lines with recorded costs.',
           style: TextStyle(fontSize: 11, color: BriskersColors.secondaryText)),
       ])),
       _trendLink('Item Sales Trend', () => _activity(data, customers: false)),
@@ -571,6 +571,10 @@ class _OwnerReportsScreenState extends State<OwnerReportsScreen>
           Text('Revenue excluding tax: ${_money(row.revenueWithRecordedCost)}\n'
             'Cost: ${_money(row.recordedCost)}\nProfit: ${_money(row.profitWithRecordedCost)}\n'
             'Margin: ${_percent(row.marginWithRecordedCost)}'),
+        ],
+        if (row.linesMatchedToReceipts > 0) ...[
+          const SizedBox(height: 8),
+          Text('Vendor receipt matches included on ${row.linesMatchedToReceipts} of ${row.lineCount} item lines.'),
         ],
         if (unassigned.count > 0) ...[
           const SizedBox(height: 12),

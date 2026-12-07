@@ -266,6 +266,56 @@ void main() {
     expect(report.unassignedItemExpenses(pump), (count: 2, amount: 5500));
     expect(report.unassignedItemExpenses(filter), (count: 2, amount: 5500));
   });
+  test('reviewed receipt descriptions match unique invoice items and reconcile saved amounts', () {
+    ReportRow receipt(String id, num amount, List<ReportRow> items, {bool reviewed = true}) => {
+      'id': id,
+      'direction': 'expense',
+      'amount': amount,
+      'receipt_extraction': {'review_confirmed': reviewed, 'items': items},
+    };
+
+    final report = data(
+      docs: [
+        invoice(lines: [
+          {'id': 'pump', 'name': 'Pump', 'description': 'Electric coolant pump', 'quantity': 1, 'net_amount': 220},
+          {'id': 'seal', 'name': 'Pump seal', 'quantity': 2, 'net_amount': 50},
+          {'id': 'filter-1', 'name': 'Filter', 'quantity': 1, 'net_amount': 25},
+          {'id': 'filter-2', 'name': 'Filter', 'quantity': 1, 'net_amount': 25},
+          {'id': 'hose', 'name': 'Hose', 'quantity': 1, 'net_amount': 90},
+          {'id': 'sensor', 'name': 'Sensor', 'quantity': 1, 'net_amount': 90},
+        ]),
+      ],
+      spend: [
+        expense('matched', 125),
+        expense('ambiguous', 20),
+        expense('mismatch', 55),
+        expense('unreviewed', 40),
+      ],
+      transactions: [
+        receipt('matched', 125, [
+          {'description': ' ELECTRIC  coolant pump ', 'quantity': 1, 'total_amount': 105},
+          {'description': 'Pump seal', 'quantity': 2, 'total_amount': 20},
+        ]),
+        receipt('ambiguous', 20, [
+          {'description': 'Filter', 'quantity': 1, 'total_amount': 20},
+        ]),
+        receipt('mismatch', 55, [
+          {'description': 'Hose', 'quantity': 1, 'total_amount': 50},
+        ]),
+        receipt('unreviewed', 40, [
+          {'description': 'Sensor', 'quantity': 1, 'total_amount': 40},
+        ], reviewed: false),
+      ],
+    );
+    final byName = {for (final row in report.items(period)) row.name: row};
+    expect(byName['Pump']?.cost, 10500);
+    expect(byName['Pump']?.linesMatchedToReceipts, 1);
+    expect(byName['Pump seal']?.cost, 2000);
+    expect(byName['Filter']?.cost, isNull);
+    expect(byName['Hose']?.cost, isNull);
+    expect(byName['Sensor']?.cost, isNull);
+    expect(report.unassignedItemExpenses(byName['Pump']!), (count: 3, amount: 11500));
+  });
   test('item labor aliases and duplicate IDs do not add paid or completed cost twice', () {
     final report=data(credits:[
       {...credit(actual:60,done:true), 'source_line_id': null, 'labor_line_id': 'line'},
