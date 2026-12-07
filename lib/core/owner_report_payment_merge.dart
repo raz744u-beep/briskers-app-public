@@ -426,6 +426,76 @@ class OwnerReportPaymentMerge {
         }, r),
       );
     }
-    return result;
+    // Some legacy customer payments were saved separately from the invoice
+    // journal. Only suggest a one-to-one match backed by a closed receipt.
+    String? payerKey(Object? name) {
+      final value = name?.toString().trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
+      return value == null || !value.contains(' ') ? null : value;
+    }
+
+    (String, DateTime, int)? exactKey(Object? name, ReportRow row) {
+      final payer = payerKey(name);
+      final day = reportDate(row['transaction_date']);
+      final cents = reportCents(row['amount']);
+      if (payer == null || day == null || cents == null || cents <= 0) return null;
+      return (payer, day, cents);
+    }
+
+    final unlinked = <(String, DateTime, int), List<ReportRow>>{};
+    final closed = <(String, DateTime, int), List<(ReportRow, String)>>{};
+    for (final row in result) {
+      if (row['direction'] != 'income' || reportVoided(row) ||
+          row['_report_payment_review'] == true ||
+          row['_report_confirmed_payment_match'] != null) {
+        continue;
+      }
+      final invoiceId = document(row);
+      if (invoiceId == null) {
+        if (row['kind'] != 'customer_payment' || row['job_id'] != null ||
+            paymentKeys(row).isNotEmpty) {
+          continue;
+        }
+        final key = exactKey(row['counterparty'], row);
+        if (key != null) (unlinked[key] ??= []).add(row);
+      } else {
+        final invoice = invoiceById[invoiceId];
+        final closure = closedReceiptCents[invoiceId];
+        if (invoice == null || !DocumentPresentation(invoice).isClosed ||
+            reportVoided(invoice) || closure == null || closure.length != 1) {
+          continue;
+        }
+        final key = exactKey(invoice['customer_name'], row);
+        final proof = closure.entries.single;
+        if (key != null && proof.value == key.$3) {
+          (closed[key] ??= []).add((row, proof.key));
+        }
+      }
+    }
+    final suppressed = <ReportRow>{};
+    for (final entry in unlinked.entries) {
+      final linked = closed[entry.key];
+      if (linked?.length != 1 || entry.value.length != 1) continue;
+      final duplicate = entry.value.single;
+      final transactionId = duplicate['id']?.toString();
+      if (transactionId == null || financialById[transactionId]?.length != 1) continue;
+      final (payment, receiptId) = linked!.single;
+      final match = (
+        invoiceId: document(payment)!,
+        receiptId: receiptId,
+        transactionId: transactionId,
+        date: entry.key.$2.toIso8601String().substring(0, 10),
+        receiptCents: entry.key.$3,
+        ledgerCents: entry.key.$3,
+      );
+      if (confirmedMatches.contains(match)) {
+        suppressed.add(duplicate);
+        payment['_report_confirmed_payment_match'] = match;
+        payment['_report_unlinked_duplicate'] = true;
+      } else {
+        duplicate['_report_payment_match_candidate'] = match;
+        duplicate['_report_unlinked_duplicate'] = true;
+      }
+    }
+    return result.where((row) => !suppressed.contains(row)).toList();
   }
 }

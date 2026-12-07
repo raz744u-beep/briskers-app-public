@@ -1367,6 +1367,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             initialBasis: ReportTransactionBasis.payments,
             showReconciliation: true,
             reload: load,
+            onSetPaymentMatch: (match, confirm) => _closeoutReports.authorizePaymentMatch(
+              business, match, confirm: confirm,
+              isCurrentOwner: () => mounted && widget.roleCode == 'owner' && widget.businessId == business,
+            ),
             sharedBottomNavigationBar: widget.estimatesNavigationBar,
           );
         }

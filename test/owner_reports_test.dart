@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:briskers_app/core/owner_report_models.dart';
+import 'package:briskers_app/core/owner_report_payment_merge.dart';
 import 'package:briskers_app/services/local_owner_reports.dart';
 import 'package:briskers_app/services/local_payroll_repository.dart';
 import 'package:briskers_app/services/local_invoice_closure.dart';
@@ -40,6 +41,39 @@ final period = ReportPeriod(DateTime(2026,11,1), DateTime(2026,11,30));
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUp(() => SharedPreferences.setMockInitialValues({}));
+
+  test('Owner can reconcile an unlinked duplicate and retain the closed invoice payment', () {
+    final docs = [{...invoice(total: 2173.52), 'status':'closed',
+      'customer_name':'Synthetic Customer', 'document_number':'6300'}];
+    final linked = {'id':'invoice-payment:operation', 'document_id':'invoice',
+      'amount':2173.52, 'direction':'income', 'transaction_date':'2026-11-19', 'sync_state':'pending'};
+    final unlinked = {'id':'standalone', 'kind':'customer_payment',
+      'amount':2173.52, 'direction':'income', 'transaction_date':'2026-11-19',
+      'counterparty':'  Synthetic  Customer  '};
+    final rows = [linked, unlinked];
+    OwnerReportPeriod payments(List<ReportRow> ledger, {Set<ReportPaymentMatch> confirmed = const {}}) {
+      final transactions = OwnerReportPaymentMerge.combine(financial:ledger,
+        receipts:[], invoices:docs, closedReceiptCents:{'invoice':{'receipt':217352}},
+        confirmedMatches:confirmed);
+      return OwnerReportPeriod(data(docs:docs, transactions:transactions), period,
+        ReportTransactionBasis.payments);
+    }
+    final proposed = payments(rows);
+    expect(proposed.verifiedIncome, 434704);
+    final review = proposed.paymentsNeedingReview.single;
+    expect(review.row['id'], 'standalone');
+    expect(review.paymentReviewLabel, contains('Possible duplicate'));
+    final match = review.paymentMatchCandidate!;
+    final confirmed = payments(rows, confirmed:{match});
+    expect(confirmed.verifiedIncome, 217352);
+    expect(confirmed.paymentsNeedingReview, isEmpty);
+    expect(confirmed.entries.single.invoiceNumber, '6300');
+    expect(confirmed.entries.single.confirmedPaymentMatch, match);
+    expect(unlinked.containsKey('document_id'), isFalse);
+    expect(payments([...rows, {...unlinked, 'id':'another'}]).paymentsNeedingReview, isEmpty);
+    expect(payments([linked, {...unlinked, 'transaction_date':'2026-11-20'}],
+      confirmed:{match}).entries, hasLength(2));
+  });
 
   test('balance-due register includes only positive verified balances in the period', () {
     final report = data(docs: [

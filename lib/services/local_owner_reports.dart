@@ -8,6 +8,7 @@ import '../core/owner_report_models.dart';
 import '../core/owner_report_payment_merge.dart';
 import '../local/briskers_local_database.dart' hide LocalFinancialCache;
 import '../local/local_database_provider.dart';
+import 'device_owner_authorization.dart';
 import 'invoice_payment_feed.dart';
 import 'local_document_sql_store.dart';
 import 'local_financial_cache.dart';
@@ -24,6 +25,26 @@ class LocalOwnerReports {
   final BriskersLocalDatabase db;
 
   Future<int> revision() async => (await db.customSelect('SELECT total_changes() AS revision').getSingle()).read<int>('revision');
+
+  Future<void> authorizePaymentMatch(
+    String business,
+    ReportPaymentMatch match, {
+    required bool confirm,
+    required bool Function() isCurrentOwner,
+  }) async {
+    if (!isCurrentOwner()) throw StateError('Owner access is required.');
+    final owner = DeviceOwnerAuthorization.instance;
+    final grant = await owner.authority.authorizeSession(business);
+    await setPaymentMatch(
+      business, match, confirm: confirm, ownerId: grant.actorId,
+      assertAuthorized: () {
+        if (!isCurrentOwner()) {
+          throw StateError('The report account changed. Open the report again.');
+        }
+        grant.assertValid(business, owner.currentIdentity()?.actorId ?? '');
+      },
+    );
+  }
 
   Future<void> setPaymentMatch(
     String business,

@@ -49,6 +49,10 @@ class ReportPeriodEntry {
       row['_report_payment_match_candidate'] as ReportPaymentMatch?;
   ReportPaymentMatch? get confirmedPaymentMatch =>
       row['_report_confirmed_payment_match'] as ReportPaymentMatch?;
+  String? get paymentReviewLabel =>
+      row['_report_unlinked_duplicate'] == true && paymentMatchCandidate != null
+          ? 'Possible duplicate of a receipt on a closed invoice.'
+          : paymentReviewReason;
   String? get paymentReviewReason {
     if (reportDate(row['transaction_date']) == null) return 'Payment date is missing.';
     switch (row['_report_payment_issue']) {
@@ -151,7 +155,7 @@ class OwnerReportPeriod {
 
   late final List<ReportPeriodEntry> paymentsNeedingReview = [
     if (basis == ReportTransactionBasis.payments) ...[
-      ...entries.where((entry) => entry.paymentReviewReason != null),
+      ...entries.where((entry) => entry.paymentReviewLabel != null),
       if (undated)
         ...(data._paymentEntries ??= _allPayments())
             .where((entry) => data.dateOf(entry.row['transaction_date']) == null),

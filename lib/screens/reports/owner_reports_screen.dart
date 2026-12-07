@@ -4,7 +4,6 @@ import 'package:intl/intl.dart';
 
 import '../../core/briskers_colors.dart';
 import '../../core/owner_report_models.dart';
-import '../../services/device_owner_authorization.dart';
 import 'employee_reports_pane.dart';
 import 'owner_report_transactions_screen.dart';
 import 'shop_closeout_screen.dart';
@@ -360,22 +359,12 @@ class _OwnerReportsScreenState extends State<OwnerReportsScreen>
   }
 
   Future<void> _setPaymentMatch(ReportPaymentMatch match, bool confirm) async {
-    if (!widget.isOwner) throw StateError('Owner access is required.');
     final business = widget.businessId;
-    final repository = _repository;
-    final owner = DeviceOwnerAuthorization.instance;
-    final grant = await owner.authority.authorizeSession(business);
-    if (!mounted || widget.businessId != business || !widget.isOwner) {
-      throw StateError('The report account changed. Open the report again.');
-    }
-    await repository.setPaymentMatch(
+    await _repository.authorizePaymentMatch(
       business,
       match,
       confirm: confirm,
-      ownerId: grant.actorId,
-      assertAuthorized: () {
-        grant.assertValid(business, owner.currentIdentity()?.actorId ?? '');
-      },
+      isCurrentOwner: () => mounted && widget.isOwner && widget.businessId == business,
     );
   }
 

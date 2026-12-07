@@ -173,7 +173,10 @@ class _OwnerReportTransactionsScreenState
   }
 
   Future<void> _invoice(ReportPeriodEntry entry, {bool showPayment = false}) async {
-    final doc = entry.invoice;
+    final match = entry.paymentMatchCandidate;
+    final doc = entry.invoice ?? (match == null ? null : _data.invoices.where(
+      (invoice) => invoice['id']?.toString() == match.invoiceId,
+    ).firstOrNull);
     if (doc == null || !widget.isOwner) return;
     await Navigator.push<void>(
       context,
@@ -199,6 +202,10 @@ class _OwnerReportTransactionsScreenState
     final confirmed = entry.confirmedPaymentMatch;
     final candidate = entry.paymentMatchCandidate;
     final match = confirmed ?? candidate;
+    final unlinkedDuplicate = row['_report_unlinked_duplicate'] == true;
+    final matchedInvoice = match == null ? null : _data.invoices.where(
+      (invoice) => invoice['id']?.toString() == match.invoiceId,
+    ).firstOrNull;
     final setMatch = widget.onSetPaymentMatch;
     final candidates = (row['_report_payment_candidates'] as List? ?? const [])
         .whereType<Map>().toList();
@@ -225,13 +232,16 @@ class _OwnerReportTransactionsScreenState
               ].join(' · ')),
               const SizedBox(height: 12),
               if (confirmed == null) ...[
-                Text(entry.paymentReviewReason!),
+                Text(entry.paymentReviewLabel!),
                 const SizedBox(height: 8),
-                Text(row['_report_payment_issue'] == 'missing_ledger_link' && candidate != null
+                Text(unlinkedDuplicate
+                    ? 'This entry matches the payer, date and amount of the receipt on invoice #${matchedInvoice?['document_number']}. Confirm if both refer to the same charge.'
+                    : row['_report_payment_issue'] == 'missing_ledger_link' && candidate != null
                     ? 'This receipt is held out of the verified subtotal. The saved ledger entry is already counted.'
                     : 'This receipt is held out of the verified subtotal while it needs review.'),
               ] else
-                const Text('Matched to the saved ledger entry for this report.'),
+                Text(unlinkedDuplicate ? 'Matched to the invoice receipt for this report.'
+                    : 'Matched to the saved ledger entry for this report.'),
               if ((match?.receiptId ?? row['_report_receipt_id']) case final String receipt) ...[
                 const SizedBox(height: 8),
                 SelectableText('Receipt reference $receipt'),
@@ -254,7 +264,7 @@ class _OwnerReportTransactionsScreenState
                     ].join(' · ')),
                   ),
               ],
-              if (entry.invoice == null) ...[
+              if (entry.invoice == null && matchedInvoice == null) ...[
                 const SizedBox(height: 8),
                 const Text('The linked invoice is unavailable in saved records.'),
               ] else if (row['_report_payment_match_blocker'] case final String reason) ...[
@@ -264,7 +274,8 @@ class _OwnerReportTransactionsScreenState
               if (match != null) ...[
                 const SizedBox(height: 12),
                 Text(
-                  match.receiptCents == match.ledgerCents
+                  unlinkedDuplicate ? 'The report counts the invoice receipt once.'
+                      : match.receiptCents == match.ledgerCents
                       ? 'The report counts the existing ledger entry once.'
                       : 'Receipt ${_money(match.receiptCents)}. Ledger ${_money(match.ledgerCents)}. '
                         'The report keeps the ledger entry as its source.',
@@ -279,7 +290,7 @@ class _OwnerReportTransactionsScreenState
             onPressed: () => Navigator.pop(context),
             child: const Text('Back'),
           ),
-          if (entry.invoice != null)
+          if (entry.invoice != null || matchedInvoice != null)
             FilledButton(
               style: BriskersDialog.confirmStyle(),
               onPressed: () => Navigator.pop(context, _PaymentReviewAction.invoice),
@@ -749,7 +760,7 @@ class _OwnerReportTransactionsScreenState
   String _entryStatus(ReportPeriodEntry entry, {required bool payments}) {
     if (payments) {
       if (entry.confirmedPaymentMatch != null) return 'Matched';
-      return entry.paymentReviewReason == null ? 'Verified' : 'Needs review';
+      return entry.paymentReviewLabel == null ? 'Verified' : 'Needs review';
     }
     final paid = entry.paid;
     final due = entry.amountDue;
@@ -806,7 +817,9 @@ class _OwnerReportTransactionsScreenState
               : '#${entry.invoiceNumber} · ${entry.name}'),
           subtitle: entry.date == null ? null : Text(DateFormat.yMMMd().format(entry.date!)),
           trailing: Text(_money(amount(entry))),
-          onTap: entry.invoice == null ? null : () => _invoice(entry, showPayment: true),
+          onTap: entry.paymentReviewLabel != null || entry.confirmedPaymentMatch != null
+              ? () => _paymentReview(entry)
+              : entry.invoice == null ? null : () => _invoice(entry, showPayment: true),
         )],
       );
     }
@@ -836,13 +849,16 @@ class _OwnerReportTransactionsScreenState
         Card(child: ListTile(
           title: Text('${receipts.paymentsNeedingReview.length} payments need review'),
           trailing: const Icon(Icons.chevron_right),
-          onTap: () => Navigator.of(context).push<void>(MaterialPageRoute(builder: (_) =>
-            OwnerReportTransactionsScreen(businessId: widget.businessId, isOwner: widget.isOwner,
-              data: _data, period: _period, initialBasis: ReportTransactionBasis.payments,
-              initialReviewOnly: true, reload: widget.reload,
-              sharedBottomNavigationBar: widget.sharedBottomNavigationBar,
-              onSetPaymentMatch: widget.onSetPaymentMatch),
-          )),
+          onTap: () async {
+            await Navigator.of(context).push<void>(MaterialPageRoute(builder: (_) =>
+              OwnerReportTransactionsScreen(businessId: widget.businessId, isOwner: widget.isOwner,
+                data: _data, period: _period, initialBasis: ReportTransactionBasis.payments,
+                initialReviewOnly: true, reload: widget.reload,
+                sharedBottomNavigationBar: widget.sharedBottomNavigationBar,
+                onSetPaymentMatch: widget.onSetPaymentMatch),
+            ));
+            if (mounted) await _refresh();
+          },
         )),
     ]);
   }
@@ -989,7 +1005,7 @@ class _OwnerReportTransactionsScreenState
                       title: Text(invoice),
                       subtitle: Text([
                         if (date != null) DateFormat('MMM d, yyyy').format(date),
-                        entry.paymentReviewReason!,
+                        entry.paymentReviewLabel!,
                       ].join('\n')),
                       trailing: Row(
                         mainAxisSize: MainAxisSize.min,
@@ -1068,7 +1084,7 @@ class _OwnerReportTransactionsScreenState
                     status, _money(entry.gross), _money(entry.paid),
                     entry.invoice == null ? '—' : _money(entry.amountDue),
                   ], alternate: index.isOdd,
-                    onTap: payments && (entry.paymentReviewReason != null || entry.confirmedPaymentMatch != null)
+                    onTap: payments && (entry.paymentReviewLabel != null || entry.confirmedPaymentMatch != null)
                         ? () => _paymentReview(entry)
                         : entry.invoice == null
                         ? null
