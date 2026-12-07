@@ -204,30 +204,36 @@ class _OwnerReportsScreenState extends State<OwnerReportsScreen>
             FittedBox(fit: BoxFit.scaleDown, child: Text(value,
               style: const TextStyle(fontSize: 25, height: 1.1, fontWeight: FontWeight.w800, color: Color(0xFF111A31)))),
           ]) : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+            Stack(alignment: Alignment.center, children: [
               CircleAvatar(radius: 14, backgroundColor: color.withValues(alpha: .12),
                 child: Icon(icon, color: color, size: 20)),
-              IconButton(
-                key: ValueKey('edit-${key is ValueKey ? key.value : title}'),
-                tooltip: 'Change report', iconSize: 16, onPressed: onEdit,
-                constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-                padding: EdgeInsets.zero, icon: const Icon(Icons.edit_outlined)),
+              Align(
+                alignment: AlignmentDirectional.centerEnd,
+                child: IconButton(
+                  key: ValueKey('edit-${key is ValueKey ? key.value : title}'),
+                  tooltip: 'Change report', iconSize: 16, onPressed: onEdit,
+                  constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                  padding: EdgeInsets.zero, icon: const Icon(Icons.edit_outlined)),
+              ),
             ]),
             const Spacer(),
             SizedBox(
               height: MediaQuery.textScalerOf(context).scale(17),
-              child: FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft,
-                child: Text(title, maxLines: 1, softWrap: false,
+              child: FittedBox(fit: BoxFit.scaleDown,
+                child: Text(title, maxLines: 1, softWrap: false, textAlign: TextAlign.center,
                   style: const TextStyle(fontSize: 14, height: 1.1, fontWeight: FontWeight.w800))),
             ),
             const SizedBox(height: 4),
             SizedBox(
               height: MediaQuery.textScalerOf(context).scale(30),
-              child: FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: Text(value,
+              child: FittedBox(fit: BoxFit.scaleDown, child: Text(value, textAlign: TextAlign.center,
                 style: const TextStyle(fontSize: 25, height: 1.1, fontWeight: FontWeight.w800, color: Color(0xFF111A31)))),
             ),
-            if (subtitle != null) Text(subtitle, maxLines: 1, overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontSize: 10, height: 1.1, color: BriskersColors.secondaryText)),
+            if (subtitle != null) FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(subtitle, maxLines: 1, softWrap: false, textAlign: TextAlign.center,
+                style: const TextStyle(fontSize: 10, height: 1.1, color: BriskersColors.secondaryText)),
+            ),
           ]))));
 
   Widget _tableRow({String? index, required String title, required String quantity, required String value,

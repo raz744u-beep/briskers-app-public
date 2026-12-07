@@ -468,6 +468,13 @@ void main() {
       tester.view.physicalSize=Size(width,900);tester.view.devicePixelRatio=1;
       addTearDown(tester.view.resetPhysicalSize);addTearDown(tester.view.resetDevicePixelRatio);
       await open(tester);
+      final tile = find.byKey(const ValueKey('overview-report-tile-0'));
+      for (final text in ['Income Received', r'$50.00', 'By payment date']) {
+        final label = find.descendant(of: tile, matching: find.text(text));
+        expect(tester.getCenter(label).dx, closeTo(tester.getCenter(tile).dx, 0.5));
+      }
+      final edit = find.byKey(const ValueKey('edit-overview-report-tile-0'));
+      expect(tester.getCenter(edit).dx, greaterThan(tester.getCenter(tile).dx));
       await tester.tap(find.byKey(const ValueKey('edit-overview-report-tile-0')));
       await tester.pumpAndSettle();
       await tester.ensureVisible(find.byKey(const ValueKey('choose-report-projected')));
