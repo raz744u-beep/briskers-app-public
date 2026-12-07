@@ -8,6 +8,7 @@ import '../../services/device_owner_authorization.dart';
 import 'employee_reports_pane.dart';
 import 'owner_report_transactions_screen.dart';
 import 'shop_closeout_screen.dart';
+import 'year_end_report_screen.dart';
 import '../../services/local_owner_reports.dart';
 import '../../services/owner_report_preferences.dart';
 import '../../widgets/briskers_curved_tabs.dart';
@@ -48,7 +49,9 @@ class _OwnerReportsScreenState extends State<OwnerReportsScreen>
   final _itemSearch = TextEditingController();
   final _employeeReports = GlobalKey<EmployeeReportsPaneState>();
   static final _currency = NumberFormat.simpleCurrency(locale: 'en_US');
+  static final _itemQuantity = NumberFormat('#,##0.##');
   String _money(int? cents) => cents == null ? 'Not recorded' : _currency.format(cents / 100);
+  String _percent(double? value) => value == null ? 'Not recorded' : '${value.toStringAsFixed(1)}%';
 
   @override
   void initState() {
@@ -185,18 +188,20 @@ class _OwnerReportsScreenState extends State<OwnerReportsScreen>
         child: Container(padding: const EdgeInsets.all(10), decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(18), border: Border.all(color: const Color(0xFFE1E8F4), width: 2),
           gradient: LinearGradient(colors: [Colors.white, color.withValues(alpha: .18)])),
-          child: onEdit == null ? Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          child: onEdit == null ? Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
             CircleAvatar(radius: 15, backgroundColor: color.withValues(alpha: .12),
               child: Icon(icon, color: color, size: 22)),
             const SizedBox(height: 4),
             FittedBox(
-              alignment: AlignmentDirectional.centerStart,
               fit: BoxFit.scaleDown,
-              child: Text(title, softWrap: false, semanticsLabel: title.replaceAll('\n', ' '),
+              child: Text(title, textAlign: TextAlign.center,
+                softWrap: false, semanticsLabel: title.replaceAll('\n', ' '),
                 style: const TextStyle(fontSize: 12, height: 1.1, fontWeight: FontWeight.w800)),
             ),
-            const Spacer(),
-            FittedBox(fit: BoxFit.scaleDown, alignment: AlignmentDirectional.centerStart, child: Text(value,
+            const SizedBox(height: 6),
+            FittedBox(fit: BoxFit.scaleDown, child: Text(value,
               style: const TextStyle(fontSize: 25, height: 1.1, fontWeight: FontWeight.w800, color: Color(0xFF111A31)))),
           ]) : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
@@ -466,12 +471,17 @@ class _OwnerReportsScreenState extends State<OwnerReportsScreen>
   }
 
   Future<void> _customerDetails(CustomerReportRow row) async {
+    final invoiceTextStyle = Theme.of(context).textTheme.bodyLarge;
     await showDialog<void>(context: context, builder: (context) => BriskersDialog(title: row.name,
       content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Text('Sales excluding tax: ${_money(row.salesKnown ? row.sales : null)}\nRecorded job profit: ${_money(row.profit)}\nOutstanding balance: ${_money(row.balanceKnown ? row.balance : null)}'),
+        Text('Sales excluding tax: ${_money(row.salesKnown ? row.sales : null)}\nRecorded job profit: ${_money(row.profit)}\nProfit margin: ${_percent(row.margin)}\nOutstanding balance: ${_money(row.balanceKnown ? row.balance : null)}'),
         const SizedBox(height: 12),
-        for (final doc in row.documents) ListTile(contentPadding: EdgeInsets.zero,
-          title: Text('Invoice #${doc['document_number'] ?? ''}'), trailing: Text(_money(OwnerReportData.salesOf(doc))),
+        for (final doc in row.documents) ListTile(
+          contentPadding: EdgeInsets.zero,
+          titleTextStyle: invoiceTextStyle,
+          leadingAndTrailingTextStyle: invoiceTextStyle,
+          title: Text('Invoice #${doc['document_number'] ?? ''}'),
+          trailing: Text(_money(OwnerReportData.salesOf(doc))),
           onTap: () { Navigator.pop(context); unawaited(_invoice(doc)); }),
       ]), actions: [OutlinedButton(style: BriskersDialog.cancelStyle, onPressed: () => Navigator.pop(context), child: const Text('Close')),
         FilledButton(style: BriskersDialog.confirmStyle(), onPressed: () {
@@ -484,12 +494,24 @@ class _OwnerReportsScreenState extends State<OwnerReportsScreen>
     final all = data.items(_period);
     final rows = all.where((r) => (_itemFilter != 'Parts Only' || !r.labor) &&
       (_itemFilter != 'Labor Only' || r.labor) && r.name.toLowerCase().contains(_itemQuery.toLowerCase())).toList();
-    rows.sort((a, b) => switch (_itemRank) {
-      'Quantity' => b.quantity.compareTo(a.quantity),
-      'Cost' => (b.cost ?? -1).compareTo(a.cost ?? -1),
-      'Profit' => (b.profit ?? -0x7FFFFFFFFFFFFFFF).compareTo(a.profit ?? -0x7FFFFFFFFFFFFFFF),
-      _ => b.revenue.compareTo(a.revenue),
+    final ranksByCosts = _itemRank == 'Cost' || _itemRank == 'Profit';
+    num? rankValue(ItemReportRow row) => switch (_itemRank) {
+      'Quantity' => row.quantity,
+      'Cost' => row.hasPartialCosts ? row.recordedCost : row.cost,
+      'Profit' => row.hasPartialCosts ? row.profitWithRecordedCost : row.profit,
+      _ => row.revenue,
+    };
+    rows.sort((a, b) {
+      final first = rankValue(a), second = rankValue(b);
+      if (first == null) return second == null ? 0 : 1;
+      if (second == null) return -1;
+      return second.compareTo(first);
     });
+    String displayValue(ItemReportRow row) {
+      if (_itemRank == 'Quantity') return _itemQuantity.format(row.quantity);
+      final amount = _money(rankValue(row)?.toInt());
+      return ranksByCosts && row.hasPartialCosts ? '$amount\nPartial' : amount;
+    }
     final shown = _allItems ? rows : rows.take(5).toList();
     final parts = rows.where((r) => !r.labor && !r.discount).toList();
     final quantity = parts.fold<double>(0, (sum, r) => sum + r.quantity);
@@ -519,16 +541,15 @@ class _OwnerReportsScreenState extends State<OwnerReportsScreen>
         const Divider(),
         _tableRow(title: 'Item / Part', quantity: 'Qty Sold', value: _itemRank, header: true, itemRow: true),
         for (final (index, r) in shown.indexed) _tableRow(index: '${index + 1}', title: r.name, itemRow: true,
-          quantity: '${NumberFormat('#,##0.##').format(r.quantity)}${r.labor ? '\nhrs' : ''}',
-          value: _itemRank == 'Quantity' ? NumberFormat('#,##0.##').format(r.quantity) :
-            _money(_itemRank == 'Cost' ? r.cost : _itemRank == 'Profit' ? r.profit : r.revenue),
+          quantity: '${_itemQuantity.format(r.quantity)}${r.labor ? '\nhrs' : ''}',
+          value: displayValue(r),
           onTap: () => _itemDetails(r)),
         if (rows.isEmpty) const Padding(padding: EdgeInsets.all(16), child: Text('No items in this period.')),
         const Divider(),
         Text('Cost: ${_money(costKnown ? cost : null)}\nProfit: ${_money(profit)}\nProfit margin: ${profit == null || revenue <= 0 ? 'Not recorded' : '${(profit * 100 / revenue).toStringAsFixed(1)}%'}',
           style: const TextStyle(fontSize: 12, height: 1.6)),
         const SizedBox(height: 8),
-        const Text('Parts quantities and labor hours are kept separate. Cost and profit require saved item-level cost information; missing costs are not treated as zero.',
+        const Text('Item costs use saved line costs, linked expenses, matched vendor receipts, or mechanic labor records. Partial figures cover only lines with recorded costs.',
           style: TextStyle(fontSize: 11, color: BriskersColors.secondaryText)),
       ])),
       _trendLink('Item Sales Trend', () => _activity(data, customers: false)),
@@ -536,10 +557,33 @@ class _OwnerReportsScreenState extends State<OwnerReportsScreen>
   }
 
   Future<void> _itemDetails(ItemReportRow row) async {
+    final data = _data!;
+    final unassigned = data.unassignedItemExpenses(row);
     await showDialog<void>(context: context, builder: (context) => BriskersDialog(title: row.name,
       content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Text('Revenue excluding tax: ${_money(row.revenue)}\nCost: ${_money(row.cost)}\nProfit: ${_money(row.profit)}\nMargin: ${row.margin == null ? 'Not recorded' : '${row.margin!.toStringAsFixed(1)}%'}'),
-        for (final doc in _data!.invoices.where((r) => row.invoiceIds.contains(r['id'])))
+        if (row.labor) Text('Billed hours: ${NumberFormat('#,##0.##').format(row.quantity)}'),
+        Text('Revenue excluding tax: ${_money(row.revenue)}\nCost: ${_money(row.cost)}\n'
+          'Profit: ${_money(row.profit)}\nMargin: ${_percent(row.margin)}'),
+        if (row.hasPartialCosts) ...[
+          const SizedBox(height: 12),
+          Text('Recorded costs on ${row.linesWithRecordedCost} of ${row.lineCount} ${row.labor ? 'labor' : 'item'} lines',
+            style: const TextStyle(fontWeight: FontWeight.bold)),
+          Text('Revenue excluding tax: ${_money(row.revenueWithRecordedCost)}\n'
+            'Cost: ${_money(row.recordedCost)}\nProfit: ${_money(row.profitWithRecordedCost)}\n'
+            'Margin: ${_percent(row.marginWithRecordedCost)}'),
+        ],
+        if (row.linesMatchedToReceipts > 0) ...[
+          const SizedBox(height: 8),
+          Text('Vendor receipt matches included on ${row.linesMatchedToReceipts} of ${row.lineCount} item lines.'),
+        ],
+        if (unassigned.count > 0) ...[
+          const SizedBox(height: 12),
+          Text('Saved expenses without an item link: ${_money(unassigned.amount)}',
+            style: const TextStyle(fontWeight: FontWeight.bold)),
+          const Text('These expenses are linked to the invoices or jobs below. '
+            'Open an invoice to review its expenses.'),
+        ],
+        for (final doc in data.invoices.where((r) => row.invoiceIds.contains(r['id'])))
           ListTile(contentPadding: EdgeInsets.zero, title: Text('Invoice #${doc['document_number'] ?? ''} · ${doc['customer_name'] ?? ''}'),
             onTap: () { Navigator.pop(context); unawaited(_invoice(doc)); }),
       ]), actions: [OutlinedButton(style: BriskersDialog.cancelStyle, onPressed: () => Navigator.pop(context), child: const Text('Close'))]));
@@ -566,11 +610,53 @@ class _OwnerReportsScreenState extends State<OwnerReportsScreen>
       })]), actions: [OutlinedButton(style: BriskersDialog.cancelStyle, onPressed: () => Navigator.pop(context), child: const Text('Close'))]));
   }
 
-  Widget _otherTab() => _card(Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+  Widget _jobProfitability(OwnerReportData data) {
+    final figures = data.jobProfitability(_period);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const SizedBox(height: 16),
+        _summaries([
+          (
+            title: 'Average profit\nper job',
+            value: _money(figures.averageProfit),
+            icon: Icons.payments_outlined,
+            color: BriskersColors.tabGreen,
+          ),
+          (
+            title: 'Job profit\nmargin',
+            value: _percent(figures.margin),
+            icon: Icons.percent,
+            color: BriskersColors.tabGreen,
+          ),
+        ]),
+        const SizedBox(height: 8),
+        Text(
+          '${figures.includedJobs} of ${figures.invoicedJobs} linked jobs included. '
+          'Uses jobs with recorded costs and all invoices in the date range. '
+          'Margin is based on total profit and sales excluding tax, before shop overhead.',
+          style: const TextStyle(fontSize: 12, color: BriskersColors.secondaryText),
+        ),
+        const SizedBox(height: 8),
+      ],
+    );
+  }
+
+  Widget _otherTab(OwnerReportData data) => _card(Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
     Text(_tabs.index == 1 ? 'Financial reports' : 'Tax reports', style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
     const SizedBox(height: 8), Text(_tabs.index == 1
       ? 'Income, expenses and profit are available in Overview.'
       : 'Choose Tax Billed in the Overview report selector to see invoice tax totals.'),
+    if (_tabs.index == 1) _jobProfitability(data),
+    TextButton.icon(
+      style: TextButton.styleFrom(foregroundColor: _tabs.index == 1 ? BriskersColors.tabGreen : BriskersColors.tabGray),
+      onPressed: () => _open(YearEndReportScreen(
+        businessId: widget.businessId, isOwner: widget.isOwner, repository: _repository,
+        sharedBottomNavigationBar: widget.sharedBottomNavigationBar,
+      )),
+      icon: const Icon(Icons.summarize_outlined),
+      label: const Text('Year-End Reports'),
+    ),
     TextButton.icon(onPressed: () => _tabs.animateTo(0), icon: const Icon(Icons.bar_chart),
       label: const Text('View Overview')),
     if (OwnerPayrollScreen.enabled) TextButton.icon(onPressed: () => _open(OwnerPayrollScreen(businessId: widget.businessId,
@@ -631,7 +717,7 @@ class _OwnerReportsScreenState extends State<OwnerReportsScreen>
             if (_tabs.index == 0) _overview(_data!)
             else if (_tabs.index == 4) _customers(_data!)
             else if (_tabs.index == 5) _items(_data!)
-            else _otherTab(),
+            else _otherTab(_data!),
             const Text('Calculated from records saved on this device.', textAlign: TextAlign.center,
               style: TextStyle(fontSize: 11, color: BriskersColors.secondaryText)),
           ],

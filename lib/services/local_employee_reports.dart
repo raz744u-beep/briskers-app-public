@@ -28,6 +28,7 @@ typedef EmployeeReportLabor = ({
 typedef EmployeeReportPayment = ({
   DateTime? date,
   int? cents,
+  int? grossCents,
   String method,
   String savedName,
   String? operationId,
@@ -459,7 +460,7 @@ class LocalEmployeeReports {
           ? 'regular_payroll_effective_payments_v1'
           : 'regular_payroll_payments';
       for (final row in await _read(
-        'SELECT operation_id,employee_id,verified_date,net,method FROM $table WHERE business_id=?',
+        'SELECT operation_id,employee_id,verified_date,gross,net,method FROM $table WHERE business_id=?',
         business,
       )) {
         final operation = row['operation_id'] as String;
@@ -478,6 +479,7 @@ class LocalEmployeeReports {
       cents: expense['direction'] == null
           ? reportCents(expense['amount'] ?? expense['signed_amount'])?.abs()
           : reportCents(expense['amount']),
+      grossCents: null,
       method:
           _text(expense['payment_method_name'] ?? expense['payment_method']) ??
           '',
@@ -490,8 +492,7 @@ class LocalEmployeeReports {
     for (final row in transactions) {
       if ((row['direction'] != null && row['direction'] != 'expense') ||
           (row['business_id'] != null && row['business_id'] != business) ||
-          const {'void', 'voided', 'deleted'}.contains(row['status']) ||
-          row['sync_state'] == 'reversed') {
+          reportVoided(row)) {
         continue;
       }
       final linkedOperation = links[row['id']];
@@ -536,6 +537,7 @@ class LocalEmployeeReports {
       record((
         date: paidDate,
         cents: paidCents,
+        grossCents: settlement['gross'] as int?,
         method: _text(settlement['method']) ?? '',
         savedName:
             _text(staff[employee]?['name']) ??

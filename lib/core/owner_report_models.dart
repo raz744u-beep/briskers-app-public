@@ -196,12 +196,33 @@ class ReportJobFigure {
       : sales! - expenses! - labor!;
 }
 
+class ReportJobProfitability {
+  const ReportJobProfitability({
+    required this.invoicedJobs,
+    required this.includedJobs,
+    required this.sales,
+    required this.profit,
+  });
+
+  final int invoicedJobs, includedJobs, sales, profit;
+
+  int? get averageProfit =>
+      includedJobs == 0 ? null : (profit / includedJobs).round();
+  double? get margin => sales <= 0 ? null : profit * 100 / sales;
+}
+
+typedef _InvoiceItemKey = (Object, Object);
+typedef _PurchaseDescriptionKey = (bool, Object, String);
+typedef _ReceiptItemMatch = ({ReportRow expense, Map<_InvoiceItemKey, int> costs});
+
 class CustomerReportRow {
   CustomerReportRow(this.id, this.name);
   final String id, name;
   int sales = 0, balance = 0, invoices = 0;
   int? profit = 0;
   bool newCustomer = false, salesKnown = true, balanceKnown = true;
+  double? get margin =>
+      !salesKnown || profit == null || sales <= 0 ? null : profit! * 100 / sales;
   final Set<String> jobs = {};
   final List<ReportRow> documents = [];
 }
@@ -212,7 +233,17 @@ class ItemReportRow {
   final bool labor, discount;
   double quantity = 0;
   int revenue = 0;
-  int? cost = 0;
+  int lineCount = 0;
+  int linesWithRecordedCost = 0;
+  int linesMatchedToReceipts = 0;
+  int recordedCost = 0;
+  int revenueWithRecordedCost = 0;
+  int? get cost => linesWithRecordedCost == lineCount ? recordedCost : null;
+  bool get hasPartialCosts => cost == null && linesWithRecordedCost > 0;
+  int get profitWithRecordedCost => revenueWithRecordedCost - recordedCost;
+  double? get marginWithRecordedCost => revenueWithRecordedCost <= 0
+      ? null
+      : profitWithRecordedCost * 100 / revenueWithRecordedCost;
   int get unitCount => quantity.round();
   int? get profit => cost == null ? null : revenue - cost!;
   double? get margin =>
@@ -525,7 +556,51 @@ class OwnerReportData {
     );
   }
 
+  ReportJobProfitability jobProfitability(ReportPeriod period) {
+    final invoicedJobs = <String>{};
+    final jobsOutsidePeriod = <String>{};
+    for (final invoice in invoices) {
+      final jobId = invoice['job_id']?.toString();
+      if (jobId == null || jobId.isEmpty) continue;
+      if (inPeriod(period, invoice['document_date'])) {
+        invoicedJobs.add(jobId);
+      } else {
+        jobsOutsidePeriod.add(jobId);
+      }
+    }
+
+    var included = 0, sales = 0, profit = 0;
+    for (final job in jobs) {
+      final id = job['id']?.toString();
+      if (!invoicedJobs.contains(id) || jobsOutsidePeriod.contains(id)) continue;
+      final figure = jobFigure(job, projected: false);
+      final jobProfit = figure.profit;
+      if (jobProfit == null) continue;
+      included++;
+      sales += figure.sales!;
+      profit += jobProfit;
+    }
+    return ReportJobProfitability(
+      invoicedJobs: invoicedJobs.length,
+      includedJobs: included,
+      sales: sales,
+      profit: profit,
+    );
+  }
+
+  ({DateTime start, DateTime end, List<CustomerReportRow> rows})? _customerReport;
+
   List<CustomerReportRow> customers(ReportPeriod p) {
+    final cached = _customerReport;
+    if (cached != null && cached.start == p.start && cached.end == p.end) {
+      return cached.rows;
+    }
+    final rows = _buildCustomerReport(p);
+    _customerReport = (start: p.start, end: p.end, rows: rows);
+    return rows;
+  }
+
+  List<CustomerReportRow> _buildCustomerReport(ReportPeriod p) {
     final groups = <String, CustomerReportRow>{};
     for (final doc in invoicesIn(p)) {
       final id = doc['customer_id']?.toString() ?? '';
@@ -592,7 +667,230 @@ class OwnerReportData {
     return groups.values.toList()..sort((a, b) => b.sales.compareTo(a.sales));
   }
 
+  late final _itemCosts = _indexItemCosts();
+
+  ({
+    Map<_InvoiceItemKey, List<ReportRow>> expenses,
+    Map<(Object?, Object?), List<ReportRow>> labor,
+    Map<Object, Object> jobsByInvoice,
+    Map<Object, List<ReportRow>> unassignedByInvoice,
+    Map<Object, List<ReportRow>> unassignedByJob,
+  }) _indexItemCosts() {
+    final linesByInvoice = <_InvoiceItemKey, List<Object>>{};
+    final linesByJob = <(Object?, Object?), List<Object>>{};
+    final jobsByInvoice = <Object, Object>{};
+    final itemDescriptions = <_PurchaseDescriptionKey, Set<_InvoiceItemKey>>{};
+    final itemQuantities = <_InvoiceItemKey, double>{};
+    final savedUnitCosts = <_InvoiceItemKey>{};
+    for (final invoice in invoices) {
+      final invoiceId = invoice['id'] as Object;
+      final Object? jobId = invoice['job_id'];
+      if (jobId != null) jobsByInvoice[invoiceId] = jobId;
+      for (final line in (invoice['lines'] as List? ?? const []).whereType<Map>()) {
+        final Object? lineId = line['id'];
+        if (lineId == null || isInvoiceLaborLine(line) || line['line_kind'] == 'discount') {
+          continue;
+        }
+        final key = (invoiceId, lineId);
+        (linesByInvoice[key] ??= []).add(invoiceId);
+        if (jobId != null) {
+          (linesByJob[(jobId, lineId)] ??= []).add(invoiceId);
+        }
+        final quantity = reportNumber(line['quantity']);
+        if (!quantity.isFinite || quantity <= 0) continue;
+        itemQuantities[key] = quantity;
+        if (reportCents(line['unit_cost'] ?? line['cost_price']) != null) {
+          savedUnitCosts.add(key);
+        }
+        for (final raw in {line['name'], line['description']}) {
+          final label = _purchaseDescription(raw);
+          if (label.isEmpty) continue;
+          (itemDescriptions[(true, invoiceId, label)] ??= {}).add(key);
+          if (jobId != null) {
+            (itemDescriptions[(false, jobId, label)] ??= {}).add(key);
+          }
+        }
+      }
+    }
+
+    final expensesByLine = <_InvoiceItemKey, List<ReportRow>>{};
+    final laborByLine = <(Object?, Object?), List<ReportRow>>{};
+    final unassignedByInvoice = <Object, List<ReportRow>>{};
+    final unassignedByJob = <Object, List<ReportRow>>{};
+    final unassigned = <ReportRow>[];
+    final allocationsPerExpense = <String, int>{};
+    for (final row in expenses) {
+      final transactionId = (row['transaction_id'] ?? row['id'])?.toString();
+      if (transactionId != null) {
+        allocationsPerExpense.update(transactionId, (count) => count + 1, ifAbsent: () => 1);
+      }
+      if (row['direction'] == 'income' || row['payroll_operation_id'] != null) {
+        continue;
+      }
+      final invoiceId = row['document_id'];
+      final jobId = row['job_id'];
+      final matches = <(Object, Object)>{};
+      var ambiguous = false;
+      // Explicit line references on older allocations can be scoped to a job
+      // instead of an invoice. Use them only if they identify a unique line.
+      for (final lineId in {row['source_line_id'], row['sales_document_line_id']}) {
+        if (lineId == null) continue;
+        final candidates = invoiceId != null
+            ? linesByInvoice[(invoiceId, lineId)]
+            : linesByJob[(jobId, lineId)];
+        if (candidates == null) continue;
+        if (candidates.length > 1) {
+          ambiguous = true;
+          break;
+        }
+        matches.add((candidates.single, lineId));
+      }
+      if (matches.singleOrNull case final line? when !ambiguous) {
+        (expensesByLine[line] ??= []).add(row);
+      } else {
+        unassigned.add(row);
+      }
+    }
+
+    final savedTransactions = {for (final row in transactions) row['id']?.toString(): row};
+    final receiptMatches = <_ReceiptItemMatch>[];
+    final receiptsPerLine = <_InvoiceItemKey, int>{};
+    final unavailableLines = {
+      ...savedUnitCosts,
+      ...expensesByLine.keys,
+      for (final entry in linesByInvoice.entries)
+        if (entry.value.length != 1) entry.key,
+    };
+    for (final row in unassigned) {
+      final id = (row['transaction_id'] ?? row['id'])?.toString();
+      if (id == null || allocationsPerExpense[id] != 1) continue;
+      final invoiceId = row['document_id'], jobId = row['job_id'];
+      if (invoiceId != null && jobId != null && jobsByInvoice[invoiceId] != jobId) {
+        continue;
+      }
+      final match = _matchReceiptItems(
+        row,
+        savedTransactions[id] ?? row,
+        descriptions: itemDescriptions,
+        quantities: itemQuantities,
+        unavailableLines: unavailableLines,
+      );
+      if (match == null) continue;
+      receiptMatches.add((expense: row, costs: match));
+      for (final line in match.keys) {
+        receiptsPerLine.update(line, (count) => count + 1, ifAbsent: () => 1);
+      }
+    }
+    final matchedExpenses = <ReportRow>{};
+    for (final match in receiptMatches) {
+      if (match.costs.keys.any((line) => receiptsPerLine[line] != 1)) continue;
+      matchedExpenses.add(match.expense);
+      for (final entry in match.costs.entries) {
+        expensesByLine[entry.key] = [
+          {'amount_minor': entry.value, '_report_matched_receipt': true},
+        ];
+      }
+    }
+    for (final row in unassigned) {
+      if (matchedExpenses.contains(row)) continue;
+      if (row['document_id'] case final Object invoiceId) {
+        (unassignedByInvoice[invoiceId] ??= []).add(row);
+      } else if (row['job_id'] case final Object jobId) {
+        (unassignedByJob[jobId] ??= []).add(row);
+      }
+    }
+
+    for (final row in labor) {
+      final invoiceId = row['invoice_id'];
+      final lineId = row['source_line_id'] ?? row['labor_line_id'];
+      if (invoiceId != null && lineId != null) {
+        (laborByLine[(invoiceId, lineId)] ??= []).add(row);
+      }
+    }
+    return (
+      expenses: expensesByLine,
+      labor: laborByLine,
+      jobsByInvoice: jobsByInvoice,
+      unassignedByInvoice: unassignedByInvoice,
+      unassignedByJob: unassignedByJob,
+    );
+  }
+
+  static String _purchaseDescription(Object? raw) =>
+      raw is String ? raw.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ') : '';
+
+  static Map<_InvoiceItemKey, int>? _matchReceiptItems(
+    ReportRow allocation,
+    ReportRow savedTransaction, {
+    required Map<_PurchaseDescriptionKey, Set<_InvoiceItemKey>> descriptions,
+    required Map<_InvoiceItemKey, double> quantities,
+    required Set<_InvoiceItemKey> unavailableLines,
+  }) {
+    // An explicit line reference takes precedence, even when it needs review.
+    if (allocation['source_line_id'] != null || allocation['sales_document_line_id'] != null) {
+      return null;
+    }
+    final invoiceId = allocation['document_id'];
+    final Object? scope = invoiceId ?? allocation['job_id'];
+    final total = _expenseAmount(allocation);
+    final extraction = savedTransaction['receipt_extraction'] ?? allocation['receipt_extraction'];
+    if (scope == null ||
+        total == null ||
+        total <= 0 ||
+        _expenseAmount(savedTransaction) != total ||
+        extraction is! Map ||
+        extraction['review_confirmed'] != true) {
+      return null;
+    }
+    final receiptItems = extraction['items'];
+    if (receiptItems is! List || receiptItems.isEmpty) return null;
+
+    final costs = <_InvoiceItemKey, int>{};
+    for (final item in receiptItems) {
+      if (item is! Map) return null;
+      final label = _purchaseDescription(item['description']);
+      final quantity = reportNumber(item['quantity']);
+      final amount = reportCents(item['total_amount']);
+      final candidates = descriptions[(invoiceId != null, scope, label)];
+      if (candidates == null || amount == null || amount <= 0 || quantity <= 0) {
+        return null;
+      }
+      final line = candidates.where((key) => quantities[key] == quantity).singleOrNull;
+      if (line == null || unavailableLines.contains(line) || costs.containsKey(line)) {
+        return null;
+      }
+      costs[line] = amount;
+    }
+    return costs.values.fold(0, (sum, cents) => sum + cents) == total ? costs : null;
+  }
+
+  static int? _expenseAmount(ReportRow row) =>
+      row['amount_minor'] is int ? row['amount_minor'] as int : reportCents(row['amount']);
+
+  ({int count, int? amount}) unassignedItemExpenses(ItemReportRow item) {
+    final jobIds = {
+      for (final id in item.invoiceIds) ?_itemCosts.jobsByInvoice[id],
+    };
+    final rows = [
+      for (final id in item.invoiceIds) ...?_itemCosts.unassignedByInvoice[id],
+      for (final id in jobIds) ...?_itemCosts.unassignedByJob[id],
+    ];
+    return (count: rows.length, amount: _sum(rows.map(_expenseAmount)));
+  }
+
+  ({DateTime start, DateTime end, List<ItemReportRow> rows})? _itemReport;
+
   List<ItemReportRow> items(ReportPeriod p) {
+    final cached = _itemReport;
+    if (cached != null && cached.start == p.start && cached.end == p.end) {
+      return cached.rows;
+    }
+    final rows = _buildItemReport(p);
+    _itemReport = (start: p.start, end: p.end, rows: rows);
+    return rows;
+  }
+
+  List<ItemReportRow> _buildItemReport(ReportPeriod p) {
     final groups = <String, ItemReportRow>{};
     for (final doc in invoicesIn(p)) {
       final lines = (doc['lines'] as List? ?? const []).whereType<Map>();
@@ -600,14 +898,19 @@ class OwnerReportData {
         final line = Map<String, dynamic>.from(raw);
         final name = line['name']?.toString() ?? 'Item';
         final laborLine = isInvoiceLaborLine(line);
-        final id =
-            line['item_id']?.toString() ??
-            'manual:${laborLine ? 'labor' : 'item'}:${name.trim().toLowerCase()}';
+        final normalizedName = name.trim().toLowerCase();
+        final genericLabor =
+            laborLine &&
+            (normalizedName == 'labor' || normalizedName == 'labour');
+        final id = genericLabor
+            ? 'manual:labor:labor'
+            : line['item_id']?.toString() ??
+                  'manual:${laborLine ? 'labor' : 'item'}:$normalizedName';
         final group = groups.putIfAbsent(
           id,
           () => ItemReportRow(
             id,
-            name,
+            genericLabor ? 'Labor' : name,
             laborLine,
             discount: line['line_kind'] == 'discount',
           ),
@@ -625,34 +928,19 @@ class OwnerReportData {
         } else if (!laborLine) {
           final unit = reportCents(line['unit_cost'] ?? line['cost_price']);
           cost = unit == null ? null : (unit * qty).round();
-          final allocations = expenses
-              .where(
-                (e) =>
-                    line['id'] != null &&
-                    e['document_id'] == doc['id'] &&
-                    (e['source_line_id'] == line['id'] ||
-                        e['sales_document_line_id'] == line['id']),
-              )
-              .toList();
-          if (line['id'] != null && allocations.isNotEmpty) {
-            cost = _sum(
-              allocations.map(
-                (e) => e['amount_minor'] is int
-                    ? e['amount_minor'] as int
-                    : reportCents(e['amount']),
-              ),
-            );
+          final allocations = _itemCosts.expenses[(doc['id'], line['id'])];
+          if (allocations != null) {
+            cost = _sum(allocations.map(_expenseAmount));
+            if (allocations.first['_report_matched_receipt'] == true) {
+              group.linesMatchedToReceipts++;
+            }
           }
         } else {
-          final byId = <String, ReportRow>{};
-          for (final r in labor.where(
-            (r) =>
-                line['id'] != null &&
-                r['source_line_id'] == line['id'] &&
-                r['invoice_id'] == doc['id'],
-          )) {
-            byId[(r['allocation_id'] ?? r['id']).toString()] = r;
-          }
+          final allocations = _itemCosts.labor[(doc['id'], line['id'])] ?? const [];
+          final byId = {
+            for (final row in allocations)
+              (row['allocation_id'] ?? row['id']).toString(): row,
+          };
           final parts = byId.values
               .where(
                 (r) =>
@@ -689,10 +977,11 @@ class OwnerReportData {
             );
           }
         }
-        if (cost == null || group.cost == null) {
-          group.cost = null;
-        } else {
-          group.cost = group.cost! + cost;
+        group.lineCount++;
+        if (cost != null) {
+          group.linesWithRecordedCost++;
+          group.recordedCost += cost;
+          group.revenueWithRecordedCost += revenue ?? 0;
         }
       }
     }

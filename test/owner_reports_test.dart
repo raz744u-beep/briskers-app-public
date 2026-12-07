@@ -123,6 +123,44 @@ void main() {
     // Job costs cannot all be charged to an incomplete period/customer selection.
     expect(rows.every((r)=>r.profit==null),isTrue);
   });
+  test('job profitability uses complete invoiced jobs and a sales-weighted margin', () {
+    final report = data(
+      docs: [
+        invoice(id: 'first', job: 'a', total: 1000, tax: 0, lines: []),
+        invoice(id: 'second', job: 'a', total: 500, tax: 0, lines: []),
+        invoice(id: 'third', job: 'b', total: 500, tax: 0, lines: []),
+        invoice(id: 'split-current', job: 'split', total: 500, tax: 0, lines: []),
+        invoice(id: 'split-prior', job: 'split', date: '2026-10-15', lines: []),
+        invoice(id: 'missing-labor', job: 'incomplete'),
+      ],
+      jobs: [
+        for (final id in ['a', 'b', 'split', 'incomplete']) {'id': id},
+      ],
+      credits: [],
+      spend: [
+        {...expense('parts-a', 600), 'job_id': 'a'},
+        {...expense('parts-b', 400), 'job_id': 'b'},
+      ],
+    );
+    final stats = report.jobProfitability(period);
+    expect(stats.invoicedJobs, 4);
+    expect(stats.includedJobs, 2);
+    expect(stats.averageProfit, 50000);
+    expect(stats.margin, 50);
+    expect(report.jobProfitability(period.shift(-1)).averageProfit, isNull);
+  });
+
+  test('customer margin requires known profit and positive sales', () {
+    final row = CustomerReportRow('customer', 'Sample Customer')
+      ..sales = 10000
+      ..profit = 6000;
+    expect(row.margin, 60);
+    row.profit = null;
+    expect(row.margin, isNull);
+    row.profit = 6000;
+    row.sales = 0;
+    expect(row.margin, isNull);
+  });
   test('item quantities and labor hours remain separate; absent purchase costs remain unknown', () {
     final report=data(docs:[invoice(lines:[
       {'id':'part','item_id':'part','name':'Pump','quantity':2,'unit_price':100,'unit_cost':60},
@@ -137,8 +175,151 @@ void main() {
     expect(rows.singleWhere((r)=>r.labor).quantity,18);
     expect(rows.singleWhere((r)=>r.discount).revenue,-2000);
   });
+  test('generic labor combines catalog and manual invoice lines', () {
+    final docs = [
+      invoice(lines: [
+        {'id': 'line', 'item_id': 'catalog-labor', 'name': 'Labor',
+          'line_kind': 'labor', 'quantity': 1, 'net_amount': 150},
+        {'id': 'manual', 'name': '  labour ', 'line_kind': 'item',
+          'quantity': 2, 'net_amount': 300},
+        {'id': 'service', 'name': 'Diagnostic labor', 'line_kind': 'labor',
+          'quantity': 1, 'net_amount': 100},
+      ]),
+      invoice(id: 'another-invoice', lines: [
+        {'id': 'another-line', 'item_id': 'another-catalog-labor', 'name': 'LABOR',
+          'line_kind': 'labor', 'quantity': 0.5, 'net_amount': 75},
+      ]),
+    ];
+    final credits = [
+      credit(actual: 60, done: true),
+      {...credit(id: 'manual-cost', actual: 120, done: true),
+        'source_line_id': 'manual'},
+      {...credit(id: 'another-cost', actual: 30, done: true),
+        'source_line_id': 'another-line', 'invoice_id': 'another-invoice'},
+    ];
+    final rows = data(docs: docs, credits: credits).items(period);
+    final labor = rows.singleWhere((row) => row.name == 'Labor');
+    expect(labor.quantity, 3.5);
+    expect(labor.revenue, 52500);
+    expect(labor.cost, 14000);
+    expect(labor.invoiceIds, {'invoice', 'another-invoice'});
+    expect(rows.singleWhere((row) => row.name == 'Diagnostic labor').revenue, 10000);
+    final partial = data(docs: docs, credits: credits.take(1).toList()).items(period);
+    final partialLabor = partial.singleWhere((row) => row.name == 'Labor');
+    expect(partialLabor.cost, isNull);
+    expect(partialLabor.linesWithRecordedCost, 1);
+    expect(partialLabor.lineCount, 3);
+    expect(partialLabor.recordedCost, 4000);
+    expect(partialLabor.profitWithRecordedCost, 11000);
+    expect(partialLabor.marginWithRecordedCost, closeTo(73.33, 0.01));
+  });
+  test('item report reuses the date range and matches saved costs to the invoice line', () {
+    final report = data(
+      docs: [
+        invoice(lines: [
+          {'id': 'shared-line', 'name': 'Pump', 'quantity': 1, 'net_amount': 200},
+        ]),
+        invoice(id: 'previous', date: '2026-10-12', lines: [
+          {'id': 'shared-line', 'name': 'Pump', 'quantity': 1, 'net_amount': 150},
+        ]),
+      ],
+      spend: [
+        {...expense('unassigned', 35), 'job_id': 'job'},
+        {...expense('linked', 120), 'source_line_id': 'shared-line',
+          'sales_document_line_id': 'shared-line'},
+        {...expense('previous-cost', 80), 'document_id': 'previous',
+          'sales_document_line_id': 'shared-line'},
+      ],
+    );
+    final rows = report.items(period);
+    expect(rows.single.cost, 12000);
+    expect(report.items(ReportPeriod(period.start, period.end)), same(rows));
+    final customers = report.customers(period);
+    expect(report.customers(ReportPeriod(period.start, period.end)), same(customers));
+    expect(report.items(period.shift(-1)).single.cost, 8000);
+    expect(report.items(period).single.cost, 12000);
+  });
+  test('item costs use explicit saved job allocations and surface unassigned expenses', () {
+    final report = data(
+      docs: [
+        invoice(lines: [
+          {'id': 'pump-line', 'name': 'Pump', 'quantity': 1, 'net_amount': 150},
+          {'id': 'shared-line', 'name': 'Filter', 'quantity': 1, 'net_amount': 25},
+        ]),
+        invoice(id: 'second', lines: [
+          {'id': 'shared-line', 'name': 'Filter', 'quantity': 1, 'net_amount': 25},
+        ]),
+      ],
+      spend: [
+        {...expense('costed', 80), 'document_id': null, 'source_line_id': 'pump-line'},
+        {...expense('ambiguous', 20), 'document_id': null, 'source_line_id': 'shared-line'},
+        expense('invoice-expense', 35),
+        {...expense('other-job', 90), 'job_id': 'other', 'document_id': null},
+        {...expense('payroll', 40), 'payroll_operation_id': 'paid'},
+      ],
+    );
+    final rows = report.items(period);
+    final pump = rows.singleWhere((row) => row.name == 'Pump');
+    final filter = rows.singleWhere((row) => row.name == 'Filter');
+    expect(pump.cost, 8000);
+    expect(filter.cost, isNull);
+    expect(report.unassignedItemExpenses(pump), (count: 2, amount: 5500));
+    expect(report.unassignedItemExpenses(filter), (count: 2, amount: 5500));
+  });
+  test('reviewed receipt descriptions match unique invoice items and reconcile saved amounts', () {
+    ReportRow receipt(String id, num amount, List<ReportRow> items, {bool reviewed = true}) => {
+      'id': id,
+      'direction': 'expense',
+      'amount': amount,
+      'receipt_extraction': {'review_confirmed': reviewed, 'items': items},
+    };
+
+    final report = data(
+      docs: [
+        invoice(lines: [
+          {'id': 'pump', 'name': 'Pump', 'description': 'Electric coolant pump', 'quantity': 1, 'net_amount': 220},
+          {'id': 'seal', 'name': 'Pump seal', 'quantity': 2, 'net_amount': 50},
+          {'id': 'filter-1', 'name': 'Filter', 'quantity': 1, 'net_amount': 25},
+          {'id': 'filter-2', 'name': 'Filter', 'quantity': 1, 'net_amount': 25},
+          {'id': 'hose', 'name': 'Hose', 'quantity': 1, 'net_amount': 90},
+          {'id': 'sensor', 'name': 'Sensor', 'quantity': 1, 'net_amount': 90},
+        ]),
+      ],
+      spend: [
+        expense('matched', 125),
+        expense('ambiguous', 20),
+        expense('mismatch', 55),
+        expense('unreviewed', 40),
+      ],
+      transactions: [
+        receipt('matched', 125, [
+          {'description': ' ELECTRIC  coolant pump ', 'quantity': 1, 'total_amount': 105},
+          {'description': 'Pump seal', 'quantity': 2, 'total_amount': 20},
+        ]),
+        receipt('ambiguous', 20, [
+          {'description': 'Filter', 'quantity': 1, 'total_amount': 20},
+        ]),
+        receipt('mismatch', 55, [
+          {'description': 'Hose', 'quantity': 1, 'total_amount': 50},
+        ]),
+        receipt('unreviewed', 40, [
+          {'description': 'Sensor', 'quantity': 1, 'total_amount': 40},
+        ], reviewed: false),
+      ],
+    );
+    final byName = {for (final row in report.items(period)) row.name: row};
+    expect(byName['Pump']?.cost, 10500);
+    expect(byName['Pump']?.linesMatchedToReceipts, 1);
+    expect(byName['Pump seal']?.cost, 2000);
+    expect(byName['Filter']?.cost, isNull);
+    expect(byName['Hose']?.cost, isNull);
+    expect(byName['Sensor']?.cost, isNull);
+    expect(report.unassignedItemExpenses(byName['Pump']!), (count: 3, amount: 11500));
+  });
   test('item labor aliases and duplicate IDs do not add paid or completed cost twice', () {
-    final report=data(credits:[credit(actual:60,done:true), credit(actual:60,done:true),
+    final report=data(credits:[
+      {...credit(actual:60,done:true), 'source_line_id': null, 'labor_line_id': 'line'},
+      credit(actual:60,done:true),
       {...credit(id:'alias',actual:60,done:true),'duplicate_of_task_id':'task'},
       {...credit(id:'inactive',actual:0,done:false),'source_active':0}]);
     expect(report.items(period).single.cost,4000);

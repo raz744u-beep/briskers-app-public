@@ -246,6 +246,202 @@ void main() {
     expect(find.byTooltip('Change report'),findsNothing);
     await tester.pumpWidget(const SizedBox());
   });
+  testWidgets('combined labor details show full revenue and cost coverage at phone width', (tester) async {
+    tester.view.physicalSize = const Size(360, 780);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    reports = SavedReports(db, OwnerReportData(
+      business: 'shop', transactions: [], jobs: [], expenses: [],
+      invoices: [
+        {
+          ...fixture().invoices.single,
+          'lines': [
+            {'id': 'costed', 'item_id': 'catalog-labor', 'name': 'Labor',
+              'line_kind': 'labor', 'quantity': 2, 'net_amount': 300},
+            {'id': 'manual', 'name': 'Labor', 'quantity': 1, 'net_amount': 150},
+          ],
+        },
+      ],
+      labor: [
+        {'allocation_id': 'saved-cost', 'source_line_id': 'costed', 'invoice_id': 'invoice',
+          'source_active': 1, 'paid_minutes': 120, 'paid_cents': 8000,
+          'completed': 1, 'actual_minutes': 120},
+      ],
+    ));
+    await open(tester);
+    await tab(tester, 'Items');
+    for (final title in ['Items Sold\nParts / Materials', 'Item Revenue\nSales Excl. Tax', 'Avg. Sale\nper Item']) {
+      final label = find.text(title);
+      final tile = find.ancestor(of: label, matching: find.byType(Material)).first;
+      expect(tester.getCenter(label).dx, closeTo(tester.getCenter(tile).dx, 0.5));
+      expect(tester.widget<Text>(label).textAlign, TextAlign.center);
+    }
+    final labor = find.text('Labor');
+    await tester.drag(
+      find.byKey(const ValueKey('owner-report-body-5')),
+      const Offset(0, -280),
+    );
+    await tester.pumpAndSettle();
+    expect(labor, findsOneWidget);
+    await tester.tap(labor.hitTestable());
+    await tester.pumpAndSettle();
+    expect(find.text('Billed hours: 3'), findsOneWidget);
+    expect(find.textContaining(r'Revenue excluding tax: $450.00'), findsOneWidget);
+    expect(find.text('Recorded costs on 1 of 2 labor lines'), findsOneWidget);
+    expect(find.textContaining(r'Profit: $220.00'), findsOneWidget);
+    expect(find.textContaining('Margin: 73.3%'), findsOneWidget);
+    expect(find.text('Invoice #6380 · Jennifer'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+  testWidgets('item ranking shows partial costs and puts unknown figures last', (tester) async {
+    tester.view.physicalSize = const Size(360, 780);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    reports = SavedReports(db, OwnerReportData(
+      business: 'shop', transactions: [], jobs: [], labor: [],
+      expenses: [{'id': 'saved-expense', 'document_id': 'invoice', 'amount': 45}],
+      invoices: [
+        {
+          ...fixture().invoices.single,
+          'lines': [
+            {'id': 'unknown', 'name': 'Unknown part', 'quantity': 1, 'net_amount': 400},
+            {'id': 'partial', 'name': 'Partial part', 'quantity': 1, 'net_amount': 90, 'unit_cost': 30},
+            {'id': 'partial-uncosted', 'name': 'Partial part', 'quantity': 1, 'net_amount': 90},
+            {'id': 'loss', 'name': 'Loss part', 'quantity': 1, 'net_amount': 20, 'unit_cost': 25},
+          ],
+        },
+      ],
+    ));
+    await open(tester);
+    await tab(tester, 'Items');
+    await tester.drag(
+      find.byKey(const ValueKey('owner-report-body-5')),
+      const Offset(0, -310),
+    );
+    await tester.pumpAndSettle();
+
+    Future<void> selectRank(String current, String next) async {
+      final selector = find.byWidgetPredicate((widget) =>
+          widget is DropdownButton<String> && widget.value == current);
+      await tester.tap(selector.hitTestable());
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(next).last);
+      await tester.pumpAndSettle();
+    }
+
+    await selectRank('Revenue', 'Cost');
+    expect(find.text(r'$30.00' '\nPartial'), findsOneWidget);
+    await selectRank('Cost', 'Profit');
+    expect(find.text(r'$60.00' '\nPartial'), findsOneWidget);
+    expect(tester.getTopLeft(find.text('Loss part')).dy,
+        lessThan(tester.getTopLeft(find.text('Unknown part')).dy));
+    await tester.tap(find.text('Unknown part').hitTestable());
+    await tester.pumpAndSettle();
+    expect(find.text(r'Saved expenses without an item link: $45.00'), findsOneWidget);
+    expect(find.descendant(
+      of: find.byType(Dialog),
+      matching: find.textContaining('Cost: Not recorded'),
+    ), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+  testWidgets('item details identify the costs recovered from a reviewed receipt', (tester) async {
+    tester.view.physicalSize = const Size(360, 780);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    reports = SavedReports(db, OwnerReportData(
+      business: 'shop', jobs: [], labor: [],
+      invoices: [
+        {
+          ...fixture().invoices.single,
+          'lines': [
+            {'id': 'pump', 'name': 'Water pump', 'description': 'Electric coolant pump', 'quantity': 1, 'net_amount': 200},
+          ],
+        },
+      ],
+      expenses: [{'id': 'receipt', 'document_id': 'invoice', 'amount': 80}],
+      transactions: [
+        {'id': 'receipt', 'direction': 'expense', 'amount': 80,
+          'receipt_extraction': {'review_confirmed': true, 'items': [
+            {'description': 'Electric coolant pump', 'quantity': 1, 'total_amount': 80},
+          ]}},
+      ],
+    ));
+    await open(tester);
+    await tab(tester, 'Items');
+    await tester.drag(
+      find.byKey(const ValueKey('owner-report-body-5')),
+      const Offset(0, -280),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Water pump').hitTestable());
+    await tester.pumpAndSettle();
+    expect(find.text('Vendor receipt matches included on 1 of 1 item lines.'), findsOneWidget);
+    expect(find.descendant(
+      of: find.byType(Dialog),
+      matching: find.textContaining(r'Cost: $80.00'),
+    ), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+  testWidgets('customer summary tiles center and invoice amounts match the invoice label', (tester) async {
+    tester.view.physicalSize = const Size(360, 780);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final sample = fixture();
+    reports = SavedReports(db, OwnerReportData(
+      business: 'shop',
+      transactions: sample.transactions,
+      invoices: [{...sample.invoices.single, 'job_id': 'sample-job'}],
+      jobs: [{'id': 'sample-job'}],
+      expenses: [{'id': 'parts-cost', 'job_id': 'sample-job', 'amount': 40}],
+      labor: [],
+    ));
+    await open(tester);
+    await tab(tester, 'Customers');
+    for (final title in ['Total\nCustomers', 'New\nCustomers', 'Repeat\nCustomers']) {
+      final label = find.text(title);
+      final tile = find.ancestor(of: label, matching: find.byType(Material)).first;
+      expect(tester.getCenter(label).dx, closeTo(tester.getCenter(tile).dx, 0.5));
+      expect(tester.widget<Text>(label).textAlign, TextAlign.center);
+    }
+    await tester.drag(
+      find.byKey(const ValueKey('owner-report-body-4')),
+      const Offset(0, -280),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Jennifer').hitTestable());
+    await tester.pumpAndSettle();
+
+    final invoice = find.text('Invoice #6380');
+    final invoiceRow = find.ancestor(of: invoice, matching: find.byType(ListTile));
+    final amount = find.descendant(of: invoiceRow, matching: find.text(r'$100.00'));
+    final invoiceFontSize = DefaultTextStyle.of(tester.element(invoice)).style.fontSize;
+    final amountFontSize = DefaultTextStyle.of(tester.element(amount)).style.fontSize;
+    expect(invoiceFontSize, greaterThan(0));
+    expect(amountFontSize, invoiceFontSize);
+    expect(find.textContaining('Profit margin: 60.0%'), findsOneWidget);
+    expect(find.text('Average profit\nper job'), findsNothing);
+    await tester.tap(find.text('Close'));
+    await tester.pumpAndSettle();
+
+    await tab(tester, 'Financial');
+    expect(find.text('Average profit\nper job'), findsOneWidget);
+    expect(find.text(r'$60.00'), findsOneWidget);
+    expect(find.text('60.0%'), findsOneWidget);
+    expect(find.textContaining('1 of 1 linked jobs included'), findsOneWidget);
+    await tester.tap(find.byTooltip('Previous period'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('0 of 0 linked jobs included'), findsOneWidget);
+    expect(find.text('Not recorded'), findsNWidgets(2));
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
   testWidgets('customer and item searches use actual local results', (tester) async {
     await open(tester); await tab(tester,'Customers');
     expect(find.text('Jennifer'),findsOneWidget);
