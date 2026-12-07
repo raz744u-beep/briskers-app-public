@@ -32,8 +32,12 @@ class MissingInvoiceExpenseItemRules {
   final _byId = <String, Map<String, dynamic>>{};
   final _byName = <String, Map<String, dynamic>>{};
   static String _nameKey(Object? name) =>
-      (name?.toString().trim().toLowerCase() ?? '').replaceAll(RegExp(r'\s+'), ' ');
-  static const _nonPurchaseTypes = {'labor', 'labour', 'fee', 'service', 'discount', 'tax'};
+      (name?.toString().trim().toLowerCase() ?? '').replaceAll(
+        RegExp(r'\s+'),
+        ' ',
+      );
+  static const _nonPurchaseTypes = {'labor', 'labour', 'discount', 'tax'};
+  static const _legacyServiceTypes = {'fee', 'service'};
 
   List<String> itemsFor(Map<String, dynamic> detail) {
     final lines = detail['lines'] ?? detail['items'];
@@ -42,19 +46,30 @@ class MissingInvoiceExpenseItemRules {
     for (final line in lines.whereType<Map<String, dynamic>>()) {
       final name = line['name']?.toString().trim() ?? '';
       final key = _nameKey(name);
-      final id = (line['item_id'] ?? line['catalog_item_id'])?.toString().trim() ?? '';
+      final id =
+          (line['item_id'] ?? line['catalog_item_id'])?.toString().trim() ?? '';
       final catalogItem = _byId[id] ?? _byName[key];
       final quantity = num.tryParse('${line['quantity']}');
+      final kind = _nameKey(line['line_kind']);
+      final itemType = _nameKey(line['item_type']);
+      // A catalog service may include parts or supplies. Its saved checkbox
+      // decides whether to suggest it. Legacy service names still use the
+      // existing filters until a unique catalog item can be identified.
+      final legacyService =
+          catalogItem == null &&
+          (_legacyServiceTypes.contains(kind) ||
+              _legacyServiceTypes.contains(itemType) ||
+              _routineOilItem.hasMatch(name) ||
+              _brakeFlushService.hasMatch(name));
       if (name.isEmpty ||
           (quantity != null && quantity <= 0) ||
           catalogItem?['expense_reminder'] == false ||
           isInvoiceLaborLine(line) ||
           RepairGroup.isGeneralCharge(line) ||
-          _nonPurchaseTypes.contains(_nameKey(line['line_kind'])) ||
-          _nonPurchaseTypes.contains(_nameKey(line['item_type'])) ||
+          _nonPurchaseTypes.contains(kind) ||
+          _nonPurchaseTypes.contains(itemType) ||
           _nonPurchaseTypes.contains(_nameKey(catalogItem?['item_type'])) ||
-          _routineOilItem.hasMatch(name) ||
-          _brakeFlushService.hasMatch(name)) {
+          legacyService) {
         continue;
       }
       names.putIfAbsent(key, () => name);

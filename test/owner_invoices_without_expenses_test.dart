@@ -201,10 +201,15 @@ void main() {
       await CatalogSyncService(repository: catalog).queueSave('shop',
         itemId: 'part', name: 'Brake Fluid', itemType: 'non_inventory',
         sellingPrice: 20, cost: 10, taxable: false, active: true);
+      await CatalogSyncService(repository: catalog).queueSave('shop',
+        itemId: 'flush', name: 'Brake Flush', itemType: 'service',
+        sellingPrice: 120, cost: 20, taxable: false, active: true);
       await _saveInvoice(db, 'linked', 'J-27', '2027', 'Linked part',
         lines: [{'name': 'DOT 4 fluid', 'item_id': 'part'}]);
       await _saveInvoice(db, 'legacy', 'J-28', '2028', 'Legacy part',
         lines: [{'name': 'Brake Fluid'}]);
+      await _saveInvoice(db, 'bundled', 'J-29', '2029', 'Bundled service',
+        lines: [{'name': 'Brake Flush', 'item_id': 'flush', 'line_kind': 'fee'}]);
       await cache.saveLinkedExpenses('shop', []);
     });
     Future<void> open() async {
@@ -217,13 +222,20 @@ void main() {
     await open();
     final linked = find.byKey(const ValueKey('expense-review-linked'));
     final legacy = find.byKey(const ValueKey('expense-review-legacy'));
+    final bundled = find.byKey(const ValueKey('expense-review-bundled'));
     await _waitFor(tester, linked);
     expect(legacy, findsOneWidget);
+    expect(bundled, findsOneWidget);
     await tester.tap(find.descendant(of: linked, matching: find.text('Dismiss')));
     await tester.pumpAndSettle();
     expect(linked, findsNothing);
     expect(legacy, findsOneWidget);
     expect(await tester.runAsync(() => catalog.expenseRemindersOff('shop')), isEmpty);
+
+    await tester.runAsync(() => catalog.saveExpenseReminder('shop', 'flush', false));
+    await open();
+    await _waitFor(tester, legacy);
+    expect(bundled, findsNothing);
 
     await tester.runAsync(() => catalog.saveExpenseReminder('shop', 'part', false));
     await open();
