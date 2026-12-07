@@ -152,6 +152,7 @@ class _CatalogSettingsScreenState extends State<CatalogSettingsScreen> {
         barcode: result['barcode']?.toString(),
         active: result['active'] == true,
         defaultMechanicMinutes: result['default_mechanic_minutes'] as int?,
+        expenseReminder: result['expense_reminder'] as bool?,
       );
       await _load();
       // Best-effort background-style flush. The local save is already
@@ -449,6 +450,7 @@ class CatalogItemDialogState extends State<CatalogItemDialog> {
   late String _itemType;
   late bool _taxable;
   late bool _active;
+  late bool _expenseReminder;
   late bool _includeMechanicLabor;
   late final TextEditingController _mechanicHours;
   String? _error;
@@ -474,6 +476,7 @@ class CatalogItemDialogState extends State<CatalogItemDialog> {
     _itemType = item?['item_type']?.toString() ?? 'non_inventory';
     _taxable = item?['taxable'] != false;
     _active = item?['active'] != false;
+    _expenseReminder = item?['expense_reminder'] != false;
     final minutes = item?['default_mechanic_minutes'] as int? ?? 0;
     _includeMechanicLabor = minutes > 0;
     _mechanicHours = TextEditingController(text: minutes > 0 ? (minutes / 60).toStringAsFixed(2) : '1.00');
@@ -529,6 +532,7 @@ class CatalogItemDialogState extends State<CatalogItemDialog> {
         'category': _category.trim().isEmpty ? null : _category.trim(),
         'barcode': _emptyToNull(_barcode.text),
         'active': _active,
+        'expense_reminder': _expenseReminder,
         'default_mechanic_minutes': _includeMechanicLabor ? (hours! * 60).round() : 0,
       },
     );
@@ -726,6 +730,13 @@ class CatalogItemDialogState extends State<CatalogItemDialog> {
                         ),
                       ),
                       const SizedBox(height: 6),
+                      CheckboxListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('Expense reminder'),
+                        subtitle: const Text('Suggest this item when an invoice has no linked expense.'),
+                        value: _expenseReminder,
+                        onChanged: (value) => setState(() => _expenseReminder = value ?? true),
+                      ),
                       SwitchListTile(
                         contentPadding: EdgeInsets.zero,
                         title: const Text('Include mechanic labor'),

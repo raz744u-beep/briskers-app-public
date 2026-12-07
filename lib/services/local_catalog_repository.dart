@@ -9,6 +9,42 @@ class LocalCatalogRepository {
 
   final BriskersLocalDatabase _database;
 
+  Future<void> _prepareExpenseReminders() => _database.customStatement(
+    'CREATE TABLE IF NOT EXISTS local_catalog_expense_reminders_off ('
+    'business_id TEXT NOT NULL, item_id TEXT NOT NULL, '
+    'PRIMARY KEY (business_id, item_id))',
+  );
+
+  Future<Set<String>> expenseRemindersOff(String businessId) async {
+    await _prepareExpenseReminders();
+    final rows = await _database.customSelect(
+      'SELECT item_id FROM local_catalog_expense_reminders_off WHERE business_id = ?',
+      variables: [Variable(businessId)],
+    ).get();
+    return {for (final row in rows) row.read<String>('item_id')};
+  }
+
+  Future<void> saveExpenseReminder(String businessId, String id, bool enabled) async {
+    await _prepareExpenseReminders();
+    await _database.customStatement(
+      enabled
+          ? 'DELETE FROM local_catalog_expense_reminders_off WHERE business_id = ? AND item_id = ?'
+          : 'INSERT OR IGNORE INTO local_catalog_expense_reminders_off VALUES (?, ?)',
+      [businessId, id],
+    );
+  }
+
+  Future<void> remapExpenseReminder(String businessId, String localId, String serverId) async {
+    if (localId == serverId) return;
+    await _prepareExpenseReminders();
+    await _database.customStatement(
+      'INSERT OR IGNORE INTO local_catalog_expense_reminders_off '
+      'SELECT business_id, ? FROM local_catalog_expense_reminders_off WHERE business_id = ? AND item_id = ?',
+      [serverId, businessId, localId],
+    );
+    await saveExpenseReminder(businessId, localId, true);
+  }
+
   Future<void> _prepareLaborDefaults() => _database.customStatement(
     'CREATE TABLE IF NOT EXISTS local_catalog_labor_defaults ('
     'business_id TEXT NOT NULL, item_id TEXT NOT NULL, minutes INTEGER NOT NULL, '
@@ -81,12 +117,14 @@ class LocalCatalogRepository {
     ).get();
 
     final labor = await laborDefaults(businessId);
+    final remindersOff = await expenseRemindersOff(businessId);
     final mapped = rows.map((row) => <String, dynamic>{
       'id': row.read<String>('id'),
       'name': row.read<String>('name'),
       'description': row.readNullable<String>('description'),
       'item_type': row.read<String>('item_type'),
       'default_mechanic_minutes': labor[row.read<String>('id')],
+      'expense_reminder': !remindersOff.contains(row.read<String>('id')),
       'selling_price': row.read<double>('selling_price'),
       'pricing_unit': row.readNullable<String>('pricing_unit'),
       'cost': row.read<double>('cost'),

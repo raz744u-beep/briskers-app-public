@@ -7,6 +7,8 @@ import 'package:briskers_app/screens/home_screen.dart';
 import 'package:briskers_app/screens/jobs/job_document_screen.dart';
 import 'package:briskers_app/services/local_financial_cache.dart';
 import 'package:briskers_app/services/local_document_detail_cache.dart';
+import 'package:briskers_app/services/local_catalog_repository.dart';
+import 'package:briskers_app/services/catalog_sync_service.dart';
 import 'package:briskers_app/services/local_job_work_date.dart';
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
@@ -54,6 +56,8 @@ void main() {
         lines: [{'name': 'Labor', 'line_kind': 'labor'}]);
       await _saveInvoice(db, 'oil-change', 'J-16', '1016', 'Oil change only',
         lines: [{'name': 'Engine oil'}, {'name': 'Oil filter'}]);
+      await _saveInvoice(db, 'brake-flush', 'J-17', '1017', 'Brake flush only',
+        lines: [{'name': 'Brake Flush', 'line_kind': 'item'}]);
       await cache.saveLinkedExpenses('shop', [
         {
           'allocation_id': 'a1',
@@ -115,6 +119,7 @@ void main() {
     expect(find.text('Battery'), findsOneWidget);
     expect(find.text('Labor only'), findsNothing);
     expect(find.text('Oil change only'), findsNothing);
+    expect(find.text('Brake flush only'), findsNothing);
     expect(find.textContaining('Job expense customer'), findsNothing);
     expect(find.textContaining('Invoice expense customer'), findsNothing);
     expect(find.textContaining('Pending expense customer'), findsNothing);
@@ -187,6 +192,47 @@ void main() {
     );
     expect(find.byKey(const ValueKey('expense-review-review')), findsNothing);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('catalog opt-out and invoice dismissal are independent', (tester) async {
+    final (db, cache) = await _offlineShop(tester);
+    final catalog = LocalCatalogRepository(database: db);
+    await tester.runAsync(() async {
+      await CatalogSyncService(repository: catalog).queueSave('shop',
+        itemId: 'part', name: 'Brake Fluid', itemType: 'non_inventory',
+        sellingPrice: 20, cost: 10, taxable: false, active: true);
+      await _saveInvoice(db, 'linked', 'J-27', '2027', 'Linked part',
+        lines: [{'name': 'DOT 4 fluid', 'item_id': 'part'}]);
+      await _saveInvoice(db, 'legacy', 'J-28', '2028', 'Legacy part',
+        lines: [{'name': 'Brake Fluid'}]);
+      await cache.saveLinkedExpenses('shop', []);
+    });
+    Future<void> open() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpWidget(const MaterialApp(home: DocumentsScreen(
+        businessId: 'shop', kind: 'invoice', roleCode: 'owner',
+        isOwner: true, withoutExpenses: true,
+      )));
+    }
+    await open();
+    final linked = find.byKey(const ValueKey('expense-review-linked'));
+    final legacy = find.byKey(const ValueKey('expense-review-legacy'));
+    await _waitFor(tester, linked);
+    expect(legacy, findsOneWidget);
+    await tester.tap(find.descendant(of: linked, matching: find.text('Dismiss')));
+    await tester.pumpAndSettle();
+    expect(linked, findsNothing);
+    expect(legacy, findsOneWidget);
+    expect(await tester.runAsync(() => catalog.expenseRemindersOff('shop')), isEmpty);
+
+    await tester.runAsync(() => catalog.saveExpenseReminder('shop', 'part', false));
+    await open();
+    await _waitFor(tester, find.text('No missing expense suggestions match these filters.'));
+    expect(legacy, findsNothing);
+    await tester.runAsync(() => catalog.saveExpenseReminder('shop', 'part', true));
+    await open();
+    await _waitFor(tester, legacy);
+    expect(linked, findsNothing);
   });
 
   testWidgets(

@@ -2282,6 +2282,7 @@ class _JobDocumentScreenState extends State<JobDocumentScreen>
           barcode: created['barcode']?.toString(),
           active: created['active'] == true,
           defaultMechanicMinutes: created['default_mechanic_minutes'] as int?,
+          expenseReminder: created['expense_reminder'] as bool?,
         );
         // Local catalog creates have provisional non-UUID IDs. Add the item
         // as a normal invoice line without passing the provisional ID to

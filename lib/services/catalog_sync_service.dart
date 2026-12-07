@@ -30,6 +30,7 @@ class CatalogSyncService {
     String? barcode,
     required bool active,
     int? defaultMechanicMinutes,
+    bool? expenseReminder,
   }) async {
     final id = itemId ?? 'local-catalog-${DateTime.now().toUtc().microsecondsSinceEpoch}';
     final payload = <String, dynamic>{
@@ -62,6 +63,9 @@ class CatalogSyncService {
       );
       if (defaultMechanicMinutes != null) {
         await _repository.saveLaborDefault(businessId, id, defaultMechanicMinutes);
+      }
+      if (expenseReminder != null) {
+        await _repository.saveExpenseReminder(businessId, id, expenseReminder);
       }
       await localDatabase.customStatement(
         '''
@@ -114,6 +118,7 @@ class CatalogSyncService {
           final localId = row.read<String>('entity_id');
           if (localId != serverId) {
             await _repository.remapLaborDefault(businessId, localId, serverId);
+            await _repository.remapExpenseReminder(businessId, localId, serverId);
             await localDatabase.customStatement(
               'DELETE FROM local_catalog_items WHERE business_id = ? AND id = ?',
               [businessId, localId],

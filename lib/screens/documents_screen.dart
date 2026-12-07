@@ -35,6 +35,7 @@ import '../services/local_job_retirement.dart';
 import '../services/local_job_work_date.dart';
 import '../local/local_database_provider.dart';
 import '../services/invoice_expense_reader.dart';
+import '../services/local_catalog_repository.dart';
 import '../services/local_document_repository.dart';
 import '../services/local_document_detail_cache.dart';
 import '../services/local_financial_cache.dart';
@@ -707,7 +708,10 @@ class _DocumentsScreenState extends State<DocumentsScreen>
             .where((id) => !dismissed.contains(id)),
         kind: 'invoice',
       );
-      final items = details.map((id, detail) => MapEntry(id, missingInvoiceExpenseItems(detail)));
+      final rules = MissingInvoiceExpenseItemRules(
+        await LocalCatalogRepository().items(businessId),
+      );
+      final items = details.map((id, detail) => MapEntry(id, rules.itemsFor(detail)));
       if (!mounted || epoch != _loadEpoch) return;
       setState(() {
         _expenseReviewItems = items;

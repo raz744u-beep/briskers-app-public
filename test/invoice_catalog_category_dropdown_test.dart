@@ -7,6 +7,9 @@ void main() {
   testWidgets('new invoice catalog item allows selecting an existing category',
       (tester) async {
     Map<String, dynamic>? saved;
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
     await tester.pumpWidget(MaterialApp(
       home: Scaffold(
         body: Builder(
@@ -46,11 +49,17 @@ void main() {
 
     await tester.tap(find.text('Engine').last);
     await tester.pumpAndSettle();
+    final reminder = find.widgetWithText(CheckboxListTile, 'Expense reminder');
+    await tester.ensureVisible(reminder);
+    expect(tester.widget<CheckboxListTile>(reminder).value, isTrue);
+    await tester.tap(reminder);
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Save Item'));
     await tester.pumpAndSettle();
 
     expect(saved, isNotNull);
     expect(saved!['category'], 'Engine');
     expect(saved!['name'], 'Oil Filter');
+    expect(saved!['expense_reminder'], isFalse);
   });
 }
