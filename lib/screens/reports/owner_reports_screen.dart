@@ -6,6 +6,7 @@ import '../../core/briskers_colors.dart';
 import '../../core/owner_report_models.dart';
 import '../../services/device_owner_authorization.dart';
 import 'employee_reports_pane.dart';
+import 'owner_report_panel.dart';
 import 'owner_report_transactions_screen.dart';
 import 'shop_closeout_screen.dart';
 import 'year_end_report_screen.dart';
@@ -269,9 +270,7 @@ class _OwnerReportsScreenState extends State<OwnerReportsScreen>
         ]))));
   }
 
-  Widget _card(Widget child) => Container(margin: const EdgeInsets.only(bottom: 14), padding: const EdgeInsets.all(14),
-    decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(20),
-      border: Border.all(color: const Color(0xFFE1E8F4)), boxShadow: const [BoxShadow(color: Color(0x11052749), blurRadius: 4, offset: Offset(0, 2))]), child: Material(color: Colors.transparent, child: child));
+  Widget _card(Widget child) => OwnerReportPanel(child: child);
 
   Widget _overview(OwnerReportData data) {
     final summary = data.summary(_period);
