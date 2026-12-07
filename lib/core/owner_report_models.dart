@@ -51,6 +51,10 @@ enum OwnerReportMetric {
   billedGross(
     'Invoiced Total',
     'Total billed invoices including tax, by original invoice date.',
+  ),
+  balanceDue(
+    'Balance Due',
+    'Verified outstanding balances on invoices dated in the selected period.',
   );
 
   const OwnerReportMetric(this.label, this.description);
@@ -388,9 +392,7 @@ class OwnerReportData {
       () => paidRegister.paidInvoiceTotals,
     );
     final paidInvoiceCount = paidRegister.paidInvoices.length;
-    final forecast = openJobs
-        .map((job) => jobFigure(job, projected: true))
-        .toList();
+    final forecast = openJobForecast;
     final issues = <String>{...readIssues};
     if (ambiguousIncome) {
       issues.add(
@@ -429,8 +431,11 @@ class OwnerReportData {
         OwnerReportMetric.billedGross: undatedInvoices
             ? null
             : _sum(selected.map((r) => reportCents(r['total_amount']))),
-        OwnerReportMetric.projected: _sum(forecast.map((r) => r.profit)),
-        OwnerReportMetric.openJobs: forecast.length,
+        OwnerReportMetric.projected: forecast.included == forecast.total
+            ? forecast.subtotal : null,
+        OwnerReportMetric.openJobs: forecast.total,
+        OwnerReportMetric.balanceDue: paidRegister.unavailable ? null
+            : paidRegister.entries.fold<int>(0, (sum, row) => sum + (row.amountDue ?? 0)),
         OwnerReportMetric.averageSale: collected.net == null
             ? null
             : paidInvoiceCount == 0
@@ -444,6 +449,19 @@ class OwnerReportData {
   }
 
   final Map<String, ReportJobFigure> _figures = {};
+  late final ({int total, int included, int? subtotal}) openJobForecast = () {
+    final amounts = openJobs
+        .map((job) => jobFigure(job, projected: true).profit)
+        .whereType<int>()
+        .toList();
+    return (
+      total: openJobs.length,
+      included: amounts.length,
+      subtotal: amounts.isEmpty && openJobs.isNotEmpty
+          ? null : amounts.fold<int>(0, (total, amount) => total + amount),
+    );
+  }();
+
   ReportJobFigure jobFigure(ReportRow job, {required bool projected}) =>
       _figures.putIfAbsent(
         '${job['id']}:$projected',

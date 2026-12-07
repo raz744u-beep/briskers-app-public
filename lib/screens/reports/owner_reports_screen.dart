@@ -162,6 +162,7 @@ class _OwnerReportsScreenState extends State<OwnerReportsScreen>
     OwnerReportMetric.billedSales => (icon:Icons.sell_outlined,color:BriskersColors.tabPurple),
     OwnerReportMetric.billedTax => (icon:Icons.calculate_outlined,color:BriskersColors.tabGray),
     OwnerReportMetric.billedGross => (icon:Icons.receipt_long_outlined,color:BriskersColors.invoices),
+    OwnerReportMetric.balanceDue => (icon: Icons.pending_actions_outlined, color: const Color(0xFF8B4A12)),
   };
 
   Future<void> _chooseTile(int slot) async {
@@ -277,6 +278,7 @@ class _OwnerReportsScreenState extends State<OwnerReportsScreen>
     final payments = OwnerReportPeriod(data, _period, ReportTransactionBasis.payments,
       includeBalances: false);
     final reviewCount = payments.paymentsNeedingReview.length;
+    final forecast = data.openJobForecast;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       GridView.builder(shrinkWrap: true, physics: const NeverScrollableScrollPhysics(), itemCount: 4,
         gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: 2,
@@ -286,7 +288,11 @@ class _OwnerReportsScreenState extends State<OwnerReportsScreen>
           final metric = _tiles[index];
           final partialIncome = metric == OwnerReportMetric.income &&
               summary.values[metric] == null && payments.verifiedIncome != null;
-          final value = partialIncome ? payments.verifiedIncome : summary.values[metric];
+          final value = switch (metric) {
+            OwnerReportMetric.income when partialIncome => payments.verifiedIncome,
+            OwnerReportMetric.projected => forecast.subtotal,
+            _ => summary.values[metric],
+          };
           final title = switch (metric) {
             OwnerReportMetric.income when partialIncome => 'Verified Income',
             OwnerReportMetric.salesTax => 'Paid Invoice Tax',
@@ -295,7 +301,13 @@ class _OwnerReportsScreenState extends State<OwnerReportsScreen>
           final style = _style(metric);
           return _tile(title, metric.isCount ? '${value ?? '—'}' : _money(value), style.icon, style.color,
             key: ValueKey('overview-report-tile-$index'),
-            subtitle: metric == OwnerReportMetric.projected ? 'Open jobs · known costs' : metric == OwnerReportMetric.net ? 'Received less expenses' :
+            subtitle: metric == OwnerReportMetric.projected
+              ? (forecast.included == forecast.total
+                ? 'Open jobs · known costs'
+                : forecast.included == 0
+                  ? '0 of ${forecast.total} open jobs ready'
+                  : 'Partial · ${forecast.included} of ${forecast.total} open jobs')
+              : metric == OwnerReportMetric.balanceDue ? 'By invoice date' : metric == OwnerReportMetric.net ? 'Received less expenses' :
               metric == OwnerReportMetric.income ? 'By payment date' :
               const {OwnerReportMetric.sales,OwnerReportMetric.salesTax,OwnerReportMetric.grossSales,OwnerReportMetric.averageSale}.contains(metric) ? 'Paid invoices · invoice date' :
               const {OwnerReportMetric.billedSales,OwnerReportMetric.billedTax,OwnerReportMetric.billedGross}.contains(metric)?'By invoice date':' ',
@@ -362,6 +374,10 @@ class _OwnerReportsScreenState extends State<OwnerReportsScreen>
 
   Future<void> _metricDetails(OwnerReportMetric metric) async {
     if(metric==OwnerReportMetric.income) {await _periodTransactions(ReportTransactionBasis.payments);return;}
+    if (metric == OwnerReportMetric.balanceDue) {
+      await _periodTransactions(ReportTransactionBasis.balanceDue);
+      return;
+    }
     if(const {OwnerReportMetric.sales,OwnerReportMetric.salesTax,OwnerReportMetric.grossSales,OwnerReportMetric.averageSale}.contains(metric)) {
       await _periodTransactions(ReportTransactionBasis.invoices);return;
     }
@@ -369,12 +385,17 @@ class _OwnerReportsScreenState extends State<OwnerReportsScreen>
       await _periodTransactions(ReportTransactionBasis.invoices);return;
     }
     final data = _data; if (data == null) return;
+    final forecast = data.openJobForecast;
     await showDialog<void>(context: context, builder: (context) => BriskersDialog(title: metric.label,
       icon: _style(metric).icon, content: SizedBox(width: 520, child: Column(mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Text(metric.description), const SizedBox(height: 12),
           if (metric == OwnerReportMetric.projected || metric == OwnerReportMetric.openJobs) ...[
             const Text('Current open jobs · independent of the date range', style: TextStyle(fontWeight: FontWeight.w700)),
+            if (metric == OwnerReportMetric.projected && forecast.included < forecast.total)
+              Text(forecast.subtotal == null
+                ? 'No open jobs have enough saved information to calculate a projection.'
+                : 'Partial projection for ${forecast.included} of ${forecast.total} open jobs. See the missing information below.'),
             const SizedBox(height: 8),
             for (final job in data.openJobs) Builder(builder: (context) {
               final figure = data.jobFigure(job, projected: true);

@@ -222,6 +222,11 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
   testWidgets('overview has four configurable slots and preserves the installed dock', (tester) async {
+    reports.snapshot.invoices.single['job_id'] = 'known';
+    reports.snapshot.jobs.addAll([
+      {'id': 'known', 'status': 'in_progress'},
+      {'id': 'missing', 'status': 'open'},
+    ]);
     await open(tester);
     expect(find.byKey(const ValueKey('installed-dock')),findsOneWidget);
     expect(find.byType(BriskersCurvedTabs),findsOneWidget);
@@ -235,6 +240,29 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('choose-report-projected')));
     await tester.pumpAndSettle();
     expect(find.text('Projected Net Income'),findsOneWidget);
+    final projected = find.byKey(const ValueKey('overview-report-tile-0'));
+    expect(find.descendant(of: projected, matching: find.text(r'$100.00')), findsOneWidget);
+    expect(find.text('Partial · 1 of 2 open jobs'), findsOneWidget);
+    await tester.tap(find.text('Projected Net Income'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Partial projection for 1 of 2 open jobs'), findsOneWidget);
+    expect(find.text('Sales or tax details are not recorded.'), findsOneWidget);
+    await tester.tap(find.text('Close'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('edit-overview-report-tile-1')));
+    await tester.pumpAndSettle();
+    final option = find.byKey(const ValueKey('choose-report-balanceDue'));
+    await tester.ensureVisible(option);
+    await tester.tap(option);
+    await tester.pumpAndSettle();
+    final balance = find.byKey(const ValueKey('overview-report-tile-1'));
+    expect(find.descendant(of: balance, matching: find.text(r'$58.00')), findsOneWidget);
+    await tester.tap(find.text('Balance Due'));
+    await tester.pumpAndSettle();
+    expect(find.text('Invoices with balance due'), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
     // Fixed customer/item summaries never acquire Overview's metric or edit control.
     await tab(tester,'Customers');
     expect(find.text('Total\nCustomers'),findsOneWidget);
