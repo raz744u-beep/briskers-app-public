@@ -60,6 +60,35 @@ void main() {
     await tester.ensureVisible(finder); await tester.tap(finder); await tester.pumpAndSettle();
     expect(tester.getTopLeft(find.byKey(const ValueKey('report-date-range'))).dy,greaterThanOrEqualTo(120));
   }
+  testWidgets('payment reconciliation ties the difference to payment and invoice rows', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(360, 850));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final data = OwnerReportData(business: 'shop', invoices: [
+      {'id': 'older', 'kind': 'invoice', 'document_number': '6100', 'customer_name': 'Earlier customer',
+       'document_date': '2025-12-20', 'total_amount': 100, 'paid_amount': 100},
+      {'id': 'current', 'kind': 'invoice', 'document_number': '6200', 'customer_name': 'Current customer',
+       'document_date': '2026-01-01', 'total_amount': 200, 'paid_amount': 100},
+    ], transactions: [
+      {'id': 'one', 'direction': 'income', 'document_id': 'older', 'amount': 100, 'transaction_date': '2026-01-02'},
+      {'id': 'two', 'direction': 'income', 'document_id': 'current', 'amount': 90, 'transaction_date': '2026-01-03'},
+      {'id': 'other', 'direction': 'income', 'amount': 20, 'transaction_date': '2026-01-03'},
+    ], jobs: [], expenses: [], labor: []);
+    await tester.pumpWidget(MaterialApp(home: OwnerReportTransactionsScreen(
+      businessId: 'shop', isOwner: true, data: data,
+      period: ReportPeriod(DateTime(2026), DateTime(2026, 2)),
+      initialBasis: ReportTransactionBasis.payments, showReconciliation: true,
+    )));
+    await tester.pumpAndSettle();
+    expect(find.text(r'$210.00'), findsOneWidget);
+    expect(find.text(r'$110.00'), findsOneWidget);
+    expect(find.text(r'-$10.00'), findsOneWidget);
+    await tester.tap(find.text('Payments on earlier invoices'));
+    await tester.pumpAndSettle();
+    expect(find.text('#6100 · Earlier customer'), findsOneWidget);
+    expect(tester.widget<ListTile>(find.ancestor(of: find.text('#6100 · Earlier customer'),
+        matching: find.byType(ListTile)).first).onTap, isNotNull);
+    expect(tester.takeException(), isNull);
+  });
   testWidgets('report tabs use the employee palette and matching stripe', (tester) async {
     tester.view.physicalSize = const Size(375, 900);
     tester.view.devicePixelRatio = 1;

@@ -32,6 +32,7 @@ class OwnerReportTransactionsScreen extends StatefulWidget {
     this.initialBasis = ReportTransactionBasis.invoices,
     this.initialReviewOnly = false,
     this.restoreSavedView = false,
+    this.showReconciliation = false,
     this.onPeriodChanged,
     this.reload,
     this.sharedBottomNavigationBar,
@@ -44,6 +45,7 @@ class OwnerReportTransactionsScreen extends StatefulWidget {
   final ReportTransactionBasis initialBasis;
   final bool initialReviewOnly;
   final bool restoreSavedView;
+  final bool showReconciliation;
   final Future<void> Function(ReportPeriod)? onPeriodChanged;
   final Future<OwnerReportData> Function()? reload;
   final Widget? sharedBottomNavigationBar;
@@ -756,6 +758,95 @@ class _OwnerReportTransactionsScreenState
     return paid > 0 ? 'Partly paid' : 'Open';
   }
 
+  Widget _reconciliation(OwnerReportPeriod receipts) {
+    final register = OwnerReportPeriod(_data, _period, ReportTransactionBasis.invoices);
+    final paid = register.totals.paid;
+    final verified = receipts.verifiedIncome;
+    final earlier = <ReportPeriodEntry>[];
+    final later = <ReportPeriodEntry>[];
+    final unassigned = <ReportPeriodEntry>[];
+    final inPeriod = <String, int>{};
+    for (final payment in receipts.entries) {
+      if (payment.paymentReviewReason != null) continue;
+      final invoice = payment.invoice;
+      final date = _data.dateOf(invoice?['document_date']);
+      if (invoice == null || date == null) {
+        unassigned.add(payment);
+      } else if (date.isBefore(_period.start)) {
+        earlier.add(payment);
+      } else if (date.isAfter(_period.end)) {
+        later.add(payment);
+      } else {
+        final id = invoice['id'].toString();
+        inPeriod.update(id, (amount) => amount + payment.retained!,
+            ifAbsent: () => payment.retained!);
+      }
+    }
+    int difference(ReportPeriodEntry entry) =>
+        (inPeriod[entry.invoice!['id'].toString()] ?? 0) - (entry.paid ?? 0);
+    final currentDifferences = register.entries
+        .where((entry) => entry.paid != null && difference(entry) != 0).toList();
+    int retained(ReportPeriodEntry entry) => entry.retained!;
+    int total(List<ReportPeriodEntry> entries, int Function(ReportPeriodEntry) amount) =>
+        entries.fold(0, (sum, entry) => sum + amount(entry));
+    final gap = paid == null || verified == null ? null : verified - paid;
+    final unexplained = gap == null ? null : gap - total(earlier, retained)
+        - total(later, retained) - total(unassigned, retained)
+        - total(currentDifferences, difference);
+    Widget group(String label, List<ReportPeriodEntry> entries,
+        int Function(ReportPeriodEntry) amount) {
+      final title = Text(label);
+      final trailing = Text(_money(total(entries, amount)));
+      if (entries.isEmpty) return ListTile(title: title, trailing: trailing);
+      return ExpansionTile(
+        title: title,
+        subtitle: trailing,
+        children: [for (final entry in entries) ListTile(
+          title: Text(entry.invoiceNumber.isEmpty ? entry.name
+              : '#${entry.invoiceNumber} · ${entry.name}'),
+          subtitle: entry.date == null ? null : Text(DateFormat.yMMMd().format(entry.date!)),
+          trailing: Text(_money(amount(entry))),
+          onTap: entry.invoice == null ? null : () => _invoice(entry, showPayment: true),
+        )],
+      );
+    }
+
+    return ListView(padding: const EdgeInsets.all(12), children: [
+      Align(alignment: AlignmentDirectional.centerStart, child: OutlinedButton.icon(
+        onPressed: _choosePeriod,
+        icon: const Icon(Icons.date_range_outlined),
+        label: Text(ReportPeriod.registerPresets[_period.preset] ?? 'Date range'),
+      )),
+      if (_error != null) Text(_error!),
+      _totalsCard('Compare payment and invoice totals', [
+        ('Verified income by payment date', verified, null),
+        ('Total paid by invoice date', paid, null),
+        ('Difference', gap, null),
+        ('Balance due', register.totals.amountDue, null),
+      ]),
+      Card(child: Column(children: [
+        group('Payments on earlier invoices', earlier, retained),
+        group('Payments on later invoices', later, retained),
+        group('Income without a dated invoice link', unassigned, retained),
+        group('Differences on invoices in this period', currentDifferences, difference),
+        if (unexplained != null && unexplained != 0)
+          ListTile(title: const Text('Unexplained difference'), trailing: Text(_money(unexplained))),
+      ])),
+      if (receipts.paymentsNeedingReview.isNotEmpty)
+        Card(child: ListTile(
+          title: Text('${receipts.paymentsNeedingReview.length} payments need review'),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () => Navigator.of(context).push<void>(MaterialPageRoute(builder: (_) =>
+            OwnerReportTransactionsScreen(businessId: widget.businessId, isOwner: widget.isOwner,
+              data: _data, period: _period, initialBasis: ReportTransactionBasis.payments,
+              initialReviewOnly: true, reload: widget.reload,
+              sharedBottomNavigationBar: widget.sharedBottomNavigationBar,
+              onSetPaymentMatch: widget.onSetPaymentMatch),
+          )),
+        )),
+    ]);
+  }
+
   @override
   Widget build(BuildContext context) {
     if (!widget.isOwner || widget.data.business != widget.businessId) {
@@ -781,7 +872,8 @@ class _OwnerReportTransactionsScreenState
     return Scaffold(
       backgroundColor: taskCanvas,
       appBar: ApprovedTasksHeader(
-        title: payments ? 'Payments Received' : 'Sales Register',
+        title: widget.showReconciliation ? 'Payment Reconciliation'
+            : payments ? 'Payments Received' : 'Sales Register',
         titleFontSize: payments ? 15 : null,
         titleMaxLines: payments ? 2 : 1,
         subtitle: range,
@@ -794,7 +886,7 @@ class _OwnerReportTransactionsScreenState
         ],
       ),
       bottomNavigationBar: widget.sharedBottomNavigationBar,
-      body: Column(
+      body: widget.showReconciliation ? _reconciliation(report) : Column(
         children: [
           Padding(
             padding: const EdgeInsets.all(12),

@@ -16,6 +16,7 @@ import '../services/local_financial_cache.dart';
 import '../services/recurring_financial_projection.dart';
 import '../services/briskers_api.dart';
 import '../core/friday_closeout_schedule.dart';
+import '../core/owner_report_models.dart';
 import '../services/friday_closeout_preferences.dart';
 import '../services/local_job_repository.dart';
 import '../services/local_owner_reports.dart';
@@ -40,6 +41,7 @@ import 'jobs/job_detail_screen.dart';
 import 'payroll/mechanic_labor_screen.dart';
 import 'payroll/owner_payroll_screen.dart';
 import 'reports/shop_closeout_screen.dart';
+import 'reports/owner_report_transactions_screen.dart';
 import 'settings/employees_settings_screen.dart';
 import 'settings/navigation_settings_screen.dart';
 
@@ -1348,6 +1350,36 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
   }
 
+  Future<void> _openPaymentReconciliation() async {
+    final business = widget.businessId;
+    final period = ReportPeriod.preset('thisYear', DateTime.now());
+    Future<OwnerReportData> load() => _closeoutReports.load(business, isOwner: true);
+    final snapshot = load();
+    await Navigator.of(context).push<void>(MaterialPageRoute(builder: (_) =>
+      FutureBuilder<OwnerReportData>(future: snapshot, builder: (context, state) {
+        final data = state.data;
+        if (data != null) {
+          return OwnerReportTransactionsScreen(
+            businessId: business,
+            isOwner: true,
+            data: data,
+            period: period,
+            initialBasis: ReportTransactionBasis.payments,
+            showReconciliation: true,
+            reload: load,
+            sharedBottomNavigationBar: widget.estimatesNavigationBar,
+          );
+        }
+        return Scaffold(
+          appBar: AppBar(title: const Text('Payment reconciliation')),
+          body: Center(child: state.hasError
+              ? const Text('Could not read the saved payment records.')
+              : const CircularProgressIndicator()),
+        );
+      }),
+    ));
+  }
+
   Widget _ownerDashboard() {
     final friday = _closeoutFriday;
     if (friday != null && _regularFriday != friday) {
@@ -1411,6 +1443,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               _viewEstimates, count: widget.estimatesOpenCount),
             dashboardRow(ShopNavigationSection.invoices, 'Open invoices',
               widget.onInvoicesTap, count: widget.invoicesOpenCount),
+            dashboardRow(ShopNavigationSection.reports, 'Reconcile payments',
+              _openPaymentReconciliation, icon: Icons.receipt_long_outlined),
             dashboardRow(
               ShopNavigationSection.expenses,
               'Review Missing Expenses',
