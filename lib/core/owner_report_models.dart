@@ -108,6 +108,7 @@ class ReportPeriod {
         DateTime(today.year, today.month - 5), today, preset: code,
       ),
       'thisYear' => ReportPeriod(DateTime(now.year), today, preset: code),
+      'allSaved' => ReportPeriod(DateTime(1), today, preset: code),
       _ => ReportPeriod(
         DateTime(now.year, now.month),
         today,

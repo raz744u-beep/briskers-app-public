@@ -76,6 +76,11 @@ class _OwnerReportTransactionsScreenState
   static final _currency = NumberFormat.simpleCurrency(locale: 'en_US');
   String _money(int? n) =>
       n == null ? 'Not recorded' : _currency.format(n / 100);
+  Map<String, String> get _periodOptions => {
+    ...ReportPeriod.registerPresets,
+    if (widget.showReconciliation || widget.initialReviewOnly)
+      'allSaved': 'All saved history',
+  };
   @override
   void initState() {
     super.initState();
@@ -128,7 +133,7 @@ class _OwnerReportTransactionsScreenState
       builder: (context) => BriskersDialog(
         title: 'Report period',
         content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
-          for (final option in ReportPeriod.registerPresets.entries)
+          for (final option in _periodOptions.entries)
             ListTile(
               key: ValueKey('register-period-${option.key}'),
               title: Text(option.value),
@@ -801,6 +806,7 @@ class _OwnerReportTransactionsScreenState
     int total(List<ReportPeriodEntry> entries, int Function(ReportPeriodEntry) amount) =>
         entries.fold(0, (sum, entry) => sum + amount(entry));
     final gap = paid == null || verified == null ? null : verified - paid;
+    final reviewCount = receipts.paymentsNeedingReview.length;
     final unexplained = gap == null ? null : gap - total(earlier, retained)
         - total(later, retained) - total(unassigned, retained)
         - total(currentDifferences, difference);
@@ -828,7 +834,7 @@ class _OwnerReportTransactionsScreenState
       Align(alignment: AlignmentDirectional.centerStart, child: OutlinedButton.icon(
         onPressed: _choosePeriod,
         icon: const Icon(Icons.date_range_outlined),
-        label: Text(ReportPeriod.registerPresets[_period.preset] ?? 'Date range'),
+        label: Text(_periodOptions[_period.preset] ?? 'Date range'),
       )),
       if (_error != null) Text(_error!),
       _totalsCard('Compare payment and invoice totals', [
@@ -837,6 +843,26 @@ class _OwnerReportTransactionsScreenState
         ('Difference', gap, null),
         ('Balance due', register.totals.amountDue, null),
       ]),
+      Card(child: ListTile(
+        title: const Text('Payment checks'),
+        subtitle: Text(switch (reviewCount) {
+          0 => 'No payments need review in this period',
+          1 => '1 payment needs review',
+          _ => '$reviewCount payments need review',
+        }),
+        leading: const Icon(Icons.fact_check_outlined),
+        trailing: const Icon(Icons.chevron_right),
+        onTap: () async {
+          await Navigator.of(context).push<void>(MaterialPageRoute(builder: (_) =>
+            OwnerReportTransactionsScreen(businessId: widget.businessId, isOwner: widget.isOwner,
+              data: _data, period: _period, initialBasis: ReportTransactionBasis.payments,
+              initialReviewOnly: true, reload: widget.reload,
+              sharedBottomNavigationBar: widget.sharedBottomNavigationBar,
+              onSetPaymentMatch: widget.onSetPaymentMatch),
+          ));
+          if (mounted) await _refresh();
+        },
+      )),
       Card(child: Column(children: [
         group('Payments on earlier invoices', earlier, retained),
         group('Payments on later invoices', later, retained),
@@ -845,21 +871,6 @@ class _OwnerReportTransactionsScreenState
         if (unexplained != null && unexplained != 0)
           ListTile(title: const Text('Unexplained difference'), trailing: Text(_money(unexplained))),
       ])),
-      if (receipts.paymentsNeedingReview.isNotEmpty)
-        Card(child: ListTile(
-          title: Text('${receipts.paymentsNeedingReview.length} payments need review'),
-          trailing: const Icon(Icons.chevron_right),
-          onTap: () async {
-            await Navigator.of(context).push<void>(MaterialPageRoute(builder: (_) =>
-              OwnerReportTransactionsScreen(businessId: widget.businessId, isOwner: widget.isOwner,
-                data: _data, period: _period, initialBasis: ReportTransactionBasis.payments,
-                initialReviewOnly: true, reload: widget.reload,
-                sharedBottomNavigationBar: widget.sharedBottomNavigationBar,
-                onSetPaymentMatch: widget.onSetPaymentMatch),
-            ));
-            if (mounted) await _refresh();
-          },
-        )),
     ]);
   }
 
@@ -883,8 +894,9 @@ class _OwnerReportTransactionsScreenState
         : payments && _reviewOnly
         ? reviewEntries
         : report.entries;
-    final range =
-        '${DateFormat('MMM d').format(_period.start)} – ${DateFormat('MMM d, yyyy').format(_period.end)}';
+    final range = _period.preset == 'allSaved'
+        ? 'All saved history'
+        : '${DateFormat('MMM d').format(_period.start)} – ${DateFormat('MMM d, yyyy').format(_period.end)}';
     return Scaffold(
       backgroundColor: taskCanvas,
       appBar: ApprovedTasksHeader(
@@ -980,7 +992,7 @@ class _OwnerReportTransactionsScreenState
                   key: const ValueKey('register-period-picker'),
                   onPressed: _choosePeriod,
                   icon: const Icon(Icons.date_range_outlined),
-                  label: Text(ReportPeriod.registerPresets[_period.preset] ?? 'Date range'),
+                  label: Text(_periodOptions[_period.preset] ?? 'Date range'),
                 ),
                 OutlinedButton.icon(
                   onPressed: () => _showTotals(report),

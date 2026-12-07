@@ -72,6 +72,9 @@ void main() {
       {'id': 'one', 'direction': 'income', 'document_id': 'older', 'amount': 100, 'transaction_date': '2026-01-02'},
       {'id': 'two', 'direction': 'income', 'document_id': 'current', 'amount': 90, 'transaction_date': '2026-01-03'},
       {'id': 'other', 'direction': 'income', 'amount': 20, 'transaction_date': '2026-01-03'},
+      {'id': 'historical-review', 'direction': 'income', 'amount': 25,
+       'transaction_date': '2025-12-10', 'counterparty': 'Historical payment',
+       '_report_payment_review': true, '_report_payment_issue': 'duplicate_ledger_reference'},
     ], jobs: [], expenses: [], labor: []);
     await tester.pumpWidget(MaterialApp(home: OwnerReportTransactionsScreen(
       businessId: 'shop', isOwner: true, data: data,
@@ -87,6 +90,14 @@ void main() {
     expect(find.text('#6100 · Earlier customer'), findsOneWidget);
     expect(tester.widget<ListTile>(find.ancestor(of: find.text('#6100 · Earlier customer'),
         matching: find.byType(ListTile)).first).onTap, isNotNull);
+    await tester.tap(find.text('Payment checks'));
+    await tester.pumpAndSettle();
+    expect(find.text('No payments need review.'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('register-period-picker')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('All saved history'));
+    await tester.pumpAndSettle();
+    expect(find.text('Historical payment'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
   testWidgets('report tabs use the employee palette and matching stripe', (tester) async {
