@@ -1,3 +1,4 @@
+import '../../core/document_line_placement.dart';
 import '../../core/formatters.dart';
 import '../../widgets/owner_confirmation_dialog.dart';
 import '../../widgets/customer_identity_marker.dart';
@@ -1182,7 +1183,7 @@ class _JobDocumentScreenState extends State<JobDocumentScreen>
     ));
   }
 
-  Future<void> _openAddItemChoices() async {
+  Future<void> _openAddItemChoices({DocumentLinePlacement? placement}) async {
     if (_readOnly || _busy) {
       return;
     }
@@ -1207,7 +1208,7 @@ class _JobDocumentScreenState extends State<JobDocumentScreen>
               title: Text(tr('addCustomLine')),
               onTap: () => Navigator.pop(sheetContext, 'custom'),
             ),
-            ListTile(
+            if (placement == null) ListTile(
               leading: const Icon(Icons.percent_outlined),
               title: Text(tr('addDiscount')),
               onTap: () => Navigator.pop(sheetContext, 'discount'),
@@ -1216,11 +1217,12 @@ class _JobDocumentScreenState extends State<JobDocumentScreen>
         ),
       ),
     );
+    if (!mounted || _readOnly || _busy) return;
     if (action == 'catalog') {
-      await _addCatalogItem();
+      await _addCatalogItem(placement: placement);
     }
     if (action == 'custom') {
-      await _addCustomLine();
+      await _addCustomLine(placement: placement);
     }
     if (action == 'discount') {
       await _addDiscount();
@@ -1371,6 +1373,7 @@ class _JobDocumentScreenState extends State<JobDocumentScreen>
     required num unitPrice,
     required num taxRate,
     required String lineKind,
+    DocumentLinePlacement? placement,
   }) async {
     if (_offlineDocumentDraft.isLocalDraftId(widget.documentId)) {
       await _offlineDocumentDraft.addLine(
@@ -1383,6 +1386,7 @@ class _JobDocumentScreenState extends State<JobDocumentScreen>
         unitPrice: unitPrice,
         taxRate: taxRate,
         lineKind: lineKind,
+        placement: placement,
       );
       return true;
     }
@@ -1405,8 +1409,12 @@ class _JobDocumentScreenState extends State<JobDocumentScreen>
         unitPrice: unitPrice,
         taxRate: taxRate,
         lineKind: lineKind,
+        placement: placement,
       );
       return true;
+    }
+    if (placement != null) {
+      throw StateError('Reload this invoice before inserting an item.');
     }
     await _api.addDocumentLine(
       widget.businessId,
@@ -2096,7 +2104,7 @@ class _JobDocumentScreenState extends State<JobDocumentScreen>
     }
   }
 
-  Future<void> _addCatalogItem() async {
+  Future<void> _addCatalogItem({DocumentLinePlacement? placement}) async {
     if (_readOnly) return;
 
     List<Map<String, dynamic>> items;
@@ -2345,11 +2353,15 @@ class _JobDocumentScreenState extends State<JobDocumentScreen>
         unitPrice: translatedResult['unit_price'] as num,
         taxRate: translatedResult['tax_rate'] as num,
         lineKind: translatedResult['line_kind'].toString(),
+        placement: placement,
       );
     });
   }
 
-  Future<void> _addCustomLine({bool laborOnly = false}) async {
+  Future<void> _addCustomLine({
+    bool laborOnly = false,
+    DocumentLinePlacement? placement,
+  }) async {
     if (_readOnly) return;
 
     final result = await showModalBottomSheet<Map<String, dynamic>>(
@@ -2388,6 +2400,7 @@ class _JobDocumentScreenState extends State<JobDocumentScreen>
         unitPrice: translatedResult['unit_price'] as num,
         taxRate: translatedResult['tax_rate'] as num,
         lineKind: translatedResult['line_kind'].toString(),
+        placement: placement,
       );
     });
   }
@@ -2630,12 +2643,16 @@ class _JobDocumentScreenState extends State<JobDocumentScreen>
     required bool canMoveDown,
   }) async {
     if (_readOnly || _busy) return;
+    final anchorId = line['id']?.toString() ?? '';
+    final canInsert = !_estimate && anchorId.isNotEmpty;
     final action = await showModalBottomSheet<String>(
       context: context,
       showDragHandle: true,
+      isScrollControlled: true,
+      useSafeArea: true,
       builder: (sheetContext) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
+        child: ListView(
+          shrinkWrap: true,
           children: [
             ListTile(
               leading: const Icon(Icons.edit_outlined),
@@ -2671,6 +2688,18 @@ class _JobDocumentScreenState extends State<JobDocumentScreen>
                   ? () => Navigator.pop(sheetContext, 'down')
                   : null,
             ),
+            if (canInsert) ...[
+              ListTile(
+                leading: const Icon(Icons.add_circle_outline),
+                title: const Text('Add before'),
+                onTap: () => Navigator.pop(sheetContext, 'before'),
+              ),
+              ListTile(
+                leading: const Icon(Icons.add_circle_outline),
+                title: const Text('Add after'),
+                onTap: () => Navigator.pop(sheetContext, 'after'),
+              ),
+            ],
             const Divider(height: 1),
             ListTile(
               leading: const Icon(Icons.delete_outline),
@@ -2683,6 +2712,11 @@ class _JobDocumentScreenState extends State<JobDocumentScreen>
     );
 
     if (!mounted || action == null) return;
+    if (action == 'before' || action == 'after') {
+      await _openAddItemChoices(
+        placement: (anchorId: anchorId, before: action == 'before'),
+      );
+    }
     if (action == 'edit') await _editLine(line);
     if (action == 'copy') await _copyLine(line);
     if (action == 'repair_group') await _moveEstimateLineToRepairGroup(line);
@@ -8578,48 +8612,7 @@ class _JobDocumentScreenState extends State<JobDocumentScreen>
                   label: tr('addItem'),
                   onTap: _readOnly || _busy
                       ? null
-                      : () async {
-                          await _collapseWorkspaceHeader();
-                          if (!context.mounted) return;
-                          final action =
-                              await showModalBottomSheet<String>(
-                            context: context,
-                            showDragHandle: true,
-                            builder: (sheetContext) => SafeArea(
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  ListTile(
-                                    leading: const Icon(
-                                      Icons.inventory_2_outlined,
-                                    ),
-                                    title: Text(tr('addFromItemList')),
-                                    onTap: () =>
-                                        Navigator.pop(sheetContext, 'catalog'),
-                                  ),
-                                  ListTile(
-                                    leading:
-                                        const Icon(Icons.add_box_outlined),
-                                    title: Text(tr('addCustomLine')),
-                                    onTap: () =>
-                                        Navigator.pop(sheetContext, 'custom'),
-                                  ),
-                                  ListTile(
-                                    leading: const Icon(
-                                      Icons.percent_outlined,
-                                    ),
-                                    title: Text(tr('addDiscount')),
-                                    onTap: () =>
-                                        Navigator.pop(sheetContext, 'discount'),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          );
-                          if (action == 'catalog') await _addCatalogItem();
-                          if (action == 'custom') await _addCustomLine();
-                          if (action == 'discount') await _addDiscount();
-                        },
+                      : _openAddItemChoices,
                 ),
                 Container(
                   width: 1,

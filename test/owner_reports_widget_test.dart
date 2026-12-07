@@ -291,7 +291,7 @@ void main() {
     expect(find.text('Recorded costs on 1 of 2 labor lines'), findsOneWidget);
     expect(find.textContaining(r'Profit: $220.00'), findsOneWidget);
     expect(find.textContaining('Margin: 73.3%'), findsOneWidget);
-    expect(find.text('Invoice #6380 · Jennifer'), findsOneWidget);
+    expect(find.text('Invoice #6380 · Jennifer'), findsNothing);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
   });
@@ -340,7 +340,8 @@ void main() {
         lessThan(tester.getTopLeft(find.text('Unknown part')).dy));
     await tester.tap(find.text('Unknown part').hitTestable());
     await tester.pumpAndSettle();
-    expect(find.text(r'Saved expenses without an item link: $45.00'), findsOneWidget);
+    expect(find.textContaining('Saved expenses without an item link'), findsNothing);
+    expect(find.text('Invoice #6380 · Jennifer'), findsNothing);
     expect(find.descendant(
       of: find.byType(Dialog),
       matching: find.textContaining('Cost: Not recorded'),

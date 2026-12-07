@@ -557,8 +557,6 @@ class _OwnerReportsScreenState extends State<OwnerReportsScreen>
   }
 
   Future<void> _itemDetails(ItemReportRow row) async {
-    final data = _data!;
-    final unassigned = data.unassignedItemExpenses(row);
     await showDialog<void>(context: context, builder: (context) => BriskersDialog(title: row.name,
       content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         if (row.labor) Text('Billed hours: ${NumberFormat('#,##0.##').format(row.quantity)}'),
@@ -576,16 +574,10 @@ class _OwnerReportsScreenState extends State<OwnerReportsScreen>
           const SizedBox(height: 8),
           Text('Vendor receipt matches included on ${row.linesMatchedToReceipts} of ${row.lineCount} item lines.'),
         ],
-        if (unassigned.count > 0) ...[
-          const SizedBox(height: 12),
-          Text('Saved expenses without an item link: ${_money(unassigned.amount)}',
-            style: const TextStyle(fontWeight: FontWeight.bold)),
-          const Text('These expenses are linked to the invoices or jobs below. '
-            'Open an invoice to review its expenses.'),
+        if (row.linesWithRecordedCost == 0 && row.lineCount > 0) ...[
+          const SizedBox(height: 8),
+          const Text('No verified costs are saved for these invoice lines.'),
         ],
-        for (final doc in data.invoices.where((r) => row.invoiceIds.contains(r['id'])))
-          ListTile(contentPadding: EdgeInsets.zero, title: Text('Invoice #${doc['document_number'] ?? ''} · ${doc['customer_name'] ?? ''}'),
-            onTap: () { Navigator.pop(context); unawaited(_invoice(doc)); }),
       ]), actions: [OutlinedButton(style: BriskersDialog.cancelStyle, onPressed: () => Navigator.pop(context), child: const Text('Close'))]));
   }
   Widget _trendLink(String title, VoidCallback onTap) => _card(ListTile(contentPadding: EdgeInsets.zero,

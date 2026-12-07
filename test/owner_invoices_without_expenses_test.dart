@@ -6,6 +6,7 @@ import 'package:briskers_app/screens/documents_screen.dart';
 import 'package:briskers_app/screens/home_screen.dart';
 import 'package:briskers_app/screens/jobs/job_document_screen.dart';
 import 'package:briskers_app/services/local_financial_cache.dart';
+import 'package:briskers_app/services/local_document_detail_cache.dart';
 import 'package:briskers_app/services/local_job_work_date.dart';
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
@@ -13,7 +14,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
-  testWidgets('Owner opens the existing invoice cards and goes to Expenses', (
+  testWidgets('Owner opens Items and Expenses separately from the review card', (
     tester,
   ) async {
     final (db, cache) = await _offlineShop(tester);
@@ -48,6 +49,10 @@ void main() {
         'Voided customer',
         status: 'void',
       );
+      await _saveInvoice(db, 'labor', 'J-15', '1015', 'Labor only',
+        lines: [{'name': 'Labor', 'line_kind': 'labor'}]);
+      await _saveInvoice(db, 'oil-change', 'J-16', '1016', 'Oil change only',
+        lines: [{'name': 'Engine oil'}, {'name': 'Oil filter'}]);
       await cache.saveLinkedExpenses('shop', [
         {
           'allocation_id': 'a1',
@@ -83,6 +88,7 @@ void main() {
             businessId: 'shop',
             roleCode: 'owner',
             jobsCount: 4,
+            estimatesNavigationBar: const SizedBox(height: 64),
             onCustomersTap: () {},
             onAppointmentsTap: () {},
             onJobsTap: () {},
@@ -92,22 +98,49 @@ void main() {
         ),
       ),
     );
-    final entry = find.widgetWithText(ListTile, 'Invoices without expenses');
+    final entry = find.widgetWithText(ListTile, 'Review Missing Expenses');
     await tester.scrollUntilVisible(
       entry,
       160,
       scrollable: find.byType(Scrollable).first,
     );
+    expect(find.text('Menu'), findsNothing);
     await tester.tap(entry);
-    final review = find.text('J-10  Review customer');
+    final review = find.text('Review customer');
     await _waitFor(tester, review);
-    expect(find.text('Invoice #1010'), findsOneWidget);
+    final invoiceNumber = find.text('#1010');
+    expect(invoiceNumber, findsOneWidget);
+    expect(find.text('Battery'), findsOneWidget);
+    expect(find.text('Labor only'), findsNothing);
+    expect(find.text('Oil change only'), findsNothing);
     expect(find.textContaining('Job expense customer'), findsNothing);
     expect(find.textContaining('Invoice expense customer'), findsNothing);
     expect(find.textContaining('Pending expense customer'), findsNothing);
     expect(find.textContaining('Voided customer'), findsNothing);
     expect(find.textContaining('Linked expense history saved'), findsOneWidget);
-    await tester.tap(review);
+    await tester.tap(invoiceNumber);
+    await _waitFor(tester, find.byType(JobDocumentScreen));
+    expect(tester.widget<JobDocumentScreen>(
+      find.byType(JobDocumentScreen),
+    ).initialTab, 'items');
+    final item = find.descendant(
+      of: find.byType(JobDocumentScreen), matching: find.text('Battery'),
+    );
+    await _waitFor(tester, item);
+    await tester.longPress(item);
+    await tester.pumpAndSettle();
+    expect(find.text('Move up'), findsOneWidget);
+    expect(find.text('Move down'), findsOneWidget);
+    expect(find.text('Add before'), findsOneWidget);
+    await tester.tap(find.text('Add after'));
+    await tester.pumpAndSettle();
+    expect(find.text('Add custom line'), findsOneWidget);
+    Navigator.of(tester.element(find.text('Add custom line'))).pop();
+    await tester.pumpAndSettle();
+    Navigator.of(tester.element(find.byType(JobDocumentScreen))).pop();
+    await tester.pumpAndSettle();
+    await _waitFor(tester, review);
+    await tester.tap(find.widgetWithText(FilledButton, 'Add expense'));
     await _waitFor(tester, find.byType(JobDocumentScreen));
     final invoice = tester.widget<JobDocumentScreen>(
       find.byType(JobDocumentScreen),
@@ -129,12 +162,14 @@ void main() {
       matching: find.byTooltip('Back'),
     );
     await _waitFor(tester, back);
+    await tester.pumpAndSettle();
     await tester.tap(back);
+    await tester.pumpAndSettle();
     await _waitFor(
       tester,
-      find.text('No invoices without saved expenses match these filters.'),
+      find.text('No missing expense suggestions match these filters.'),
     );
-    expect(review, findsNothing);
+    expect(find.byKey(const ValueKey('expense-review-review')), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
@@ -156,12 +191,22 @@ void main() {
           ),
         ),
       );
-      await _waitFor(tester, find.text('J-20  Saved customer'));
+      await _waitFor(tester, find.text('Saved customer'));
       expect(
         find.textContaining('Linked expense history may be incomplete'),
         findsOneWidget,
       );
       expect(find.textContaining('Linked expense history saved'), findsNothing);
+      await tester.tap(find.text('Dismiss'));
+      await _waitFor(tester, find.text('No missing expense suggestions match these filters.'));
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+      await tester.pumpWidget(const MaterialApp(home: DocumentsScreen(
+        businessId: 'shop', kind: 'invoice', roleCode: 'owner',
+        isOwner: true, withoutExpenses: true,
+      )));
+      await _waitFor(tester, find.text('No missing expense suggestions match these filters.'));
+      expect(find.text('Saved customer'), findsNothing);
     },
   );
 
@@ -217,11 +262,11 @@ void main() {
           ),
         ),
       );
-      await _waitFor(tester, find.text('J-20  Recent'));
+      await _waitFor(tester, find.text('Recent'));
       expect(find.text('Last 30 days'), findsOneWidget);
-      expect(find.text('J-21  Boundary'), findsOneWidget);
-      expect(find.text('J-22  Previous'), findsNothing);
-      expect(find.text('J-24  Future'), findsNothing);
+      expect(find.text('Boundary'), findsOneWidget);
+      expect(find.text('Previous'), findsNothing);
+      expect(find.text('Future'), findsNothing);
       expect(find.text('Total 2'), findsOneWidget);
 
       Future<void> selectRange(String label) async {
@@ -232,16 +277,16 @@ void main() {
       }
 
       await selectRange('Last 60 days');
-      expect(find.text('J-22  Previous'), findsOneWidget);
+      await _waitFor(tester, find.text('Previous'));
       expect(find.text('Total 3'), findsOneWidget);
       await selectRange('All Time');
-      expect(find.text('Total 5'), findsOneWidget);
+      await _waitFor(tester, find.text('Total 5'));
       await tester.scrollUntilVisible(
-        find.text('J-23  Historic'),
+        find.text('Historic'),
         150,
         scrollable: find.byType(Scrollable).first,
       );
-      expect(find.text('J-23  Historic'), findsOneWidget);
+      expect(find.text('Historic'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );
@@ -310,6 +355,10 @@ Future<void> _saveInvoice(
   String customer, {
   String status = 'open',
   DateTime? date,
+  List<Map<String, dynamic>> lines = const [
+    {'id': 'battery', 'name': 'Battery', 'line_kind': 'item', 'position': 1,
+      'quantity': 1, 'unit_price': 100},
+  ],
 }) async {
   await db.customStatement(
     "INSERT INTO local_jobs(id,business_id,access_scope,title,status,job_number,customer_name) "
@@ -327,6 +376,12 @@ Future<void> _saveInvoice(
       status,
     ],
   );
+  await LocalDocumentDetailCache(database: db).save('shop', id, {
+    'id': id, 'business_id': 'shop', 'kind': 'invoice',
+    'status': status, 'legacy_read_only': false,
+    'document_number': invoiceNumber, 'job_id': 'job-$id',
+    'customer_name': customer, 'lines': lines,
+  });
 }
 
 Future<void> _waitFor(WidgetTester tester, Finder finder) async {

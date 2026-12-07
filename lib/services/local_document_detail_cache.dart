@@ -260,6 +260,10 @@ class LocalDocumentDetailCache {
   /// need numbering repair, conversion reconciliation or derived payroll work.
   Future<Map<String, Map<String, dynamic>>> estimatePreviews(
     String businessId, Iterable<String> documentIds,
+  ) => documentPreviews(businessId, documentIds, kind: 'estimate');
+
+  Future<Map<String, Map<String, dynamic>>> documentPreviews(
+    String businessId, Iterable<String> documentIds, {required String kind}
   ) async {
     final ids = documentIds.where((id) => id.isNotEmpty).toSet().toList();
     if (ids.isEmpty) return {};
@@ -283,7 +287,7 @@ class LocalDocumentDetailCache {
       final raw = sqliteWritesEnabled ? row.readNullable<String>('payload_json') ??
           prefs.getString(key(businessId, id)) : prefs.getString(key(businessId, id));
       final detail = _decode(raw);
-      if (detail == null || detail['id'] != id || detail['kind'] != 'estimate' ||
+      if (detail == null || detail['id'] != id || detail['kind'] != kind ||
           (detail['business_id'] != null && detail['business_id'] != businessId)) {
         continue;
       }

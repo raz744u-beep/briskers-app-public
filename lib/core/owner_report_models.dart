@@ -817,7 +817,9 @@ class OwnerReportData {
   }
 
   static String _purchaseDescription(Object? raw) =>
-      raw is String ? raw.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ') : '';
+      raw is String
+          ? raw.toLowerCase().replaceAll(RegExp(r'[\s‐-―_-]+'), ' ').trim()
+          : '';
 
   static Map<_InvoiceItemKey, int>? _matchReceiptItems(
     ReportRow allocation,
@@ -850,7 +852,9 @@ class OwnerReportData {
       if (item is! Map) return null;
       final label = _purchaseDescription(item['description']);
       final quantity = reportNumber(item['quantity']);
-      final amount = reportCents(item['total_amount']);
+      final unit = num.tryParse('${item['unit_price']}');
+      final amount = reportCents(item['total_amount']) ??
+          (unit == null ? null : reportCents(unit * quantity));
       final candidates = descriptions[(invoiceId != null, scope, label)];
       if (candidates == null || amount == null || amount <= 0 || quantity <= 0) {
         return null;
@@ -962,9 +966,10 @@ class OwnerReportData {
                 }
                 final actual = reportInt(r['actual_minutes']);
                 final paidMinutes = reportInt(r['paid_minutes']);
-                final remaining = r['completed'] == 1
-                    ? actual - paidMinutes
-                    : 0;
+                if (r['completed'] != 1 && (paidMinutes <= 0 || paidMinutes != actual)) {
+                  return null;
+                }
+                final remaining = actual - paidMinutes;
                 final rate = reportInt(r['rate_cents']);
                 if (remaining < 0 ||
                     (remaining > 0 && rate <= 0) ||
@@ -975,6 +980,12 @@ class OwnerReportData {
                     (remaining * rate / 60).round();
               }),
             );
+          }
+          // Historical lines may include an explicit cost from the invoice
+          // even when their linked payroll allocations are unavailable.
+          final unitCost = num.tryParse('${line['unit_cost'] ?? line['cost_price']}');
+          if (cost == null && unitCost != null && unitCost > 0 && qty > 0) {
+            cost = reportCents(unitCost * qty);
           }
         }
         group.lineCount++;

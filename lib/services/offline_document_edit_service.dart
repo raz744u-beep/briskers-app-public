@@ -1,3 +1,4 @@
+import '../core/document_line_placement.dart';
 import 'invoice_labor_work_summary.dart';
 import 'local_repair_groups.dart';
 import 'local_warranty_companies.dart';
@@ -75,36 +76,29 @@ class OfflineDocumentEditService {
     required num unitPrice,
     required num taxRate,
     required String lineKind,
+    DocumentLinePlacement? placement,
   }) async {
-    final detail = await _requireCached(businessId, documentId);
-    final lines = _lines(detail);
-    final localId = _localLineId();
-    final netAmount = quantity * unitPrice;
-    final taxAmount = netAmount * taxRate;
-    lines.add(<String, dynamic>{
-      'id': localId,
-      'name': name,
-      'description': description,
-      'item_id': itemId,
-      'quantity': quantity,
-      'unit_price': unitPrice,
-      'tax_rate': taxRate,
-      'net_amount': netAmount,
-      'tax_amount': taxAmount,
-      'line_kind': lineKind,
-      'position': lines.length + 1,
-      '_local_pending': true,
-    });
-
-    // The optimistic local invoice and its outbox replay entry are one
-    // SQLite commit. A queue failure must never leave an unreplicable line.
+    // Save the invoice and both replay operations in the same transaction.
     await _database.transaction(() async {
+      final detail = await _requireCached(businessId, documentId);
+      final lines = _lines(detail);
+      final localId = _localLineId();
+      final netAmount = quantity * unitPrice;
+      lines.insert(documentLineInsertionIndex(lines, placement), {
+        'id': localId,
+        'name': name,
+        'description': description,
+        'item_id': itemId,
+        'quantity': quantity,
+        'unit_price': unitPrice,
+        'tax_rate': taxRate,
+        'net_amount': netAmount,
+        'tax_amount': netAmount * taxRate,
+        'line_kind': lineKind,
+        '_local_pending': true,
+      });
       await _saveDesired(businessId, documentId, detail, lines);
-      await _queue(
-      businessId,
-      documentId,
-      'add_line',
-      {
+      await _queue(businessId, documentId, 'add_line', {
         'local_line_id': localId,
         'name': name,
         'description': description,
@@ -113,8 +107,14 @@ class OfflineDocumentEditService {
         'unit_price': unitPrice,
         'tax_rate': taxRate,
         'line_kind': lineKind,
-      },
-      );
+      });
+      if (placement != null) {
+        await _queue(businessId, documentId, 'place_line', {
+          'line_id': localId,
+          'anchor_line_id': placement.anchorId,
+          'before': placement.before,
+        });
+      }
     });
   }
 
@@ -416,7 +416,7 @@ class OfflineDocumentEditService {
     final rows = await _database.customSelect(
       "SELECT operation,payload_json,state FROM sync_outbox "
       "WHERE business_id=? AND entity_id=? AND entity_type='document_edit' "
-      "AND state<>'done' AND operation NOT IN ('memo','warranty','move_line') ORDER BY id",
+      "AND state<>'done' AND operation NOT IN ('memo','warranty','move_line','place_line') ORDER BY id",
       variables: [Variable(businessId), Variable(invoiceId)],
     ).get();
     if (rows.isEmpty) return;
@@ -825,6 +825,10 @@ class OfflineDocumentEditService {
               );
             });
           }
+        } else if (operation == 'place_line') {
+          serverDetail = await _placeAddedLine(
+            businessId, documentId, outboxId, serverDetail, payload,
+          );
         } else if (operation == 'move_line') {
           await LocalJobQuarantine.guardReplay(
             _database,
@@ -950,6 +954,47 @@ class OfflineDocumentEditService {
     });
   }
 
+  Future<Map<String, dynamic>> _placeAddedLine(
+    String businessId,
+    String documentId,
+    int outboxId,
+    Map<String, dynamic> serverDetail,
+    Map<String, dynamic> payload,
+  ) async {
+    final lineId = payload['line_id']?.toString();
+    final anchorId = payload['anchor_line_id']?.toString();
+    final before = payload['before'] == true;
+    var detail = serverDetail;
+
+    // Recompute the next move from the server order on every attempt.
+    // A resumed replay never appends the item a second time.
+    final maxMoves = _lines(detail).length;
+    for (var attempt = 0; attempt <= maxMoves; attempt++) {
+      final lines = _lines(detail);
+      final index = lines.indexWhere((line) => line['id'] == lineId);
+      final anchor = lines.indexWhere((line) => line['id'] == anchorId);
+      if (lineId == null || anchorId == null ||
+          index == -1 || anchor == -1 || index == anchor) {
+        throw StateError('The selected invoice item is no longer available.');
+      }
+      if (index == anchor + (before ? -1 : 1)) return detail;
+      if (attempt == maxMoves) break;
+      await LocalJobQuarantine.guardReplay(
+        _database,
+        businessId,
+        () => _api.moveDocumentLine(
+          businessId,
+          lineId,
+          expectedVersion: int.tryParse('${detail['row_version']}') ?? 1,
+          direction: index < anchor ? 'down' : 'up',
+        ),
+        outboxId: outboxId,
+      );
+      detail = await _api.documentDetail(businessId, documentId);
+    }
+    throw StateError('The invoice item could not be placed next to the selected item.');
+  }
+
   Future<Map<String, dynamic>> _refreshPayload(
     int outboxId,
     Map<String, dynamic> fallback,
@@ -1036,7 +1081,7 @@ class OfflineDocumentEditService {
       }
 
       var changed = false;
-      for (final key in const ['line_id', 'source_line_id']) {
+      for (final key in const ['line_id', 'source_line_id', 'anchor_line_id']) {
         if (payload[key]?.toString() == localId) {
           payload[key] = serverId;
           changed = true;

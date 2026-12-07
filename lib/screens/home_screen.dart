@@ -63,6 +63,7 @@ class HomeScreen extends StatefulWidget {
     this.attentionRefreshToken = 0,
     this.estimatesNavigationBar,
     this.onOpenOwnerSection,
+    this.navigationColors = const {},
   });
 
   final VoidCallback onCustomersTap;
@@ -82,6 +83,7 @@ class HomeScreen extends StatefulWidget {
   final int attentionRefreshToken;
   final Widget? estimatesNavigationBar;
   final ValueChanged<ShopNavigationSection>? onOpenOwnerSection;
+  final Map<ShopNavigationSection, Color> navigationColors;
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
@@ -1359,14 +1361,41 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         onBackToDashboard: () => unawaited(_chooseDashboard(regular: true)),
       );
     }
+    final headingColor = BriskersPageAccent.of(context) ?? BriskersColors.today;
+    Widget dashboardRow(
+      ShopNavigationSection section,
+      String title,
+      VoidCallback onTap, {
+      int? count,
+      IconData? icon,
+    }) {
+      final color = widget.navigationColors[section] ?? section.color;
+      return ListTile(
+        leading: CircleAvatar(
+          backgroundColor: color.withValues(alpha: 0.12),
+          foregroundColor: color,
+          child: Icon(icon ?? section.icon, size: 21),
+        ),
+        title: Text(title, style: const TextStyle(fontWeight: FontWeight.w700)),
+        trailing: count == null
+            ? Icon(Icons.chevron_right, color: color)
+            : Text('$count', style: TextStyle(color: color, fontWeight: FontWeight.w800)),
+        onTap: onTap,
+      );
+    }
+
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16),
       child: Card(
+        clipBehavior: Clip.antiAlias,
         child: Column(
           children: [
             ListTile(
-              title: const Text('Owner Dashboard',
-                  style: TextStyle(fontWeight: FontWeight.w800)),
+              tileColor: headingColor.withValues(alpha: 0.10),
+              title: Text(
+                'Owner Dashboard',
+                style: TextStyle(color: headingColor, fontWeight: FontWeight.w800),
+              ),
               trailing: friday == null
                   ? null
                   : TextButton(
@@ -1374,35 +1403,18 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                       child: const Text('Friday Closeout'),
                     ),
             ),
-            ListTile(
-              leading: const Icon(Icons.build_outlined),
-              title: const Text('Active jobs'),
-              trailing: Text('${widget.jobsCount}'),
-              onTap: widget.onJobsTap,
-            ),
-            ListTile(
-              leading: const Icon(Icons.calendar_today_outlined),
-              title: const Text('Appointments today'),
-              trailing: Text('${widget.appointmentsCount}'),
-              onTap: widget.onAppointmentsTap,
-            ),
-            ListTile(
-              leading: const Icon(Icons.description_outlined),
-              title: const Text('Open estimates'),
-              trailing: Text('${widget.estimatesOpenCount}'),
-              onTap: _viewEstimates,
-            ),
-            ListTile(
-              leading: const Icon(Icons.receipt_long_outlined),
-              title: const Text('Open invoices'),
-              trailing: Text('${widget.invoicesOpenCount}'),
-              onTap: widget.onInvoicesTap,
-            ),
-            ListTile(
-              leading: const Icon(Icons.playlist_add_check),
-              title: const Text('Invoices without expenses'),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () => Navigator.push<void>(
+            dashboardRow(ShopNavigationSection.jobs, 'Active jobs',
+              widget.onJobsTap, count: widget.jobsCount),
+            dashboardRow(ShopNavigationSection.schedule, 'Appointments today',
+              widget.onAppointmentsTap, count: widget.appointmentsCount),
+            dashboardRow(ShopNavigationSection.estimates, 'Open estimates',
+              _viewEstimates, count: widget.estimatesOpenCount),
+            dashboardRow(ShopNavigationSection.invoices, 'Open invoices',
+              widget.onInvoicesTap, count: widget.invoicesOpenCount),
+            dashboardRow(
+              ShopNavigationSection.expenses,
+              'Review Missing Expenses',
+              () => Navigator.push<void>(
                 context,
                 MaterialPageRoute(
                   builder: (_) => DocumentsScreen(
@@ -1416,6 +1428,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   ),
                 ),
               ),
+              icon: Icons.playlist_add_check,
             ),
           ],
         ),
@@ -1435,10 +1448,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         child: ListView(
           padding: EdgeInsets.zero,
           children: [
-            SizedBox(
-              height: 158,
+            ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 158),
               child: Stack(
-                fit: StackFit.expand,
                 children: [
                   Positioned(
                     right: -12,
@@ -1455,6 +1467,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   Padding(
                     padding: const EdgeInsets.fromLTRB(18, 8, 14, 6),
                     child: Column(
+                      mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Row(
@@ -1571,7 +1584,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               _recentlyViewed(),
               const SizedBox(height: 12),
             ],
-            _HomeTiles(
+            if (!owner || widget.estimatesNavigationBar == null)
+              _HomeTiles(
               compactMenu: owner,
               onPayrollTap: OwnerPayrollScreen.enabled && widget.roleCode == 'owner'
                   ? () => _openOwnerSection(ShopNavigationSection.payroll) : null,

@@ -1,3 +1,4 @@
+import '../core/document_line_placement.dart';
 import 'appointment_sync_service.dart';
 import 'invoice_labor_work_summary.dart';
 import 'local_repair_groups.dart';
@@ -1292,26 +1293,29 @@ class OfflineDocumentDraftService {
     required num unitPrice,
     required num taxRate,
     required String lineKind,
+    DocumentLinePlacement? placement,
   }) async {
-    final detail = await _requireDraft(businessId, documentId);
-    final lines = _lines(detail);
-    final netAmount = quantity * unitPrice;
-    final taxAmount = netAmount * taxRate;
-    lines.add(<String, dynamic>{
-      'id': _lineId(),
-      'name': name,
-      'description': description,
-      'item_id': itemId,
-      'quantity': quantity,
-      'unit_price': unitPrice,
-      'tax_rate': taxRate,
-      'net_amount': netAmount,
-      'tax_amount': taxAmount,
-      'line_kind': lineKind,
-      'position': lines.length + 1,
-      '_local_draft_line': true,
+    await _database.transaction(() async {
+      final detail = await _requireDraft(businessId, documentId);
+      final lines = _lines(detail);
+      final netAmount = quantity * unitPrice;
+      final taxAmount = netAmount * taxRate;
+      lines.insert(documentLineInsertionIndex(lines, placement), <String, dynamic>{
+        'id': _lineId(),
+        'name': name,
+        'description': description,
+        'item_id': itemId,
+        'quantity': quantity,
+        'unit_price': unitPrice,
+        'tax_rate': taxRate,
+        'net_amount': netAmount,
+        'tax_amount': taxAmount,
+        'line_kind': lineKind,
+        'position': lines.length + 1,
+        '_local_draft_line': true,
+      });
+      await _saveDraft(businessId, documentId, detail, lines);
     });
-    await _saveDraft(businessId, documentId, detail, lines);
   }
 
   Future<void> updateLine(

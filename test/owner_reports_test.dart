@@ -293,8 +293,8 @@ void main() {
       ],
       transactions: [
         receipt('matched', 125, [
-          {'description': ' ELECTRIC  coolant pump ', 'quantity': 1, 'total_amount': 105},
-          {'description': 'Pump seal', 'quantity': 2, 'total_amount': 20},
+          {'description': ' ELECTRIC coolant–pump ', 'quantity': 1, 'total_amount': 105},
+          {'description': 'Pump seal', 'quantity': 2, 'unit_price': 10},
         ]),
         receipt('ambiguous', 20, [
           {'description': 'Filter', 'quantity': 1, 'total_amount': 20},
@@ -323,6 +323,16 @@ void main() {
       {...credit(id:'alias',actual:60,done:true),'duplicate_of_task_id':'task'},
       {...credit(id:'inactive',actual:0,done:false),'source_active':0}]);
     expect(report.items(period).single.cost,4000);
+  });
+  test('historical labor uses saved cost and an open allocation is not zero cost', () {
+    expect(data().items(period).single.cost, isNull);
+    final doc = invoice(lines: [
+      {'id': 'line', 'name': 'Labor', 'line_kind': 'labor',
+        'quantity': 2, 'net_amount': 300, 'unit_cost': 35},
+    ]);
+    expect(data(docs: [doc], credits: []).items(period).single.cost, 7000);
+    expect(data(docs: [doc], credits: [credit(actual: 60, done: true)])
+        .items(period).single.cost, 4000);
   });
   test('a second labor line without cost coverage cannot disappear from the forecast', () {
     final doc=invoice();

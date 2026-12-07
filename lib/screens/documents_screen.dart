@@ -1,3 +1,5 @@
+import 'package:shared_preferences/shared_preferences.dart';
+import '../services/missing_invoice_expense_items.dart';
 import '../services/local_document_identity.dart';
 import '../services/verified_local_conversion_repair.dart';
 import '../services/local_estimate_number.dart';
@@ -214,6 +216,9 @@ class _DocumentsScreenState extends State<DocumentsScreen>
   late final InvoicePaymentFeed _paymentFeed =
       widget.paymentFeed ?? InvoicePaymentFeed();
   bool _futureDatedOnly = false;
+  Map<String, List<String>>? _expenseReviewItems;
+  Set<String> _expenseReviewDismissed = {};
+  bool _dismissingExpenseReview = false;
   SavedInvoiceExpenseIndex? _expenseIndex;
   bool _expenseIndexUnavailable = false;
   String? _error;
@@ -527,6 +532,8 @@ class _DocumentsScreenState extends State<DocumentsScreen>
       _expenseReviewDate = '30d';
       _invoiceHistoryChecked = null;
       _expenseIndex = null;
+      _expenseReviewItems = null;
+      _expenseReviewDismissed = {};
       _expenseIndexUnavailable = false;
       _search.clear();
       _invoiceStyles = const [];
@@ -630,15 +637,8 @@ class _DocumentsScreenState extends State<DocumentsScreen>
           _error = 'Saved invoices could not be read. Pull to refresh.';
         });
       }
-      await Future.wait([
-        _refreshSavedExpenseIndex(epoch, businessId),
-        _refreshReceiptTotals(epoch, businessId, estimate: false),
-      ]);
-      if (mounted && epoch == _loadEpoch) {
-        final matching = (_rows ?? const <Map<String, dynamic>>[]).where(_matchesExpenseScope).toList();
-        unawaited(_enrichEstimateDescriptions(_descriptionEpoch, matching));
-        unawaited(_refreshMechanicHours(epoch, businessId));
-      }
+      await _refreshSavedExpenseIndex(epoch, businessId);
+      await _refreshExpenseReviewItems(epoch, businessId);
       return;
     }
 
@@ -687,6 +687,64 @@ class _DocumentsScreenState extends State<DocumentsScreen>
         _expenseIndex = null;
         _expenseIndexUnavailable = true;
       });
+    }
+  }
+
+  String _expenseReviewDismissKey(String businessId) =>
+      'missing_invoice_expense_dismissed_v1:$businessId';
+
+  Future<void> _refreshExpenseReviewItems(int epoch, String businessId) async {
+    if (!mounted || epoch != _loadEpoch || _expenseIndex == null) return;
+    final eligible = _scopeExpenseReviewDates(
+      (_rows ?? const <Map<String, dynamic>>[]).where(_matchesExpenseScope).toList(),
+    );
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final dismissed = (prefs.getStringList(_expenseReviewDismissKey(businessId)) ?? []).toSet();
+      final details = await _localDetailCache.documentPreviews(
+        businessId,
+        eligible.map((row) => row['id']?.toString() ?? '')
+            .where((id) => !dismissed.contains(id)),
+        kind: 'invoice',
+      );
+      final items = details.map((id, detail) => MapEntry(id, missingInvoiceExpenseItems(detail)));
+      if (!mounted || epoch != _loadEpoch) return;
+      setState(() {
+        _expenseReviewItems = items;
+        _expenseReviewDismissed = dismissed;
+      });
+    } catch (_) {
+      if (mounted && epoch == _loadEpoch) {
+        setState(() {
+          _expenseReviewItems = const {};
+          _error = 'Saved invoice items could not be read. Pull to refresh.';
+        });
+      }
+    }
+  }
+
+  Future<void> _dismissExpenseReview(String invoiceId) async {
+    if (_dismissingExpenseReview) return;
+    final businessId = widget.businessId;
+    _dismissingExpenseReview = true;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final key = _expenseReviewDismissKey(businessId);
+      final ids = {...?prefs.getStringList(key), invoiceId};
+      if (!await prefs.setStringList(key, ids.toList())) {
+        throw StateError('Could not dismiss this suggestion.');
+      }
+      if (mounted && widget.businessId == businessId) {
+        setState(() => _expenseReviewDismissed = ids);
+      }
+    } catch (_) {
+      if (mounted && widget.businessId == businessId) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not dismiss this suggestion.')),
+        );
+      }
+    } finally {
+      _dismissingExpenseReview = false;
     }
   }
 
@@ -1027,7 +1085,11 @@ class _DocumentsScreenState extends State<DocumentsScreen>
                   ],
                   onChanged: (range) {
                     if (range != null) {
-                      setState(() => _expenseReviewDate = range);
+                      setState(() {
+                        _expenseReviewDate = range;
+                        _expenseReviewItems = null;
+                      });
+                      unawaited(_load());
                     }
                   },
                 ),
@@ -1155,7 +1217,9 @@ class _DocumentsScreenState extends State<DocumentsScreen>
     );
   }
 
-  Future<void> _open(Map<String, dynamic> row, {String? initialAction}) async {
+  Future<void> _open(
+    Map<String, dynamic> row, {String? initialAction, String? initialTab}
+  ) async {
     await Navigator.push<void>(
       context,
       MaterialPageRoute(
@@ -1169,8 +1233,7 @@ class _DocumentsScreenState extends State<DocumentsScreen>
           isOwner: widget.isOwner,
           canManageExpenses: widget.canManageExpenses,
           initialAction: initialAction == 'payment' ? null : initialAction,
-          initialTab: initialAction == 'payment' ? 'payment' :
-              _withoutExpenses && initialAction == null ? 'expenses' : 'items',
+          initialTab: initialTab ?? (initialAction == 'payment' ? 'payment' : 'items'),
         ),
       ),
     );
@@ -1919,14 +1982,19 @@ class _DocumentsScreenState extends State<DocumentsScreen>
         .where((row) => widget.customerId == null ||
             row['customer_id']?.toString() == widget.customerId)
         .where(_matchesExpenseScope).toList();
-    final dateRows = _scopeExpenseReviewDates(scopedRows);
+    final dateRows = _scopeExpenseReviewDates(scopedRows).where((row) {
+      if (!_withoutExpenses) return true;
+      final id = row['id']?.toString();
+      return !_expenseReviewDismissed.contains(id) &&
+          (_expenseReviewItems?[id]?.isNotEmpty ?? false);
+    }).toList();
     final visible = _visibleRows(dateRows);
 
     return StaleKeyboardInsetGuard(
       child: Scaffold(
       backgroundColor: Colors.white,
       appBar: _withoutExpenses
-          ? AppBar(title: const Text('Invoices without expenses'),
+          ? AppBar(title: const Text('Review Missing Expenses'),
               backgroundColor: accent.withValues(alpha: 0.08))
           : widget.customerId != null
           ? AppBar(
@@ -2065,7 +2133,10 @@ class _DocumentsScreenState extends State<DocumentsScreen>
           padding: const EdgeInsets.fromLTRB(12, 12, 12, 100),
           itemCount: visible.length + 1,
           itemBuilder: (context, index) {
-            if (index > 0) return _documentCard(visible[index - 1]);
+            if (index > 0) {
+              final row = visible[index - 1];
+              return _withoutExpenses ? _expenseReviewCard(row) : _documentCard(row);
+            }
             return Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2243,7 +2314,7 @@ class _DocumentsScreenState extends State<DocumentsScreen>
 
               ],
             ),
-            const ListInteractionHint(),
+            if (!_withoutExpenses) const ListInteractionHint(),
             if (_error != null)
               Padding(
                 padding: const EdgeInsets.only(top: 10),
@@ -2258,7 +2329,7 @@ class _DocumentsScreenState extends State<DocumentsScreen>
                 padding: EdgeInsets.all(18),
                 child: Text('Saved expense links could not be read. Pull to refresh.'),
               )
-            else if (_rows == null || (_withoutExpenses && _expenseIndex == null))
+            else if (_rows == null || (_withoutExpenses && (_expenseIndex == null || _expenseReviewItems == null)))
               const Center(
                 child: Padding(
                   padding: EdgeInsets.all(24),
@@ -2271,7 +2342,7 @@ class _DocumentsScreenState extends State<DocumentsScreen>
                   padding: const EdgeInsets.all(18),
                   child: Text(
                     _withoutExpenses
-                        ? 'No invoices without saved expenses match these filters.'
+                        ? 'No missing expense suggestions match these filters.'
                         : _futureDatedOnly
                         ? 'No future-dated invoices found. Refresh to check for updates.'
                         : 'No ${_title.toLowerCase()} in this status.',
@@ -2283,6 +2354,74 @@ class _DocumentsScreenState extends State<DocumentsScreen>
           },
         ),
       ),
+      ),
+    );
+  }
+
+  Widget _expenseReviewCard(Map<String, dynamic> row) {
+    final id = row['id'].toString();
+    final number = row['document_number']?.toString().trim() ?? '';
+    final customer = row['customer_name']?.toString().trim() ?? '';
+    final items = _expenseReviewItems?[id]?.join(', ') ?? '';
+    final invoiceLabel = number.isEmpty ? 'Invoice' : '#$number';
+    return Card(
+      key: ValueKey('expense-review-$id'),
+      margin: const EdgeInsets.only(bottom: 8),
+      clipBehavior: Clip.antiAlias,
+      child: Container(
+        decoration: const BoxDecoration(
+          border: Border(left: BorderSide(color: BriskersColors.expenses, width: 3)),
+        ),
+        padding: const EdgeInsets.fromLTRB(10, 4, 10, 5),
+        child: Column(children: [
+          Row(children: [
+            Flexible(
+              flex: 3,
+              child: Text(
+                customer.isEmpty ? 'Customer' : customer,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+              ),
+            ),
+            TextButton(
+              onPressed: () => _open(row, initialTab: 'items'),
+              child: Text(invoiceLabel, style: const TextStyle(
+                color: BriskersColors.invoices, fontSize: 16,
+                fontWeight: FontWeight.w800, decoration: TextDecoration.underline,
+              )),
+            ),
+            Expanded(
+              flex: 4,
+              child: Text(
+                items,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 13, color: BriskersColors.secondaryText),
+              ),
+            ),
+          ]),
+          const Divider(height: 1),
+          const SizedBox(height: 4),
+          Align(
+            alignment: AlignmentDirectional.centerEnd,
+            child: Wrap(
+              spacing: 8,
+              children: [
+                if (widget.canManageExpenses)
+                  FilledButton(
+                    style: FilledButton.styleFrom(backgroundColor: BriskersColors.destructive),
+                    onPressed: () => _open(row, initialTab: 'expenses'),
+                    child: const Text('Add expense'),
+                  ),
+                OutlinedButton(
+                  onPressed: () => _dismissExpenseReview(id),
+                  child: const Text('Dismiss'),
+                ),
+              ],
+            ),
+          ),
+        ]),
       ),
     );
   }

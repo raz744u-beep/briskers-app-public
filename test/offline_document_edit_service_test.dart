@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:drift/drift.dart' show Variable;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -68,10 +69,78 @@ class _FakeApi extends BriskersApi {
     final tax = net * taxRate;
     _detail['total_amount'] = net + tax;
   }
+  bool interruptNextMove = false;
+
+  @override
+  Future<void> moveDocumentLine(
+    String businessId,
+    String lineId, {
+    required int expectedVersion,
+    required String direction,
+  }) async {
+    expect(expectedVersion, _detail['row_version']);
+    final lines = (_detail['lines'] as List).cast<Map<String, dynamic>>();
+    final index = lines.indexWhere((line) => line['id'] == lineId);
+    final moved = lines.removeAt(index);
+    lines.insert(direction == 'up' ? index - 1 : index + 1, moved);
+    _detail['row_version'] = expectedVersion + 1;
+    if (interruptNextMove) {
+      interruptNextMove = false;
+      throw TimeoutException('Connection dropped after the move was saved.');
+    }
+  }
+
 }
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('insert before and after persists order and resumes interrupted placement', () async {
+    SharedPreferences.setMockInitialValues({});
+    final db = BriskersLocalDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+    final cache = LocalDocumentDetailCache(database: db);
+    const business = 'business-1';
+    const invoice = 'invoice-1';
+    final api = _FakeApi();
+    api._detail.addAll({
+      'id': invoice, 'kind': 'invoice', 'status': 'open',
+      'lines': [
+        {'id': 'first', 'name': 'First', 'position': 1},
+        {'id': 'second', 'name': 'Second', 'position': 2},
+      ],
+    });
+    await cache.save(business, invoice, await api.documentDetail(business, invoice));
+    final service = OfflineDocumentEditService(api: api, cache: cache, database: db);
+
+    await service.addLine(business, invoice, name: 'Before', quantity: 1,
+      unitPrice: 10, taxRate: 0, lineKind: 'item',
+      placement: (anchorId: 'first', before: true));
+    final saved = await cache.load(business, invoice);
+    final savedLines = (saved!['lines'] as List).cast<Map<String, dynamic>>();
+    expect(savedLines.map((line) => line['name']), ['Before', 'First', 'Second']);
+    // A locally inserted line is a valid anchor for another queued insert.
+    await service.addLine(business, invoice, name: 'After', quantity: 1,
+      unitPrice: 20, taxRate: 0, lineKind: 'item',
+      placement: (anchorId: savedLines.first['id'] as String, before: false));
+    final expected = ['Before', 'After', 'First', 'Second'];
+    List<dynamic> names(Map<String, dynamic> detail) =>
+        (detail['lines'] as List).map((line) => line['name']).toList();
+    expect(names((await cache.load(business, invoice))!), expected);
+
+    api.interruptNextMove = true;
+    await service.flush(business);
+    expect(api.addCalls, 1);
+    // Simulate the later retry after the transport cooldown expires.
+    await db.customStatement('UPDATE sync_replay_fences_v1 SET not_before_ms=0');
+    await service.flush(business);
+    final remaining = await db.customSelect(
+      'SELECT operation, payload_json, last_error FROM sync_outbox ORDER BY id',
+    ).get();
+    expect(remaining.map((row) => row.data), isEmpty);
+    expect(api.addCalls, 2);
+    expect(names((await cache.load(business, invoice))!), expected);
+  });
 
   test('cached server estimate adds item locally before any network call',
       () async {

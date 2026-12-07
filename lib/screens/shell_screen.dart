@@ -848,6 +848,7 @@ class _ShellScreenState extends State<ShellScreen> with WidgetsBindingObserver {
           onMoreTap: () => _goTo(7),
           onOpenOwnerSection: (section) => _selectDockSection(section, nested: false),
           estimatesNavigationBar: _shellNavigationBar(nested: true),
+          navigationColors: _navigationColors.value,
           businessId: widget.businessId,
           roleCode: widget.roleCode,
           jobsCount: _homeJobsCount,
