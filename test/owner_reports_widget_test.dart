@@ -295,6 +295,37 @@ void main() {
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
   });
+  testWidgets('customer summary tiles center and invoice amounts match the invoice label', (tester) async {
+    tester.view.physicalSize = const Size(360, 780);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await open(tester);
+    await tab(tester, 'Customers');
+    for (final title in ['Total\nCustomers', 'New\nCustomers', 'Repeat\nCustomers']) {
+      final label = find.text(title);
+      final tile = find.ancestor(of: label, matching: find.byType(Material)).first;
+      expect(tester.getCenter(label).dx, closeTo(tester.getCenter(tile).dx, 0.5));
+      expect(tester.widget<Text>(label).textAlign, TextAlign.center);
+    }
+    await tester.drag(
+      find.byKey(const ValueKey('owner-report-body-4')),
+      const Offset(0, -280),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Jennifer').hitTestable());
+    await tester.pumpAndSettle();
+
+    final invoice = find.text('Invoice #6380');
+    final invoiceRow = find.ancestor(of: invoice, matching: find.byType(ListTile));
+    final amount = find.descendant(of: invoiceRow, matching: find.text(r'$100.00'));
+    final invoiceFontSize = DefaultTextStyle.of(tester.element(invoice)).style.fontSize;
+    final amountFontSize = DefaultTextStyle.of(tester.element(amount)).style.fontSize;
+    expect(invoiceFontSize, greaterThan(0));
+    expect(amountFontSize, invoiceFontSize);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
   testWidgets('customer and item searches use actual local results', (tester) async {
     await open(tester); await tab(tester,'Customers');
     expect(find.text('Jennifer'),findsOneWidget);

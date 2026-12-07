@@ -180,29 +180,26 @@ class _OwnerReportsScreenState extends State<OwnerReportsScreen>
   }
 
   Widget _tile(String title, String value, IconData icon, Color color, {String? subtitle, VoidCallback? onTap,
-    VoidCallback? onEdit, Key? key, bool centered = false}) => Material(key: key, color: Colors.white,
+    VoidCallback? onEdit, Key? key}) => Material(key: key, color: Colors.white,
       borderRadius: BorderRadius.circular(18), elevation: 1,
       child: InkWell(borderRadius: BorderRadius.circular(18), onTap: onTap, onLongPress: onEdit,
         child: Container(padding: const EdgeInsets.all(10), decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(18), border: Border.all(color: const Color(0xFFE1E8F4), width: 2),
           gradient: LinearGradient(colors: [Colors.white, color.withValues(alpha: .18)])),
           child: onEdit == null ? Column(
-            mainAxisAlignment: centered ? MainAxisAlignment.center : MainAxisAlignment.start,
-            crossAxisAlignment: centered ? CrossAxisAlignment.center : CrossAxisAlignment.start,
+            mainAxisAlignment: MainAxisAlignment.center,
             children: [
             CircleAvatar(radius: 15, backgroundColor: color.withValues(alpha: .12),
               child: Icon(icon, color: color, size: 22)),
             const SizedBox(height: 4),
             FittedBox(
-              alignment: centered ? Alignment.center : AlignmentDirectional.centerStart,
               fit: BoxFit.scaleDown,
-              child: Text(title, textAlign: centered ? TextAlign.center : null,
+              child: Text(title, textAlign: TextAlign.center,
                 softWrap: false, semanticsLabel: title.replaceAll('\n', ' '),
                 style: const TextStyle(fontSize: 12, height: 1.1, fontWeight: FontWeight.w800)),
             ),
-            if (centered) const SizedBox(height: 6) else const Spacer(),
-            FittedBox(fit: BoxFit.scaleDown,
-              alignment: centered ? Alignment.center : AlignmentDirectional.centerStart, child: Text(value,
+            const SizedBox(height: 6),
+            FittedBox(fit: BoxFit.scaleDown, child: Text(value,
               style: const TextStyle(fontSize: 25, height: 1.1, fontWeight: FontWeight.w800, color: Color(0xFF111A31)))),
           ]) : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
@@ -408,14 +405,13 @@ class _OwnerReportsScreenState extends State<OwnerReportsScreen>
     documentId: doc['id'].toString(), isOwner: true, roleCode: 'owner', canManageExpenses: true,
     initialDocumentSummary: doc, sharedBottomNavigationBar: widget.sharedBottomNavigationBar));
 
-  Widget _summaries(List<({String title, String value, IconData icon, Color color})> entries,
-    {bool centered = false}) {
+  Widget _summaries(List<({String title, String value, IconData icon, Color color})> entries) {
     final scaler = MediaQuery.textScalerOf(context);
     return SizedBox(
       height: 65 + 2.2 * scaler.scale(12) + 1.1 * scaler.scale(25),
       child: Row(children: [for (final (index, entry) in entries.indexed) ...[
         if (index != 0) const SizedBox(width: 7),
-        Expanded(child: _tile(entry.title, entry.value, entry.icon, entry.color, centered: centered)),
+        Expanded(child: _tile(entry.title, entry.value, entry.icon, entry.color)),
       ]]),
     );
   }
@@ -473,12 +469,17 @@ class _OwnerReportsScreenState extends State<OwnerReportsScreen>
   }
 
   Future<void> _customerDetails(CustomerReportRow row) async {
+    final invoiceTextStyle = Theme.of(context).textTheme.bodyLarge;
     await showDialog<void>(context: context, builder: (context) => BriskersDialog(title: row.name,
       content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Text('Sales excluding tax: ${_money(row.salesKnown ? row.sales : null)}\nRecorded job profit: ${_money(row.profit)}\nOutstanding balance: ${_money(row.balanceKnown ? row.balance : null)}'),
         const SizedBox(height: 12),
-        for (final doc in row.documents) ListTile(contentPadding: EdgeInsets.zero,
-          title: Text('Invoice #${doc['document_number'] ?? ''}'), trailing: Text(_money(OwnerReportData.salesOf(doc))),
+        for (final doc in row.documents) ListTile(
+          contentPadding: EdgeInsets.zero,
+          titleTextStyle: invoiceTextStyle,
+          leadingAndTrailingTextStyle: invoiceTextStyle,
+          title: Text('Invoice #${doc['document_number'] ?? ''}'),
+          trailing: Text(_money(OwnerReportData.salesOf(doc))),
           onTap: () { Navigator.pop(context); unawaited(_invoice(doc)); }),
       ]), actions: [OutlinedButton(style: BriskersDialog.cancelStyle, onPressed: () => Navigator.pop(context), child: const Text('Close')),
         FilledButton(style: BriskersDialog.confirmStyle(), onPressed: () {
@@ -510,7 +511,7 @@ class _OwnerReportsScreenState extends State<OwnerReportsScreen>
         (title: 'Items Sold\nParts / Materials', value: NumberFormat('#,##0.##').format(quantity), icon: Icons.inventory_2_outlined, color: BriskersColors.tabBlue),
         (title: 'Item Revenue\nSales Excl. Tax', value: _money(revenue), icon: Icons.payments_outlined, color: BriskersColors.confirm),
         (title: 'Avg. Sale\nper Item', value: _money(quantity == 0 ? 0 : (partsRevenue / quantity).round()), icon: Icons.trending_up, color: BriskersColors.tabPurple),
-      ], centered: true),
+      ]),
       const SizedBox(height: 14),
       _card(Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Row(children: [const Expanded(child: Text('Top-Selling Items', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800))),
