@@ -58,6 +58,7 @@ class _OwnerReportTransactionsScreenState
   final _invoiceDateOrders = {
     ReportTransactionBasis.invoices: _InvoiceDateOrder.oldest,
     ReportTransactionBasis.unpaid: _InvoiceDateOrder.newest,
+    ReportTransactionBasis.balanceDue: _InvoiceDateOrder.newest,
   };
   _InvoiceDateOrder get _invoiceDateOrder => _invoiceDateOrders[_basis]!;
   bool _loading = false;
@@ -379,6 +380,11 @@ class _OwnerReportTransactionsScreenState
     return a.invoiceNumber.compareTo(b.invoiceNumber);
   }
 
+  void _showBalanceDue() => setState(() {
+    _basis = ReportTransactionBasis.balanceDue;
+    _reviewOnly = false;
+  });
+
   void _showTotals(OwnerReportPeriod report) {
     final payments = report.basis == ReportTransactionBasis.payments;
     final totals = report.totals;
@@ -485,6 +491,12 @@ class _OwnerReportTransactionsScreenState
                                 : BriskersColors.destructive,
                           ),
                         ],
+                        onOutstandingBalance: report.basis == ReportTransactionBasis.invoices
+                            ? () {
+                                Navigator.pop(context);
+                                _showBalanceDue();
+                              }
+                            : null,
                       ),
                       if (payments && totals.tax == null)
                         Padding(
@@ -507,7 +519,11 @@ class _OwnerReportTransactionsScreenState
     );
   }
 
-  Widget _totalsCard(String title, List<(String, int?, Color?)> rows) => Card(
+  Widget _totalsCard(
+    String title,
+    List<(String, int?, Color?)> rows, {
+    VoidCallback? onOutstandingBalance,
+  }) => Card(
     child: Padding(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       child: Column(
@@ -515,9 +531,11 @@ class _OwnerReportTransactionsScreenState
         children: [
           Text(title, style: const TextStyle(fontWeight: FontWeight.w800)),
           for (final (label, amount, color) in rows)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 6),
-              child: Row(
+            InkWell(
+              onTap: label == 'Outstanding balance' ? onOutstandingBalance : null,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 6),
+                child: Row(
                 children: [
                   Expanded(child: Text(label)),
                   const SizedBox(width: 12),
@@ -533,7 +551,13 @@ class _OwnerReportTransactionsScreenState
                       ),
                     ),
                   ),
+                  if (label == 'Outstanding balance' && onOutstandingBalance != null)
+                    const Padding(
+                      padding: EdgeInsetsDirectional.only(start: 4),
+                      child: Icon(Icons.chevron_right, size: 18),
+                    ),
                 ],
+                ),
               ),
             ),
         ],
@@ -619,7 +643,10 @@ class _OwnerReportTransactionsScreenState
     final tiles = switch (report.basis) {
       ReportTransactionBasis.invoices => [
         _summaryTile('Total paid', _money(totals?.paid), BriskersColors.tabGreen),
-        _summaryTile('Balance due', _money(balance), balanceColor),
+        _summaryTile('Balance due', _money(balance), balanceColor,
+          onTap: _showBalanceDue,
+          action: ('View invoices with a balance due', Icons.chevron_right),
+        ),
       ],
       ReportTransactionBasis.payments => [
         _summaryTile('Verified income', _money(report.verifiedIncome),
@@ -638,7 +665,7 @@ class _OwnerReportTransactionsScreenState
                   : ('Review payments', Icons.filter_list)),
         ),
       ],
-      ReportTransactionBasis.unpaid => [
+      ReportTransactionBasis.unpaid || ReportTransactionBasis.balanceDue => [
         _summaryTile('Balance due', _money(balance), balanceColor),
         _summaryTile('Invoices listed', report.entries.length.toString(),
             BriskersColors.reports),
@@ -681,6 +708,7 @@ class _OwnerReportTransactionsScreenState
     final report = OwnerReportPeriod(_data, _period, _basis);
     final payments = _basis == ReportTransactionBasis.payments;
     final unpaid = _basis == ReportTransactionBasis.unpaid;
+    final balanceDue = _basis == ReportTransactionBasis.balanceDue;
     final sortInvoices = !payments;
     final reviewEntries = payments
         ? report.paymentsNeedingReview
@@ -733,6 +761,10 @@ class _OwnerReportTransactionsScreenState
                       child: Text('Payments received'),
                     ),
                     DropdownMenuItem(
+                      value: ReportTransactionBasis.balanceDue,
+                      child: Text('Invoices with balance due'),
+                    ),
+                    DropdownMenuItem(
                       value: ReportTransactionBasis.unpaid,
                       child: Text('Unpaid / Needs Review'),
                     ),
@@ -749,6 +781,8 @@ class _OwnerReportTransactionsScreenState
                 Text(
                   payments
                       ? 'Payments are selected by payment date. They may include older invoices or other income.'
+                      : balanceDue
+                      ? 'Invoices dated in this period with a verified balance due.'
                       : unpaid
                       ? 'Invoices dated in this period with a balance due or a payment status to verify.'
                       : 'Invoices by invoice date. Paid and balance reflect current saved payments. Swipe sideways for all columns.',
@@ -821,18 +855,50 @@ class _OwnerReportTransactionsScreenState
                     );
                   },
                 ))
-          else if (unpaid && entries.isEmpty)
-            const Expanded(
+          else if ((unpaid || balanceDue) && entries.isEmpty)
+            Expanded(
               child: Center(
                 child: Padding(
-                  padding: EdgeInsets.symmetric(horizontal: 16),
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
                   child: Text(
-                    'No invoices need payment or review in this period.',
+                    balanceDue
+                        ? 'No invoices have a verified balance due in this period.'
+                        : 'No invoices need payment or review in this period.',
                     textAlign: TextAlign.center,
                   ),
                 ),
               ),
             )
+          else if (balanceDue)
+            Expanded(child: Column(children: [
+              Align(
+                alignment: AlignmentDirectional.centerEnd,
+                child: _dateSortControl(),
+              ),
+              Expanded(child: ListView.separated(
+                key: ValueKey((_basis, _period.start, _period.end, _invoiceDateOrder)),
+                itemCount: entries.length,
+                separatorBuilder: (_, _) => const Divider(height: 1),
+                itemBuilder: (context, index) {
+                  final entry = entries[index];
+                  final date = entry.date;
+                  return ListTile(
+                    title: Text(entry.invoiceNumber.isEmpty
+                        ? entry.name : '#${entry.invoiceNumber} · ${entry.name}'),
+                    subtitle: date == null ? null
+                        : Text(DateFormat.yMMMd().format(date)),
+                    trailing: Text(
+                      _money(entry.amountDue),
+                      style: const TextStyle(
+                        color: BriskersColors.destructive,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    onTap: () => _invoice(entry, showPayment: true),
+                  );
+                },
+              )),
+            ]))
           else Expanded(child: SingleChildScrollView(scrollDirection: Axis.horizontal,
             child: SizedBox(width: 910, child: Column(children: [
               _registerRow(

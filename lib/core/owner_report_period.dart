@@ -1,6 +1,6 @@
 part of 'owner_report_models.dart';
 
-enum ReportTransactionBasis { invoices, payments, unpaid }
+enum ReportTransactionBasis { invoices, payments, unpaid, balanceDue }
 
 int? reportIncomeCents(ReportRow r) => reportCents(
   r['reporting_status'] == 'verified'
@@ -180,12 +180,12 @@ class OwnerReportPeriod {
   List<ReportPeriodEntry> _entries() {
     if (basis != ReportTransactionBasis.payments) {
       return [for (final doc in data.invoicesIn(period)) _invoiceEntry(doc)]
-          .where(
-            (r) =>
-                basis != ReportTransactionBasis.unpaid ||
-                r.amountDue == null ||
-                r.amountDue! > 0,
-          )
+          .where((entry) => switch (basis) {
+            ReportTransactionBasis.balanceDue => (entry.amountDue ?? 0) > 0,
+            ReportTransactionBasis.unpaid =>
+              entry.amountDue == null || entry.amountDue! > 0,
+            _ => true,
+          })
           .toList()
         ..sort((a, b) {
           if (a.fullyPaid != b.fullyPaid) { return a.fullyPaid ? -1 : 1; }

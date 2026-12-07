@@ -41,6 +41,20 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
+  test('balance-due register includes only positive verified balances in the period', () {
+    final report = data(docs: [
+      {...invoice(id: 'partial', total: 100, tax: 0), 'paid_amount': 40},
+      {...invoice(id: 'paid'), 'paid_amount': 1080},
+      {...invoice(id: 'unknown'), '_balance_known': false},
+      {...invoice(id: 'prior', date: '2026-10-31'), 'paid_amount': 0},
+    ]);
+    final balances = OwnerReportPeriod(report, period, ReportTransactionBasis.balanceDue);
+    expect(balances.entries.map((entry) => entry.invoice!['id']), ['partial']);
+    expect(balances.totals.amountDue, 6000);
+    final review = OwnerReportPeriod(report, period, ReportTransactionBasis.unpaid);
+    expect(review.entries.map((entry) => entry.invoice!['id']), contains('unknown'));
+  });
+
   test('projection uses all assigned hours, not billed hours or cash collected', () {
     final report = data(transactions:[{'id':'receipt','direction':'income','amount':50,'transaction_date':'2026-11-19'}],
       spend:[expense('part',100)]);

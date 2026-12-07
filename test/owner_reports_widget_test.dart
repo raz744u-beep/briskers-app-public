@@ -632,8 +632,20 @@ void main() {
       expect(total(r'$108.00'), findsOneWidget);
       expect(tester.widget<Text>(total(r'$50.00')).style?.color, BriskersColors.tabGreen);
       expect(tester.widget<Text>(total(r'$58.00')).style?.color, BriskersColors.destructive);
-      await tester.tap(find.byTooltip('Close'));
+      await tester.tap(total('Outstanding balance'));
       await tester.pumpAndSettle();
+      expect(find.byType(BottomSheet), findsNothing);
+      expect(find.text('Invoices with balance due'), findsOneWidget);
+      final invoice = find.widgetWithText(ListTile, '#6380 · Jennifer');
+      expect(invoice.hitTestable(), findsOneWidget);
+      expect(find.descendant(of: invoice, matching: find.text(r'$58.00')), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('report-transaction-basis')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Sales register').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('View invoices with a balance due'));
+      await tester.pumpAndSettle();
+      expect(invoice.hitTestable(), findsOneWidget);
 
       await tester.tap(find.byKey(const ValueKey('report-transaction-basis')));
       await tester.pumpAndSettle();
