@@ -1,3 +1,5 @@
+import 'package:briskers_app/local/local_database_provider.dart';
+import 'package:briskers_app/screens/jobs/job_document_screen.dart';
 import 'package:briskers_app/services/local_job_repository.dart';
 import 'package:briskers_app/services/offline_job_admin_service.dart';
 import 'package:briskers_app/widgets/job_financial_status_card.dart';
@@ -274,6 +276,8 @@ void main() {
     expect(after['payments'],payments); expect(DocumentPresentation(after).isClosed,isFalse);
   });
   testWidgets('real offline screen closes Rick immediately, updates count and shows saved labor description',(tester) async {
+    debugUseLocalDatabase(db);
+    addTearDown(() => debugUseLocalDatabase(null));
     tester.view.physicalSize=const Size(390,844); tester.view.devicePixelRatio=1;
     addTearDown(tester.view.resetPhysicalSize); addTearDown(tester.view.resetDevicePixelRatio);
     await tester.runAsync(() async {
@@ -298,20 +302,32 @@ void main() {
     });
     await tester.tap(find.text('Close invoices').first); await tester.pumpAndSettle();
     await tester.tap(find.text('Select all (3)')); await tester.pumpAndSettle();
-    await tester.tap(find.text('I-6368  Rick Francis')); await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('select-close-invoice-6368')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('close-invoice-6357')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    final invoice = tester.widget<JobDocumentScreen>(find.byType(JobDocumentScreen));
+    expect(invoice.documentId, '6357');
+    expect(invoice.initialTab, 'payment');
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.text('Select all (3)'), findsOneWidget);
+    expect(tester.widget<Checkbox>(find.byKey(const ValueKey('select-close-invoice-6368'))).value, isTrue);
+    expect(tester.widget<Checkbox>(find.byKey(const ValueKey('select-close-invoice-6357'))).value, isFalse);
     await tester.tap(find.text('Close selected')); await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(FilledButton,'Close invoices').last); await tester.pumpAndSettle();
     expect(find.text('Closed'),findsOneWidget); expect(find.text('Paid'),findsNWidgets(2));
     expect(find.text('Select all (2)'),findsOneWidget);
     expect(find.text('0 selected • \$0.00'), findsOneWidget);
     expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Close selected')).onPressed, isNull);
-    expect(find.text('I-6368  Rick Francis'),findsNothing);
+    expect(find.byKey(const ValueKey('close-invoice-6368')),findsNothing);
     expect(await tester.runAsync(paymentHistory),before);
-    await tester.tap(find.text('I-6357  Reginald Willis')); await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('select-close-invoice-6357'))); await tester.pumpAndSettle();
     await tester.tap(find.text('Close selected')); await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(FilledButton,'Close invoices').last); await tester.pumpAndSettle();
     expect(find.text('Select all (1)'), findsOneWidget);
-    expect(find.text('I-6357  Reginald Willis'), findsNothing);
+    expect(find.byKey(const ValueKey('close-invoice-6357')), findsNothing);
     expect(await tester.runAsync(paymentHistory), before);
     expect(api.closes,0); expect(api.payments,0);
     await tester.pumpWidget(const SizedBox.shrink());

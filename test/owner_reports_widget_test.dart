@@ -222,11 +222,18 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
   testWidgets('overview has four configurable slots and preserves the installed dock', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
     reports.snapshot.invoices.single['job_id'] = 'known';
     reports.snapshot.jobs.addAll([
       {'id': 'known', 'status': 'in_progress'},
       {'id': 'missing', 'status': 'open'},
     ]);
+    reports.snapshot.invoices.add({
+      'id': 'missing-invoice', 'kind': 'invoice', 'job_id': 'missing',
+      'document_number': '6395', 'document_date': '2026-11-20',
+      'status': 'open', 'lines': const [],
+    });
     await open(tester);
     expect(find.byKey(const ValueKey('installed-dock')),findsOneWidget);
     expect(find.byType(BriskersCurvedTabs),findsOneWidget);
@@ -247,6 +254,19 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('Partial projection for 1 of 2 open jobs'), findsOneWidget);
     expect(find.text('Sales or tax details are not recorded.'), findsOneWidget);
+    expect(find.text('Invoice total or tax details are missing.'), findsOneWidget);
+    final problemInvoice = find.text('Invoice #6395');
+    await tester.ensureVisible(problemInvoice);
+    await tester.tap(problemInvoice);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    final invoicePage = tester.widget<JobDocumentScreen>(find.byType(JobDocumentScreen));
+    expect(invoicePage.documentId, 'missing-invoice');
+    expect(invoicePage.initialTab, 'items');
+    Navigator.of(tester.element(find.byType(JobDocumentScreen))).pop();
+    await tester.pumpAndSettle();
+    expect(find.byType(JobDocumentScreen), findsNothing);
+    expect(problemInvoice, findsOneWidget);
     await tester.tap(find.text('Close'));
     await tester.pumpAndSettle();
 
@@ -562,11 +582,11 @@ void main() {
         'tax_amount': 0,
         'paid_amount': paid,
       };
-      await tester.pumpWidget(
-        MaterialApp(
+      Widget register() => MaterialApp(
           home: OwnerReportTransactionsScreen(
             businessId: 'shop',
             isOwner: true,
+            restoreSavedView: true,
             period: ReportPeriod(
               DateTime(2026),
               DateTime(2026, 12, 31),
@@ -578,7 +598,7 @@ void main() {
                 invoice('6010', '2026-01-02', 0),
                 invoice('6100', '2026-06-12', 100),
                 invoice('6200', '2026-12-04', 50),
-              invoice('1226', '2011-09-28', 0),
+                invoice('1226', '2011-09-28', 0),
                 invoice('6300', '2027-01-01', 100),
               ],
               transactions: [],
@@ -587,8 +607,9 @@ void main() {
               labor: [],
             ),
           ),
-        ),
       );
+      await tester.pumpWidget(register());
+      await tester.pumpAndSettle();
 
       double rowY(String invoice) => tester.getTopLeft(find.text(invoice)).dy;
       expect(rowY('#6010'), lessThan(rowY('#6100')));
@@ -610,6 +631,11 @@ void main() {
       await tester.pumpAndSettle();
       expect(rowY('#6010'), lessThan(rowY('#6200')));
 
+      await tester.tap(find.byTooltip('Sort by date · Oldest first'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Newest first'));
+      await tester.pumpAndSettle();
+
       await tester.tap(find.byKey(const ValueKey('report-transaction-basis')));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Unpaid / Needs Review').last);
@@ -619,6 +645,21 @@ void main() {
       expect(find.text('#6100'), findsNothing);
       expect(find.text('#6300'), findsNothing);
       expect(find.byTooltip('Sort by date · Newest first'), findsOneWidget);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+      await tester.pumpWidget(register());
+      await tester.pumpAndSettle();
+      expect(find.text('Unpaid / Needs Review'), findsWidgets);
+      expect(rowY('#6200'), lessThan(rowY('#6010')));
+      expect(find.text('#6100'), findsNothing);
+
+      await tester.tap(find.byKey(const ValueKey('report-transaction-basis')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Sales register').last);
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Sort by date · Newest first'), findsOneWidget);
+      expect(rowY('#6200'), lessThan(rowY('#6010')));
       expect(tester.takeException(), isNull);
     },
   );

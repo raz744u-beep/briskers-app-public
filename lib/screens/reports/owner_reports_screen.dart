@@ -332,7 +332,9 @@ class _OwnerReportsScreenState extends State<OwnerReportsScreen>
             padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
             textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
           ),
-          onPressed: () => _periodTransactions(ReportTransactionBasis.invoices),
+          onPressed: () => _periodTransactions(
+            ReportTransactionBasis.invoices, restoreSavedView: true,
+          ),
           icon: const Icon(Icons.receipt_long_outlined),
           label: const Text('View sales register'),
         ),
@@ -344,10 +346,15 @@ class _OwnerReportsScreenState extends State<OwnerReportsScreen>
     ]);
   }
 
-  Future<void> _periodTransactions(ReportTransactionBasis basis, {bool reviewOnly = false}) async {
+  Future<void> _periodTransactions(
+    ReportTransactionBasis basis, {
+    bool reviewOnly = false,
+    bool restoreSavedView = false,
+  }) async {
     final data=_data;if(data==null)return;
     await _open(OwnerReportTransactionsScreen(businessId:widget.businessId,isOwner:widget.isOwner,data:data,period:_period,
       initialBasis:basis,initialReviewOnly:reviewOnly,onPeriodChanged:_setPeriod,sharedBottomNavigationBar:widget.sharedBottomNavigationBar,
+      restoreSavedView: restoreSavedView,
       reload:()=>_repository.load(widget.businessId,isOwner:widget.isOwner),
       onSetPaymentMatch: _setPaymentMatch));
   }
@@ -384,9 +391,16 @@ class _OwnerReportsScreenState extends State<OwnerReportsScreen>
     if(const {OwnerReportMetric.billedSales,OwnerReportMetric.billedTax,OwnerReportMetric.billedGross}.contains(metric)){
       await _periodTransactions(ReportTransactionBasis.invoices);return;
     }
-    final data = _data; if (data == null) return;
-    final forecast = data.openJobForecast;
-    await showDialog<void>(context: context, builder: (context) => BriskersDialog(title: metric.label,
+    final snapshot = _data; if (snapshot == null) return;
+    await showDialog<void>(context: context, useRootNavigator: false,
+      builder: (_) => StatefulBuilder(builder: (context, updateDialog) {
+      final data = _data ?? snapshot;
+      final forecast = data.openJobForecast;
+      Future<void> inspect(Future<void> Function() open) async {
+        await open();
+        if (context.mounted) updateDialog(() {});
+      }
+      return BriskersDialog(title: metric.label,
       icon: _style(metric).icon, content: SizedBox(width: 520, child: Column(mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Text(metric.description), const SizedBox(height: 12),
@@ -404,9 +418,29 @@ class _OwnerReportsScreenState extends State<OwnerReportsScreen>
                   title: Text('${job['job_number'] ?? 'Job'} · ${job['customer_name'] ?? job['title'] ?? ''}'),
                   subtitle: Text('Sales ${_money(figure.sales)} · Expenses ${_money(figure.expenses)}\nAssigned labor ${_money(figure.labor)}'),
                   trailing: Text(_money(figure.profit), style: const TextStyle(fontWeight: FontWeight.w700)),
-                  onTap: () { Navigator.pop(context); unawaited(_open(JobDetailScreen(businessId: widget.businessId,
-                    jobId: job['id'].toString(), roleCode: 'owner', bottomNavigationBar: widget.sharedBottomNavigationBar))); }),
+                  onTap: () => inspect(() => _open(JobDetailScreen(businessId: widget.businessId,
+                    jobId: job['id'].toString(), roleCode: 'owner', bottomNavigationBar: widget.sharedBottomNavigationBar)))),
                 for (final issue in figure.issues) Text(issue, style: const TextStyle(fontSize: 12, color: BriskersColors.secondaryText)),
+                if (figure.invoices.isEmpty)
+                  const Text('No saved invoice for this job.',
+                    style: TextStyle(fontSize: 12, color: BriskersColors.secondaryText)),
+                for (final doc in figure.invoices)
+                  ListTile(
+                    dense: true,
+                    contentPadding: const EdgeInsetsDirectional.only(start: 8),
+                    leading: const Icon(Icons.receipt_long_outlined, color: BriskersColors.invoices),
+                    title: Text(
+                      (doc['document_number']?.toString().trim().isNotEmpty ?? false)
+                          ? 'Invoice #${doc['document_number']}' : 'Open invoice',
+                      style: const TextStyle(
+                        color: BriskersColors.invoices, decoration: TextDecoration.underline,
+                      ),
+                    ),
+                    subtitle: figure.invoiceIssues.containsKey(doc['id'])
+                        ? Text(figure.invoiceIssues[doc['id']]!.join('\n')) : null,
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => inspect(() => _invoice(doc)),
+                  ),
                 const Divider(),
               ]);
             }),
@@ -427,7 +461,9 @@ class _OwnerReportsScreenState extends State<OwnerReportsScreen>
                 trailing: Text(_money(reportCents(row['reporting_status'] == 'verified' ? row['reporting_amount'] ?? row['amount'] : row['amount'])))),
           ],
         ])), actions: [OutlinedButton(style: BriskersDialog.cancelStyle,
-          onPressed: () => Navigator.pop(context), child: const Text('Close'))]));
+          onPressed: () => Navigator.pop(context), child: const Text('Close'))]);
+      }),
+    );
   }
 
   Future<void> _invoice(ReportRow doc) => _open(JobDocumentScreen(businessId: widget.businessId,

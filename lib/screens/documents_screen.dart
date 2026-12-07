@@ -1218,7 +1218,11 @@ class _DocumentsScreenState extends State<DocumentsScreen>
   }
 
   Future<void> _open(
-    Map<String, dynamic> row, {String? initialAction, String? initialTab}
+    Map<String, dynamic> row, {
+    String? initialAction,
+    String? initialTab,
+    bool waitForRefresh = false,
+  }
   ) async {
     await Navigator.push<void>(
       context,
@@ -1238,7 +1242,14 @@ class _DocumentsScreenState extends State<DocumentsScreen>
       ),
     );
 
-    if (mounted) unawaited(_load());
+    if (mounted) {
+      final refresh = _load();
+      if (waitForRefresh) {
+        await refresh;
+      } else {
+        unawaited(refresh);
+      }
+    }
   }
 
   Future<void> _deleteDocument(Map<String, dynamic> row) async {
@@ -1494,6 +1505,26 @@ class _DocumentsScreenState extends State<DocumentsScreen>
 
     var closing = false;
     String? feedback;
+    Future<void> inspectInvoice(
+      Map<String, dynamic> row, BuildContext sheetContext, StateSetter update,
+    ) async {
+      final business = widget.businessId;
+      final id = row['id']?.toString();
+      if (closing || id == null || id.isEmpty) return;
+      await _open(row, initialTab: 'payment', waitForRefresh: true);
+      if (!mounted || !sheetContext.mounted || widget.businessId != business) return;
+      final current = _rows?.where((item) => item['id']?.toString() == id).firstOrNull;
+      update(() {
+        final index = eligible.indexWhere((item) => item['id']?.toString() == id);
+        if (index < 0) return;
+        if (current == null || _invoiceStage(current) != 'Paid') {
+          eligible.removeAt(index);
+          selected.remove(id);
+        } else {
+          eligible[index] = current;
+        }
+      });
+    }
     Future<void> closeSelection(BuildContext sheetContext, StateSetter setSheetState) async {
       if (closing || selected.isEmpty) return;
       setSheetState(() { closing = true; feedback = null; });
@@ -1634,11 +1665,36 @@ class _DocumentsScreenState extends State<DocumentsScreen>
                         final number = row['document_number']?.toString() ?? '';
                         final customer = row['customer_name']?.toString() ?? '';
                         final vehicle = row['vehicle']?.toString() ?? '';
-                        return CheckboxListTile(
-                          activeColor: BriskersColors.invoices,
-                          checkColor: Colors.white,
-                          value: selected.contains(id),
-                          onChanged: closing || id.isEmpty
+                        final reference = number.isEmpty ? 'Invoice'
+                            : number.toUpperCase().startsWith('I-') ? number : 'I-$number';
+                        return ListTile(
+                          key: ValueKey('close-invoice-$id'),
+                          onTap: closing || id.isEmpty
+                              ? null : () => inspectInvoice(row, sheetContext, setSheetState),
+                          title: Text.rich(
+                            TextSpan(
+                              children: [
+                                TextSpan(text: reference, style: const TextStyle(
+                                  color: BriskersColors.invoices,
+                                  decoration: TextDecoration.underline,
+                                )),
+                                if (customer.isNotEmpty) TextSpan(text: '  $customer'),
+                              ],
+                            ),
+                            style: const TextStyle(fontWeight: FontWeight.w800),
+                          ),
+                          subtitle: vehicle.isEmpty ? null : Text(vehicle),
+                          leading: Text(
+                            _money(row['total_amount']),
+                            style: const TextStyle(fontWeight: FontWeight.w800),
+                          ),
+                          trailing: Checkbox(
+                            key: ValueKey('select-close-invoice-$id'),
+                            semanticLabel: 'Select $reference for closing',
+                            activeColor: BriskersColors.invoices,
+                            checkColor: Colors.white,
+                            value: selected.contains(id),
+                            onChanged: closing || id.isEmpty
                               ? null
                               : (value) {
                                   setSheetState(() {
@@ -1649,20 +1705,6 @@ class _DocumentsScreenState extends State<DocumentsScreen>
                                     }
                                   });
                                 },
-                          title: Text(
-                            <String>[
-                              if (number.isNotEmpty)
-                                number.toUpperCase().startsWith('I-')
-                                    ? number
-                                    : 'I-$number',
-                              customer,
-                            ].where((value) => value.isNotEmpty).join('  '),
-                            style: const TextStyle(fontWeight: FontWeight.w800),
-                          ),
-                          subtitle: Text(vehicle),
-                          secondary: Text(
-                            _money(row['total_amount']),
-                            style: const TextStyle(fontWeight: FontWeight.w800),
                           ),
                         );
                       },

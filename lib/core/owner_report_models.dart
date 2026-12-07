@@ -191,10 +191,14 @@ class ReportJobFigure {
     required this.expenses,
     required this.labor,
     required this.issues,
+    this.invoices = const [],
+    this.invoiceIssues = const {},
   });
   final ReportRow job;
   final int? sales, expenses, labor;
   final List<String> issues;
+  final List<ReportRow> invoices;
+  final Map<Object, Set<String>> invoiceIssues;
   int? get profit => sales == null || expenses == null || labor == null
       ? null
       : sales! - expenses! - labor!;
@@ -472,8 +476,19 @@ class OwnerReportData {
     final docs = invoices.where((r) => r['job_id'] == id).toList();
     final ids = docs.map((r) => r['id']).toSet();
     final issues = <String>[];
+    final invoiceIssues = <Object, Set<String>>{};
+    void flagInvoice(Object? id, String message) {
+      if (id != null && ids.contains(id)) {
+        invoiceIssues.putIfAbsent(id, () => {}).add(message);
+      }
+    }
     final sales = docs.isEmpty ? null : _sum(docs.map(salesOf));
     if (sales == null) issues.add('Sales or tax details are not recorded.');
+    for (final doc in docs) {
+      if (salesOf(doc) == null) {
+        flagInvoice(doc['id'], 'Invoice total or tax details are missing.');
+      }
+    }
     var direct = 0;
     var expenseReadable = true;
     final seen = <String>{};
@@ -494,6 +509,7 @@ class OwnerReportData {
           : reportCents(row['amount']);
       if (value == null || value < 0) {
         expenseReadable = false;
+        flagInvoice(row['document_id'], 'A linked expense amount needs review.');
       } else {
         direct += value;
       }
@@ -515,6 +531,7 @@ class OwnerReportData {
           r['source_active'] != 0 && r['duplicate_of_task_id'] == null;
       if (r['duplicate_of_task_id'] != null && paidMinutes > 0) {
         laborKnown = false;
+        flagInvoice(r['invoice_id'], 'Paid labor may be duplicated.');
         continue;
       }
       if (!active && paidMinutes == 0) {
@@ -522,6 +539,7 @@ class OwnerReportData {
             r['completed'] == 1 &&
             reportInt(r['actual_minutes']) > 0) {
           laborKnown = false;
+          flagInvoice(r['invoice_id'], 'A completed labor assignment is inactive.');
         }
         continue;
       }
@@ -538,6 +556,9 @@ class OwnerReportData {
           (r['paid_operation_id'] != null && paidMinutes == 0) ||
           (remaining > 0 && rate <= 0)) {
         laborKnown = false;
+        flagInvoice(r['invoice_id'], remaining > 0 && rate <= 0
+            ? 'An assigned mechanic rate is missing.'
+            : 'Saved labor payment or hours need review.');
       } else {
         laborTotal += paid + (remaining * rate / 60).round();
       }
@@ -545,6 +566,7 @@ class OwnerReportData {
     for (final doc in docs) {
       if (doc['lines'] is! List) {
         laborKnown = false;
+        flagInvoice(doc['id'], 'Invoice item details are unavailable.');
         continue;
       }
       for (final line in (doc['lines'] as List).whereType<Map>().where(
@@ -559,6 +581,7 @@ class OwnerReportData {
                   (r['source_line_id'] ?? r['labor_line_id']) == line['id'],
             )) {
           laborKnown = false;
+          flagInvoice(doc['id'], 'A labor line has no active mechanic assignment.');
         }
       }
     }
@@ -571,6 +594,8 @@ class OwnerReportData {
       expenses: expenseReadable ? direct : null,
       labor: laborKnown ? laborTotal : null,
       issues: issues,
+      invoices: docs,
+      invoiceIssues: invoiceIssues,
     );
   }
 

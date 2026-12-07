@@ -35,6 +35,29 @@ class OwnerReportPreferences {
   }
   Future<void> savePeriod(ReportPeriod period) async => _patch({
     'preset': period.preset, 'start': period.start.toIso8601String(), 'end': period.end.toIso8601String()});
+
+  Future<({
+    ReportTransactionBasis? view,
+    Map<ReportTransactionBasis, bool> newestFirst,
+  })> registerOptions() async {
+    final data = await _read();
+    return (
+      view: ReportTransactionBasis.values
+          .where((basis) => basis.name == data['registerView']).firstOrNull,
+      newestFirst: {
+        for (final basis in ReportTransactionBasis.values)
+          if (data['registerNewestFirst:${basis.name}'] case final bool choice)
+            basis: choice,
+      },
+    );
+  }
+
+  Future<void> saveRegisterView(ReportTransactionBasis basis) =>
+      _patch({'registerView': basis.name});
+
+  Future<void> saveRegisterDateOrder(ReportTransactionBasis basis, bool newestFirst) =>
+      _patch({'registerNewestFirst:${basis.name}': newestFirst});
+
   Future<Map<String, bool>> yearEndPeople(int year) async {
     final raw = (await _read())['yearEndPeople_$year'];
     if (raw is! Map) return {};

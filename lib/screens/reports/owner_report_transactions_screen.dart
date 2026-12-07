@@ -1,8 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import '../../core/briskers_colors.dart';
 import '../../core/module_modal_theme.dart';
 import '../../core/owner_report_models.dart';
+import '../../services/owner_report_preferences.dart';
 import '../../widgets/briskers_dialog.dart';
 import '../jobs/job_document_screen.dart';
 import '../payroll/approved_tasks_ui.dart';
@@ -28,6 +31,7 @@ class OwnerReportTransactionsScreen extends StatefulWidget {
     required this.period,
     this.initialBasis = ReportTransactionBasis.invoices,
     this.initialReviewOnly = false,
+    this.restoreSavedView = false,
     this.onPeriodChanged,
     this.reload,
     this.sharedBottomNavigationBar,
@@ -39,6 +43,7 @@ class OwnerReportTransactionsScreen extends StatefulWidget {
   final ReportPeriod period;
   final ReportTransactionBasis initialBasis;
   final bool initialReviewOnly;
+  final bool restoreSavedView;
   final Future<void> Function(ReportPeriod)? onPeriodChanged;
   final Future<OwnerReportData> Function()? reload;
   final Widget? sharedBottomNavigationBar;
@@ -55,6 +60,8 @@ class _OwnerReportTransactionsScreenState
   late ReportTransactionBasis _basis;
   late ReportPeriod _period;
   late bool _reviewOnly;
+  bool _viewEdited = false;
+  final _sortEdited = <ReportTransactionBasis>{};
   final _invoiceDateOrders = {
     ReportTransactionBasis.invoices: _InvoiceDateOrder.oldest,
     ReportTransactionBasis.unpaid: _InvoiceDateOrder.newest,
@@ -74,6 +81,43 @@ class _OwnerReportTransactionsScreenState
     _basis = widget.initialBasis;
     _period = widget.period;
     _reviewOnly = widget.initialReviewOnly;
+    if (widget.isOwner && widget.data.business == widget.businessId) {
+      unawaited(_restoreRegisterOptions());
+    }
+  }
+
+  Future<void> _restoreRegisterOptions() async {
+    final business = widget.businessId;
+    try {
+      final options = await OwnerReportPreferences(business).registerOptions();
+      if (!mounted || widget.businessId != business || !widget.isOwner) return;
+      setState(() {
+        if (widget.restoreSavedView && !_viewEdited && options.view != null) {
+          _basis = options.view!;
+        }
+        for (final basis in _invoiceDateOrders.keys) {
+          final newestFirst = options.newestFirst[basis];
+          if (newestFirst != null && !_sortEdited.contains(basis)) {
+            _invoiceDateOrders[basis] = newestFirst
+                ? _InvoiceDateOrder.newest : _InvoiceDateOrder.oldest;
+          }
+        }
+      });
+    } catch (_) {
+      // Keep the defaults if saved settings cannot be read.
+    }
+  }
+
+  Future<void> _saveRegisterOption(Future<void> save) async {
+    try {
+      await save;
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('The register setting could not be saved.'),
+        ));
+      }
+    }
   }
 
   Future<void> _choosePeriod() async {
@@ -343,7 +387,13 @@ class _OwnerReportTransactionsScreenState
   Widget _dateSortControl() => PopupMenuButton<_InvoiceDateOrder>(
     tooltip: 'Sort by date · ${_invoiceDateOrder.label}',
     position: PopupMenuPosition.under,
-    onSelected: (order) => setState(() => _invoiceDateOrders[_basis] = order),
+    onSelected: (order) {
+      final basis = _basis;
+      _sortEdited.add(basis);
+      setState(() => _invoiceDateOrders[basis] = order);
+      unawaited(_saveRegisterOption(OwnerReportPreferences(widget.businessId)
+          .saveRegisterDateOrder(basis, order == _InvoiceDateOrder.newest)));
+    },
     itemBuilder: (context) => [
       for (final order in _InvoiceDateOrder.values)
         CheckedPopupMenuItem(
@@ -380,10 +430,18 @@ class _OwnerReportTransactionsScreenState
     return a.invoiceNumber.compareTo(b.invoiceNumber);
   }
 
-  void _showBalanceDue() => setState(() {
-    _basis = ReportTransactionBasis.balanceDue;
-    _reviewOnly = false;
-  });
+  void _showBalanceDue() => _changeRegisterView(ReportTransactionBasis.balanceDue);
+
+  void _changeRegisterView(ReportTransactionBasis basis) {
+    _viewEdited = true;
+    setState(() {
+      _basis = basis;
+      _reviewOnly = false;
+    });
+    unawaited(_saveRegisterOption(
+      OwnerReportPreferences(widget.businessId).saveRegisterView(basis),
+    ));
+  }
 
   void _showTotals(OwnerReportPeriod report) {
     final payments = report.basis == ReportTransactionBasis.payments;
@@ -771,10 +829,7 @@ class _OwnerReportTransactionsScreenState
                   ],
                   onChanged: (v) {
                     if (v == null) return;
-                    setState(() {
-                      _basis = v;
-                      _reviewOnly = false;
-                    });
+                    _changeRegisterView(v);
                   },
                 ),
                 const SizedBox(height: 10),
