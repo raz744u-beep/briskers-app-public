@@ -50,6 +50,7 @@ class _OwnerReportsScreenState extends State<OwnerReportsScreen>
   final _employeeReports = GlobalKey<EmployeeReportsPaneState>();
   static final _currency = NumberFormat.simpleCurrency(locale: 'en_US');
   String _money(int? cents) => cents == null ? 'Not recorded' : _currency.format(cents / 100);
+  String _percent(double? value) => value == null ? 'Not recorded' : '${value.toStringAsFixed(1)}%';
 
   @override
   void initState() {
@@ -472,7 +473,7 @@ class _OwnerReportsScreenState extends State<OwnerReportsScreen>
     final invoiceTextStyle = Theme.of(context).textTheme.bodyLarge;
     await showDialog<void>(context: context, builder: (context) => BriskersDialog(title: row.name,
       content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Text('Sales excluding tax: ${_money(row.salesKnown ? row.sales : null)}\nRecorded job profit: ${_money(row.profit)}\nOutstanding balance: ${_money(row.balanceKnown ? row.balance : null)}'),
+        Text('Sales excluding tax: ${_money(row.salesKnown ? row.sales : null)}\nRecorded job profit: ${_money(row.profit)}\nProfit margin: ${_percent(row.margin)}\nOutstanding balance: ${_money(row.balanceKnown ? row.balance : null)}'),
         const SizedBox(height: 12),
         for (final doc in row.documents) ListTile(
           contentPadding: EdgeInsets.zero,
@@ -544,20 +545,19 @@ class _OwnerReportsScreenState extends State<OwnerReportsScreen>
   }
 
   Future<void> _itemDetails(ItemReportRow row) async {
-    String margin(double? value) => value == null ? 'Not recorded' : '${value.toStringAsFixed(1)}%';
     final hasPartialLaborCosts = row.labor && row.cost == null && row.linesWithRecordedCost > 0;
     await showDialog<void>(context: context, builder: (context) => BriskersDialog(title: row.name,
       content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         if (row.labor) Text('Billed hours: ${NumberFormat('#,##0.##').format(row.quantity)}'),
         Text('Revenue excluding tax: ${_money(row.revenue)}\nCost: ${_money(row.cost)}\n'
-          'Profit: ${_money(row.profit)}\nMargin: ${margin(row.margin)}'),
+          'Profit: ${_money(row.profit)}\nMargin: ${_percent(row.margin)}'),
         if (hasPartialLaborCosts) ...[
           const SizedBox(height: 12),
           Text('Recorded costs on ${row.linesWithRecordedCost} of ${row.lineCount} labor lines',
             style: const TextStyle(fontWeight: FontWeight.bold)),
           Text('Revenue excluding tax: ${_money(row.revenueWithRecordedCost)}\n'
             'Cost: ${_money(row.recordedCost)}\nProfit: ${_money(row.profitWithRecordedCost)}\n'
-            'Margin: ${margin(row.marginWithRecordedCost)}'),
+            'Margin: ${_percent(row.marginWithRecordedCost)}'),
         ],
         for (final doc in _data!.invoices.where((r) => row.invoiceIds.contains(r['id'])))
           ListTile(contentPadding: EdgeInsets.zero, title: Text('Invoice #${doc['document_number'] ?? ''} · ${doc['customer_name'] ?? ''}'),
@@ -586,11 +586,44 @@ class _OwnerReportsScreenState extends State<OwnerReportsScreen>
       })]), actions: [OutlinedButton(style: BriskersDialog.cancelStyle, onPressed: () => Navigator.pop(context), child: const Text('Close'))]));
   }
 
-  Widget _otherTab() => _card(Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+  Widget _jobProfitability(OwnerReportData data) {
+    final figures = data.jobProfitability(_period);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const SizedBox(height: 16),
+        _summaries([
+          (
+            title: 'Average profit\nper job',
+            value: _money(figures.averageProfit),
+            icon: Icons.payments_outlined,
+            color: BriskersColors.tabGreen,
+          ),
+          (
+            title: 'Job profit\nmargin',
+            value: _percent(figures.margin),
+            icon: Icons.percent,
+            color: BriskersColors.tabGreen,
+          ),
+        ]),
+        const SizedBox(height: 8),
+        Text(
+          '${figures.includedJobs} of ${figures.invoicedJobs} linked jobs included. '
+          'Uses jobs with recorded costs and all invoices in the date range. '
+          'Margin is based on total profit and sales excluding tax, before shop overhead.',
+          style: const TextStyle(fontSize: 12, color: BriskersColors.secondaryText),
+        ),
+        const SizedBox(height: 8),
+      ],
+    );
+  }
+
+  Widget _otherTab(OwnerReportData data) => _card(Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
     Text(_tabs.index == 1 ? 'Financial reports' : 'Tax reports', style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
     const SizedBox(height: 8), Text(_tabs.index == 1
       ? 'Income, expenses and profit are available in Overview.'
       : 'Choose Tax Billed in the Overview report selector to see invoice tax totals.'),
+    if (_tabs.index == 1) _jobProfitability(data),
     TextButton.icon(
       style: TextButton.styleFrom(foregroundColor: _tabs.index == 1 ? BriskersColors.tabGreen : BriskersColors.tabGray),
       onPressed: () => _open(YearEndReportScreen(
@@ -660,7 +693,7 @@ class _OwnerReportsScreenState extends State<OwnerReportsScreen>
             if (_tabs.index == 0) _overview(_data!)
             else if (_tabs.index == 4) _customers(_data!)
             else if (_tabs.index == 5) _items(_data!)
-            else _otherTab(),
+            else _otherTab(_data!),
             const Text('Calculated from records saved on this device.', textAlign: TextAlign.center,
               style: TextStyle(fontSize: 11, color: BriskersColors.secondaryText)),
           ],

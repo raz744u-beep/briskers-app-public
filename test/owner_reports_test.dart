@@ -123,6 +123,44 @@ void main() {
     // Job costs cannot all be charged to an incomplete period/customer selection.
     expect(rows.every((r)=>r.profit==null),isTrue);
   });
+  test('job profitability uses complete invoiced jobs and a sales-weighted margin', () {
+    final report = data(
+      docs: [
+        invoice(id: 'first', job: 'a', total: 1000, tax: 0, lines: []),
+        invoice(id: 'second', job: 'a', total: 500, tax: 0, lines: []),
+        invoice(id: 'third', job: 'b', total: 500, tax: 0, lines: []),
+        invoice(id: 'split-current', job: 'split', total: 500, tax: 0, lines: []),
+        invoice(id: 'split-prior', job: 'split', date: '2026-10-15', lines: []),
+        invoice(id: 'missing-labor', job: 'incomplete'),
+      ],
+      jobs: [
+        for (final id in ['a', 'b', 'split', 'incomplete']) {'id': id},
+      ],
+      credits: [],
+      spend: [
+        {...expense('parts-a', 600), 'job_id': 'a'},
+        {...expense('parts-b', 400), 'job_id': 'b'},
+      ],
+    );
+    final stats = report.jobProfitability(period);
+    expect(stats.invoicedJobs, 4);
+    expect(stats.includedJobs, 2);
+    expect(stats.averageProfit, 50000);
+    expect(stats.margin, 50);
+    expect(report.jobProfitability(period.shift(-1)).averageProfit, isNull);
+  });
+
+  test('customer margin requires known profit and positive sales', () {
+    final row = CustomerReportRow('customer', 'Sample Customer')
+      ..sales = 10000
+      ..profit = 6000;
+    expect(row.margin, 60);
+    row.profit = null;
+    expect(row.margin, isNull);
+    row.profit = 6000;
+    row.sales = 0;
+    expect(row.margin, isNull);
+  });
   test('item quantities and labor hours remain separate; absent purchase costs remain unknown', () {
     final report=data(docs:[invoice(lines:[
       {'id':'part','item_id':'part','name':'Pump','quantity':2,'unit_price':100,'unit_cost':60},

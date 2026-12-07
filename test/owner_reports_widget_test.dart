@@ -300,6 +300,15 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
+    final sample = fixture();
+    reports = SavedReports(db, OwnerReportData(
+      business: 'shop',
+      transactions: sample.transactions,
+      invoices: [{...sample.invoices.single, 'job_id': 'sample-job'}],
+      jobs: [{'id': 'sample-job'}],
+      expenses: [{'id': 'parts-cost', 'job_id': 'sample-job', 'amount': 40}],
+      labor: [],
+    ));
     await open(tester);
     await tab(tester, 'Customers');
     for (final title in ['Total\nCustomers', 'New\nCustomers', 'Repeat\nCustomers']) {
@@ -323,6 +332,20 @@ void main() {
     final amountFontSize = DefaultTextStyle.of(tester.element(amount)).style.fontSize;
     expect(invoiceFontSize, greaterThan(0));
     expect(amountFontSize, invoiceFontSize);
+    expect(find.textContaining('Profit margin: 60.0%'), findsOneWidget);
+    expect(find.text('Average profit\nper job'), findsNothing);
+    await tester.tap(find.text('Close'));
+    await tester.pumpAndSettle();
+
+    await tab(tester, 'Financial');
+    expect(find.text('Average profit\nper job'), findsOneWidget);
+    expect(find.text(r'$60.00'), findsOneWidget);
+    expect(find.text('60.0%'), findsOneWidget);
+    expect(find.textContaining('1 of 1 linked jobs included'), findsOneWidget);
+    await tester.tap(find.byTooltip('Previous period'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('0 of 0 linked jobs included'), findsOneWidget);
+    expect(find.text('Not recorded'), findsNWidgets(2));
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
   });

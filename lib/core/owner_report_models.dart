@@ -196,12 +196,29 @@ class ReportJobFigure {
       : sales! - expenses! - labor!;
 }
 
+class ReportJobProfitability {
+  const ReportJobProfitability({
+    required this.invoicedJobs,
+    required this.includedJobs,
+    required this.sales,
+    required this.profit,
+  });
+
+  final int invoicedJobs, includedJobs, sales, profit;
+
+  int? get averageProfit =>
+      includedJobs == 0 ? null : (profit / includedJobs).round();
+  double? get margin => sales <= 0 ? null : profit * 100 / sales;
+}
+
 class CustomerReportRow {
   CustomerReportRow(this.id, this.name);
   final String id, name;
   int sales = 0, balance = 0, invoices = 0;
   int? profit = 0;
   bool newCustomer = false, salesKnown = true, balanceKnown = true;
+  double? get margin =>
+      !salesKnown || profit == null || sales <= 0 ? null : profit! * 100 / sales;
   final Set<String> jobs = {};
   final List<ReportRow> documents = [];
 }
@@ -530,6 +547,38 @@ class OwnerReportData {
       expenses: expenseReadable ? direct : null,
       labor: laborKnown ? laborTotal : null,
       issues: issues,
+    );
+  }
+
+  ReportJobProfitability jobProfitability(ReportPeriod period) {
+    final invoicedJobs = <String>{};
+    final jobsOutsidePeriod = <String>{};
+    for (final invoice in invoices) {
+      final jobId = invoice['job_id']?.toString();
+      if (jobId == null || jobId.isEmpty) continue;
+      if (inPeriod(period, invoice['document_date'])) {
+        invoicedJobs.add(jobId);
+      } else {
+        jobsOutsidePeriod.add(jobId);
+      }
+    }
+
+    var included = 0, sales = 0, profit = 0;
+    for (final job in jobs) {
+      final id = job['id']?.toString();
+      if (!invoicedJobs.contains(id) || jobsOutsidePeriod.contains(id)) continue;
+      final figure = jobFigure(job, projected: false);
+      final jobProfit = figure.profit;
+      if (jobProfit == null) continue;
+      included++;
+      sales += figure.sales!;
+      profit += jobProfit;
+    }
+    return ReportJobProfitability(
+      invoicedJobs: invoicedJobs.length,
+      includedJobs: included,
+      sales: sales,
+      profit: profit,
     );
   }
 
