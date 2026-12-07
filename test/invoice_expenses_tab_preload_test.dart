@@ -8,6 +8,7 @@ import 'package:briskers_app/screens/jobs/job_document_screen.dart';
 import 'package:briskers_app/services/local_document_detail_cache.dart';
 import 'package:briskers_app/services/local_document_sql_store.dart';
 import 'package:briskers_app/services/local_financial_cache.dart';
+import 'package:briskers_app/widgets/briskers_module_dock.dart';
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -50,6 +51,46 @@ void main() {
       await tester.runAsync(()=>Future<void>.delayed(const Duration(milliseconds:25)));
       await tester.pump(const Duration(milliseconds:100));
     }
+  }
+
+  for (final showDock in [false, true]) {
+    testWidgets('invoice footer clears system navigation with dock $showDock', (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      tester.view.viewPadding = const FakeViewPadding(bottom: 48);
+      tester.view.padding = FakeViewPadding(bottom: showDock ? 48 : 0);
+      addTearDown(tester.view.reset);
+      final dock = showDock ? BriskersModuleDock(
+        selectedIndex: 0,
+        onSelected: (_) {},
+        destinations: const [
+          BriskersDockDestination(label: 'Invoices', icon: Icons.receipt, color: Colors.teal),
+        ],
+      ) : null;
+      await tester.pumpWidget(MaterialApp(home: JobDocumentScreen(
+        businessId: 'shop', documentId: 'invoice', isOwner: true,
+        roleCode: 'owner', sharedBottomNavigationBar: dock,
+      )));
+      try {
+        await settle(tester);
+        final scaffold = tester.widget<Scaffold>(find.byType(Scaffold).first);
+        final footer = find.byWidget(scaffold.bottomNavigationBar!);
+        for (final icon in [Icons.add_circle, Icons.visibility_outlined, Icons.outbox_outlined]) {
+          final action = find.descendant(of: footer, matching: find.byIcon(icon));
+          expect(action.hitTestable(), findsOneWidget);
+          expect(tester.getRect(action).bottom, lessThanOrEqualTo(844 - 48));
+        }
+        if (showDock) {
+          final destination = find.byKey(const ValueKey('dock-Invoices'));
+          expect(destination.hitTestable(), findsOneWidget);
+          expect(tester.getRect(destination).bottom, closeTo(844 - 48 - 4, 1));
+        }
+        expect(tester.takeException(), isNull);
+      } finally {
+        await tester.pumpWidget(const SizedBox.shrink());
+        await settle(tester);
+      }
+    });
   }
 
   for(final populated in [false,true]) {

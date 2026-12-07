@@ -8588,59 +8588,57 @@ class _JobDocumentScreenState extends State<JobDocumentScreen>
             ],
           ),
         ),
-        // Only ONE widget owns the physical bottom inset. The shared
-        // BriskersModuleDock already contains SafeArea. Adding viewPadding
-        // outside this column left a large empty strip under invoice detail
-        // and raised the dock above its normal position.
-        bottomNavigationBar: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            SafeArea(
-              top: false,
-              bottom: widget.sharedBottomNavigationBar == null,
-              child: Container(
-            decoration: const BoxDecoration(
-              color: Colors.white,
-              border: Border(
-                top: BorderSide(color: Color(0xFFDDE4E6)),
+        // Reserve the system inset even when the shared dock is hidden or
+        // absent. SafeArea passes the consumed inset to the nested dock.
+        bottomNavigationBar: SafeArea(
+          top: false,
+          maintainBottomViewPadding: true,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                decoration: const BoxDecoration(
+                  color: Colors.white,
+                  border: Border(
+                    top: BorderSide(color: Color(0xFFDDE4E6)),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    _bottomAction(
+                      icon: Icons.add_circle,
+                      label: tr('addItem'),
+                      onTap: _readOnly || _busy
+                          ? null
+                          : _openAddItemChoices,
+                    ),
+                    Container(
+                      width: 1,
+                      height: 48,
+                      color: const Color(0xFFDDE4E6),
+                    ),
+                    _bottomAction(
+                      icon: Icons.visibility_outlined,
+                      label: tr('preview'),
+                      onTap: _busy ? null : _previewPdf,
+                    ),
+                    Container(
+                      width: 1,
+                      height: 48,
+                      color: const Color(0xFFDDE4E6),
+                    ),
+                    _bottomAction(
+                      icon: Icons.outbox_outlined,
+                      label: tr('send'),
+                      onTap: _busy ? null : _showSendMenu,
+                    ),
+                  ],
+                ),
               ),
-            ),
-            child: Row(
-              children: [
-                _bottomAction(
-                  icon: Icons.add_circle,
-                  label: tr('addItem'),
-                  onTap: _readOnly || _busy
-                      ? null
-                      : _openAddItemChoices,
-                ),
-                Container(
-                  width: 1,
-                  height: 48,
-                  color: const Color(0xFFDDE4E6),
-                ),
-                _bottomAction(
-                  icon: Icons.visibility_outlined,
-                  label: tr('preview'),
-                  onTap: _busy ? null : _previewPdf,
-                ),
-                Container(
-                  width: 1,
-                  height: 48,
-                  color: const Color(0xFFDDE4E6),
-                ),
-                _bottomAction(
-                  icon: Icons.outbox_outlined,
-                  label: tr('send'),
-                  onTap: _busy ? null : _showSendMenu,
-                ),
-              ],
-            ),
+              if (widget.sharedBottomNavigationBar != null)
+                widget.sharedBottomNavigationBar!,
+            ],
           ),
-            ),
-            if (widget.sharedBottomNavigationBar != null)
-              widget.sharedBottomNavigationBar!,
-          ],
         ),
       ),
     );

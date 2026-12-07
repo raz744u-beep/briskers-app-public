@@ -14,6 +14,7 @@ import '../../services/year_end_report.dart';
 import '../../services/year_end_report_pdf.dart';
 import '../../widgets/briskers_dialog.dart';
 import '../payroll/approved_tasks_ui.dart';
+import 'owner_report_panel.dart';
 import 'year_end_1099_screen.dart';
 
 class YearEndReportScreen extends StatefulWidget {
@@ -63,6 +64,8 @@ class _YearEndReportScreenState extends State<YearEndReportScreen> {
   late Future<_SavedYearEndReport> _report;
   bool _sharing = false, _saving = false;
   bool get _busy => _sharing || _saving;
+  Color get _reportAccent =>
+      BriskersPageAccent.of(context) ?? BriskersColors.reports;
   static final _date = DateFormat.yMMMd('en_US');
   static final _currency = NumberFormat.simpleCurrency(locale: 'en_US');
 
@@ -108,14 +111,23 @@ class _YearEndReportScreenState extends State<YearEndReportScreen> {
       context: context,
       builder: (context) => BriskersDialog(
         title: 'Report year',
+        icon: Icons.calendar_month_outlined,
         content: SizedBox(
           width: 300,
           height: 260,
-          child: YearPicker(
-            firstDate: DateTime(1900),
-            lastDate: DateTime(DateTime.now().year, 12, 31),
-            selectedDate: DateTime(_year),
-            onChanged: (date) => Navigator.pop(context, date.year),
+          child: Theme(
+            data: Theme.of(context).copyWith(
+              colorScheme: Theme.of(context).colorScheme.copyWith(
+                primary: _reportAccent,
+                onPrimary: Colors.white,
+              ),
+            ),
+            child: YearPicker(
+              firstDate: DateTime(1900),
+              lastDate: DateTime(DateTime.now().year, 12, 31),
+              selectedDate: DateTime(_year),
+              onChanged: (date) => Navigator.pop(context, date.year),
+            ),
           ),
         ),
         actions: [
@@ -149,6 +161,7 @@ class _YearEndReportScreenState extends State<YearEndReportScreen> {
       context: context,
       builder: (context) => BriskersDialog(
         title: 'Choose people',
+        icon: Icons.people_outline,
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -186,7 +199,7 @@ class _YearEndReportScreenState extends State<YearEndReportScreen> {
           ),
           FilledButton(
             style: FilledButton.styleFrom(
-              backgroundColor: BriskersColors.tabGray,
+              backgroundColor: BriskersColors.tabGreen,
             ),
             onPressed: () => Navigator.pop(context, {
               for (final entry in choices.entries)
@@ -319,45 +332,105 @@ class _YearEndReportScreenState extends State<YearEndReportScreen> {
     }
   }
 
-  Widget _section(String title, List<Widget> children) => Card(
-    margin: const EdgeInsets.only(bottom: 12),
+  Widget _section(
+    String title,
+    IconData icon,
+    Color accent,
+    List<Widget> children,
+  ) => OwnerReportPanel(
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            CircleAvatar(
+              radius: 17,
+              backgroundColor: accent.withValues(alpha: .12),
+              child: Icon(icon, color: accent, size: 20),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                title,
+                style: const TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w800,
+                  color: BriskersColors.text,
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        ...children,
+      ],
+    ),
+  );
+
+  Widget _amountRow(
+    String title,
+    String subtitle,
+    int? cents, {
+    Color? accent,
+    bool alternate = false,
+  }) => DecoratedBox(
+    decoration: BoxDecoration(
+      color:
+          accent?.withValues(alpha: .09) ??
+          (alternate ? taskCanvas : BriskersColors.surface),
+      borderRadius: BorderRadius.circular(8),
+    ),
     child: Padding(
-      padding: const EdgeInsets.all(12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 9),
+      child: Row(
         children: [
-          Text(
-            title,
-            style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+          Expanded(
+            flex: 3,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w700,
+                    color: BriskersColors.text,
+                  ),
+                ),
+                if (subtitle.isNotEmpty)
+                  Text(
+                    subtitle,
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: BriskersColors.secondaryText,
+                    ),
+                  ),
+              ],
+            ),
           ),
-          ...children,
+          const SizedBox(width: 8),
+          Flexible(
+            flex: 2,
+            child: Align(
+              alignment: Alignment.centerRight,
+              child: Text(
+                _money(cents),
+                textAlign: TextAlign.end,
+                style: TextStyle(
+                  fontWeight: FontWeight.w800,
+                  color: accent == null
+                      ? BriskersColors.text
+                      : BriskersColors.destructive,
+                ),
+              ),
+            ),
+          ),
         ],
       ),
     ),
   );
 
-  Widget _amountRow(String title, String subtitle, int? cents) => Padding(
-    padding: const EdgeInsets.symmetric(vertical: 8),
-    child: Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(title, style: const TextStyle(fontWeight: FontWeight.w600)),
-              Text(subtitle),
-            ],
-          ),
-        ),
-        const SizedBox(width: 12),
-        Text(
-          _money(cents),
-          style: const TextStyle(fontWeight: FontWeight.bold),
-        ),
-      ],
-    ),
-  );
+  String _count(int count, String noun) =>
+      '$count $noun${count == 1 ? '' : 's'}';
 
   @override
   Widget build(BuildContext context) {
@@ -369,6 +442,8 @@ class _YearEndReportScreenState extends State<YearEndReportScreen> {
     return Scaffold(
       appBar: ApprovedTasksHeader(
         title: 'Year-End Reports',
+        titleFontSize: 20,
+        titleMaxLines: 2,
         actions: [
           IconButton(
             tooltip: 'Refresh year-end report',
@@ -388,13 +463,32 @@ class _YearEndReportScreenState extends State<YearEndReportScreen> {
           return ListView(
             padding: const EdgeInsets.all(12),
             children: [
-              OutlinedButton.icon(
-                onPressed: _busy ? null : _pickYear,
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: BriskersColors.tabGray,
+              OwnerReportPanel(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    OutlinedButton.icon(
+                      onPressed: _busy ? null : _pickYear,
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: _reportAccent,
+                        side: BorderSide(color: _reportAccent),
+                      ),
+                      icon: const Icon(Icons.calendar_month_outlined),
+                      label: Text('Report year · $_year'),
+                    ),
+                    if (data != null) ...[
+                      const SizedBox(height: 4),
+                      Text(
+                        '${_date.format(data.report.period.start)} – ${_date.format(data.report.period.end)}'
+                        '${data.report.isYearToDate ? ' · Year to date' : ''}',
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                          color: BriskersColors.secondaryText,
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
-                icon: const Icon(Icons.calendar_month_outlined),
-                label: Text('Report year · $_year'),
               ),
               if (data == null)
                 Padding(
@@ -417,16 +511,12 @@ class _YearEndReportScreenState extends State<YearEndReportScreen> {
   List<Widget> _reportContent(_SavedYearEndReport data) {
     final report = data.report;
     return [
-      Text(
-        '${_date.format(report.period.start)} – ${_date.format(report.period.end)}'
-        '${report.isYearToDate ? ' · Year to date' : ''}',
-        textAlign: TextAlign.center,
-      ),
       Padding(
-        padding: const EdgeInsets.symmetric(vertical: 12),
+        padding: const EdgeInsets.only(bottom: 14),
         child: FilledButton.icon(
           style: FilledButton.styleFrom(
-            backgroundColor: BriskersColors.tabGray,
+            backgroundColor: _reportAccent,
+            foregroundColor: Colors.white,
           ),
           onPressed: _busy ? null : () => _share(data),
           icon: const Icon(Icons.picture_as_pdf_outlined),
@@ -434,65 +524,85 @@ class _YearEndReportScreenState extends State<YearEndReportScreen> {
         ),
       ),
       if (report.issues.isNotEmpty)
-        _section('Records to review', [
+        _section('Records to review', Icons.fact_check_outlined, taskAmber, [
           for (final issue in report.issues)
             Padding(padding: const EdgeInsets.only(top: 8), child: Text(issue)),
         ]),
-      _section('Yearly payments', [
-        OutlinedButton.icon(
-          style: OutlinedButton.styleFrom(
-            foregroundColor: BriskersColors.tabGray,
-          ),
-          onPressed: _busy || report.people.isEmpty
-              ? null
-              : () => _choosePeople(data),
-          label: const Text('Choose people'),
-          icon: const Icon(Icons.people_outline),
-        ),
-        if (report.year == YearEnd1099Pdf.year &&
-            report.selectedPeople(data.selections).any((row) => row.worksheet))
-          FilledButton.icon(
-            style: FilledButton.styleFrom(
-              backgroundColor: BriskersColors.tabGray,
+      _section(
+        'Yearly payments',
+        Icons.payments_outlined,
+        BriskersColors.tabGreen,
+        [
+          OutlinedButton.icon(
+            style: OutlinedButton.styleFrom(
+              foregroundColor: BriskersColors.tabGreen,
+              side: const BorderSide(color: BriskersColors.tabGreen),
             ),
-            onPressed: _busy ? null : () => _open1099(data),
-            icon: const Icon(Icons.print_outlined),
-            label: const Text('Prepare and print 1099 forms'),
+            onPressed: _busy || report.people.isEmpty
+                ? null
+                : () => _choosePeople(data),
+            label: const Text('Choose people'),
+            icon: const Icon(Icons.people_outline),
           ),
-        if (report.people.isEmpty)
-          const Text('No saved employees are available.')
-        else if (report.selectedPeople(data.selections).isEmpty)
-          const Text(
-            'Choose whose payment totals and 1099-NEC worksheets to include.',
-          ),
-        for (final row in report.selectedPeople(data.selections)) ...[
+          if (report.year == YearEnd1099Pdf.year &&
+              report
+                  .selectedPeople(data.selections)
+                  .any((row) => row.worksheet))
+            FilledButton.icon(
+              style: FilledButton.styleFrom(
+                backgroundColor: BriskersColors.tabGray,
+              ),
+              onPressed: _busy ? null : () => _open1099(data),
+              icon: const Icon(Icons.print_outlined),
+              label: const Text('Prepare and print 1099 forms'),
+            ),
+          if (report.people.isEmpty)
+            const Text('No saved employees are available.')
+          else if (report.selectedPeople(data.selections).isEmpty)
+            const Padding(
+              padding: EdgeInsets.only(top: 4),
+              child: Text(
+                'Choose whose payment totals and 1099-NEC worksheets to include.',
+                style: TextStyle(color: BriskersColors.secondaryText),
+              ),
+            ),
+          for (final row in report.selectedPeople(data.selections)) ...[
+            _amountRow(
+              row.pay.name,
+              row.worksheet
+                  ? '${_count(row.pay.payments.length, 'payment')} · 1099-NEC worksheet'
+                  : _count(row.pay.payments.length, 'payment'),
+              row.pay.paidCents,
+            ),
+            for (final issue in row.pay.issues(worksheet: row.worksheet))
+              Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: Text(issue),
+              ),
+          ],
+        ],
+      ),
+      _section(
+        'Expense categories',
+        Icons.receipt_long_outlined,
+        BriskersColors.expenses,
+        [
           _amountRow(
-            row.pay.name,
-            row.worksheet
-                ? '${row.pay.payments.length} payments · 1099-NEC worksheet'
-                : '${row.pay.payments.length} payments',
-            row.pay.paidCents,
+            'Total recorded expenses',
+            'Transaction detail in PDF',
+            report.recordedExpenseCents,
+            accent: BriskersColors.expenses,
           ),
-          for (final issue in row.pay.issues(worksheet: row.worksheet))
-            Padding(
-              padding: const EdgeInsets.only(bottom: 6),
-              child: Text(issue),
+          const SizedBox(height: 8),
+          for (final (index, category) in report.expenseCategories.indexed)
+            _amountRow(
+              category.name,
+              _count(category.rows.length, 'transaction'),
+              category.recordedCents,
+              alternate: index.isOdd,
             ),
         ],
-      ]),
-      _section('Expense categories', [
-        for (final category in report.expenseCategories)
-          _amountRow(
-            category.name,
-            '${category.rows.length} transactions',
-            category.recordedCents,
-          ),
-        _amountRow(
-          'Total recorded expenses',
-          'Transaction detail in PDF',
-          report.recordedExpenseCents,
-        ),
-      ]),
+      ),
     ];
   }
 }
