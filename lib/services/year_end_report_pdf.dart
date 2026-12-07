@@ -4,6 +4,7 @@ import 'package:intl/intl.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 
+import 'year_end_1099_pdf.dart';
 import 'year_end_report.dart';
 
 class YearEndReportPdf {
@@ -19,8 +20,10 @@ class YearEndReportPdf {
 
   static Future<Uint8List> build(
     YearEndReport report,
-    Map<String, bool> selections,
-  ) async {
+    Map<String, bool> selections, {
+    NecTaxParty? payer,
+    List<NecRecipientForm> forms = const [],
+  }) async {
     final people = report.selectedPeople(selections).toList();
     final pdf = pw.Document(title: 'Briskers ${report.year} Year-End Report');
     final end = _date.format(report.period.end);
@@ -50,6 +53,10 @@ class YearEndReportPdf {
     addPages([
       _heading('Year-End Report'),
       pw.Text('Based on transactions saved on this device.'),
+      if (forms.isNotEmpty)
+        pw.Text(
+          'Confidential accountant package. Includes taxpayer IDs in the attached recipient forms.',
+        ),
       if (report.issues.isNotEmpty) ...[
         _heading('Records to review'),
         for (final issue in report.issues)
@@ -158,6 +165,12 @@ class YearEndReportPdf {
           numeric: {4},
         ),
     ]);
+    if (forms.isNotEmpty) {
+      if (report.year != YearEnd1099Pdf.year || payer == null) {
+        throw ArgumentError('A supported form year and payer are required.');
+      }
+      await YearEnd1099Pdf.addForms(pdf, payer, forms, recipientCopies: false);
+    }
     return pdf.save();
   }
 

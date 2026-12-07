@@ -4,12 +4,17 @@ import 'package:printing/printing.dart';
 
 import '../../core/briskers_colors.dart';
 import '../../core/owner_report_models.dart';
+import '../../services/device_owner_authorization.dart';
 import '../../services/local_owner_reports.dart';
 import '../../services/owner_report_preferences.dart';
+import '../../services/secure_employee_details_cache.dart';
+import '../../services/year_end_1099_drafts.dart';
+import '../../services/year_end_1099_pdf.dart';
 import '../../services/year_end_report.dart';
 import '../../services/year_end_report_pdf.dart';
 import '../../widgets/briskers_dialog.dart';
 import '../payroll/approved_tasks_ui.dart';
+import 'year_end_1099_screen.dart';
 
 class YearEndReportScreen extends StatefulWidget {
   const YearEndReportScreen({
@@ -67,7 +72,8 @@ class _YearEndReportScreenState extends State<YearEndReportScreen> {
   @override
   void initState() {
     super.initState();
-    _year = DateTime.now().year;
+    final today = DateTime.now();
+    _year = today.month == DateTime.january ? today.year - 1 : today.year;
     if (widget.isOwner) _report = _load();
   }
 
@@ -245,6 +251,74 @@ class _YearEndReportScreenState extends State<YearEndReportScreen> {
     }
   }
 
+  Future<void> _open1099(_SavedYearEndReport data) async {
+    final source = _report;
+    final business = widget.businessId;
+    final owner = DeviceOwnerAuthorization.instance;
+    setState(() => _saving = true);
+    try {
+      final grant = await owner.authority.authorizeSession(business);
+      void assertAuthorized() {
+        if (!mounted ||
+            !widget.isOwner ||
+            widget.businessId != business ||
+            source != _report) {
+          throw StateError('Open the year-end report again.');
+        }
+        grant.assertValid(business, owner.currentIdentity()?.actorId ?? '');
+      }
+
+      assertAuthorized();
+      final draftStore = YearEnd1099Drafts(
+        businessId: business,
+        actorId: grant.actorId,
+        year: data.report.year,
+        assertAuthorized: assertAuthorized,
+      );
+      final initialDrafts = await draftStore.load([
+        for (final row in data.report.selectedPeople(data.selections))
+          if (row.worksheet) row.pay.employee.id,
+      ]);
+      if (!mounted) return;
+      assertAuthorized();
+      await Navigator.of(context).push<void>(
+        MaterialPageRoute(
+          builder: (_) => YearEnd1099Screen(
+            report: data.report,
+            selections: data.selections,
+            assertAuthorized: assertAuthorized,
+            draftStore: draftStore,
+            initialDrafts: initialDrafts,
+            loadRecipientTin: (id) async {
+              assertAuthorized();
+              final ssn = await const SecureEmployeeDetailsCache().readSsn(
+                business,
+                id,
+                grant,
+              );
+              assertAuthorized();
+              return ssn == null
+                  ? null
+                  : '${ssn.substring(0, 3)}-${ssn.substring(3, 5)}-${ssn.substring(5)}';
+            },
+          ),
+        ),
+      );
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Open the saved Owner account to prepare 1099 forms.',
+            ),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
   Widget _section(String title, List<Widget> children) => Card(
     margin: const EdgeInsets.only(bottom: 12),
     child: Padding(
@@ -375,6 +449,16 @@ class _YearEndReportScreenState extends State<YearEndReportScreen> {
           label: const Text('Choose people'),
           icon: const Icon(Icons.people_outline),
         ),
+        if (report.year == YearEnd1099Pdf.year &&
+            report.selectedPeople(data.selections).any((row) => row.worksheet))
+          FilledButton.icon(
+            style: FilledButton.styleFrom(
+              backgroundColor: BriskersColors.tabGray,
+            ),
+            onPressed: _busy ? null : () => _open1099(data),
+            icon: const Icon(Icons.print_outlined),
+            label: const Text('Prepare and print 1099 forms'),
+          ),
         if (report.people.isEmpty)
           const Text('No saved employees are available.')
         else if (report.selectedPeople(data.selections).isEmpty)

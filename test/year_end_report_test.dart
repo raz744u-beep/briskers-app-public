@@ -267,7 +267,11 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('${years.first - 1}'));
     await tester.pumpAndSettle();
-    expect(years, [DateTime.now().year, DateTime.now().year - 1]);
+    final today = DateTime.now();
+    final defaultYear = today.month == DateTime.january
+        ? today.year - 1
+        : today.year;
+    expect(years, [defaultYear, defaultYear - 1]);
     expect(find.textContaining('Year to date'), findsNothing);
     expect(tester.takeException(), isNull);
   });
