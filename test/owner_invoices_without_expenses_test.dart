@@ -18,6 +18,7 @@ void main() {
     tester,
   ) async {
     final (db, cache) = await _offlineShop(tester);
+    await tester.binding.setSurfaceSize(const Size(360, 800));
     await tester.runAsync(() async {
       await _saveInvoice(db, 'review', 'J-10', '1010', 'Review customer');
       await _saveInvoice(
@@ -108,6 +109,7 @@ void main() {
     await tester.tap(entry);
     final review = find.text('Review customer');
     await _waitFor(tester, review);
+    await tester.pumpAndSettle();
     final invoiceNumber = find.text('#1010');
     expect(invoiceNumber, findsOneWidget);
     expect(find.text('Battery'), findsOneWidget);
@@ -118,6 +120,20 @@ void main() {
     expect(find.textContaining('Pending expense customer'), findsNothing);
     expect(find.textContaining('Voided customer'), findsNothing);
     expect(find.textContaining('Linked expense history saved'), findsOneWidget);
+    final invoiceRow = find.byKey(const ValueKey('expense-review-open-review'));
+    final addExpense = find.widgetWithText(FilledButton, 'Add expense');
+    final dismiss = find.widgetWithText(OutlinedButton, 'Dismiss');
+    final header = tester.getRect(invoiceRow);
+    final expenseButton = tester.getRect(addExpense);
+    expect(header.height, greaterThanOrEqualTo(48));
+    expect(expenseButton.top - header.bottom, greaterThanOrEqualTo(10));
+    expect(expenseButton.left, greaterThan(tester.getRect(invoiceNumber).right));
+    final dismissButton = tester.getRect(dismiss);
+    expect(expenseButton.left >= dismissButton.right ||
+        expenseButton.top >= dismissButton.bottom, isTrue);
+    await tester.tapAt(Offset(expenseButton.center.dx, header.bottom + 5));
+    await tester.pump();
+    expect(find.byType(JobDocumentScreen), findsNothing);
     await tester.tap(invoiceNumber);
     await _waitFor(tester, find.byType(JobDocumentScreen));
     expect(tester.widget<JobDocumentScreen>(
@@ -140,7 +156,7 @@ void main() {
     Navigator.of(tester.element(find.byType(JobDocumentScreen))).pop();
     await tester.pumpAndSettle();
     await _waitFor(tester, review);
-    await tester.tap(find.widgetWithText(FilledButton, 'Add expense'));
+    await tester.tap(addExpense);
     await _waitFor(tester, find.byType(JobDocumentScreen));
     final invoice = tester.widget<JobDocumentScreen>(
       find.byType(JobDocumentScreen),

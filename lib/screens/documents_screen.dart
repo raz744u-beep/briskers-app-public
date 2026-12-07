@@ -2416,50 +2416,61 @@ class _DocumentsScreenState extends State<DocumentsScreen>
         ),
         padding: const EdgeInsets.fromLTRB(10, 4, 10, 5),
         child: Column(children: [
-          Row(children: [
-            Flexible(
-              flex: 3,
-              child: Text(
-                customer.isEmpty ? 'Customer' : customer,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+          Semantics(
+            button: true,
+            child: InkWell(
+              key: ValueKey('expense-review-open-$id'),
+              borderRadius: BorderRadius.circular(8),
+              onTap: () => _open(row, initialTab: 'items'),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 48),
+                child: Row(children: [
+                  Text(invoiceLabel, style: const TextStyle(
+                    color: BriskersColors.invoices, fontSize: 16,
+                    fontWeight: FontWeight.w800, decoration: TextDecoration.underline,
+                  )),
+                  const SizedBox(width: 8),
+                  Flexible(
+                    flex: 3,
+                    child: Text(
+                      customer.isEmpty ? 'Customer' : customer,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    flex: 4,
+                    child: Text(
+                      items,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 13, color: BriskersColors.secondaryText),
+                    ),
+                  ),
+                ]),
               ),
             ),
-            TextButton(
-              onPressed: () => _open(row, initialTab: 'items'),
-              child: Text(invoiceLabel, style: const TextStyle(
-                color: BriskersColors.invoices, fontSize: 16,
-                fontWeight: FontWeight.w800, decoration: TextDecoration.underline,
-              )),
-            ),
-            Expanded(
-              flex: 4,
-              child: Text(
-                items,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 13, color: BriskersColors.secondaryText),
-              ),
-            ),
-          ]),
+          ),
           const Divider(height: 1),
-          const SizedBox(height: 4),
+          const SizedBox(height: 10),
           Align(
             alignment: AlignmentDirectional.centerEnd,
             child: Wrap(
               spacing: 8,
+              runSpacing: 8,
               children: [
+                OutlinedButton(
+                  onPressed: () => _dismissExpenseReview(id),
+                  child: const Text('Dismiss'),
+                ),
                 if (widget.canManageExpenses)
                   FilledButton(
                     style: FilledButton.styleFrom(backgroundColor: BriskersColors.destructive),
                     onPressed: () => _open(row, initialTab: 'expenses'),
                     child: const Text('Add expense'),
                   ),
-                OutlinedButton(
-                  onPressed: () => _dismissExpenseReview(id),
-                  child: const Text('Dismiss'),
-                ),
               ],
             ),
           ),
