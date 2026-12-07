@@ -30,14 +30,28 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Create Full Backup'), findsOneWidget);
     expect(find.text('Create Incremental Backup'), findsOneWidget);
-    expect(find.text('Automatic daily backup'), findsOneWidget);
-    final footer = find.textContaining('Copy the entire Briskers_Backup folder');
+    expect(find.text('Daily incremental backup'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('Weekly full backup'), 120);
+    expect(
+      tester
+          .widget<SwitchListTile>(
+            find.widgetWithText(SwitchListTile, 'Weekly full backup'),
+          )
+          .value,
+      isFalse,
+    );
+    final footer = find.textContaining(
+      'Copy the entire Briskers_Backup folder',
+    );
     await tester.scrollUntilVisible(footer, 150);
     final scroll = tester.state<ScrollableState>(find.byType(Scrollable));
     scroll.position.jumpTo(scroll.position.maxScrollExtent);
     await tester.pumpAndSettle();
     final restore = find.text('Check & Restore Backup');
-    expect(tester.getRect(restore).bottom, lessThan(tester.getRect(footer).top));
+    expect(
+      tester.getRect(restore).bottom,
+      lessThan(tester.getRect(footer).top),
+    );
     expect(tester.getRect(footer).bottom, lessThanOrEqualTo(740 - 48 - 16));
     expect(tester.takeException(), isNull);
   });

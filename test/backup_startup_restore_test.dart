@@ -918,6 +918,85 @@ void main() {
     },
   );
 
+  test('daily automation stays incremental when no backup exists', () async {
+    LocalBackupService.debugOwnerAuthorization = (_) async {};
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(
+      LocalBackupService.rootKey,
+      'content://selected-folder',
+    );
+    await prefs.setString(LocalBackupService.businessKey, 'shop');
+    await prefs.setBool(LocalBackupService.automaticKey, true);
+    final calls = <String>[];
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(LocalBackupService.channel, (call) async {
+          calls.add(call.method);
+          return null;
+        });
+    await LocalBackupService.runScheduledBackups(DateTime.now());
+    expect(calls, ['incrementalIndex']);
+    expect(prefs.getString(LocalBackupService.statusKey), isNull);
+    expect(
+      LocalBackupService.progress.value,
+      contains('existing Briskers backup'),
+    );
+  });
+
+  test('weekly full and daily incremental use independent schedules', () async {
+    LocalBackupService.debugOwnerAuthorization = (_) async {};
+    final prefs = await SharedPreferences.getInstance();
+    const folder = 'content://selected-folder';
+    final now = DateTime.now();
+    await prefs.setString(LocalBackupService.rootKey, folder);
+    await prefs.setString(LocalBackupService.businessKey, 'shop');
+    await prefs.setString(
+      LocalBackupService.statusKey,
+      jsonEncode({
+        'destination': folder,
+        'created_at': now.subtract(const Duration(days: 2)).toIso8601String(),
+        'incremental': false,
+      }),
+    );
+    final exportedFormats = <int>[];
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(LocalBackupService.channel, (call) async {
+          if (call.method == 'incrementalIndex') {
+            return {'index': <String, String>{}, 'canCompareRecords': false};
+          }
+          expect(call.method, 'exportFolder');
+          final args = call.arguments as Map;
+          final manifest =
+              jsonDecode(
+                    await File(
+                      '${args['source']}/${BackupArchive.manifestName}',
+                    ).readAsString(),
+                  )
+                  as Map;
+          exportedFormats.add(manifest['format'] as int);
+          return 'content://finished-backup';
+        });
+    await LocalBackupService.runScheduledBackups(now);
+    expect(exportedFormats, isEmpty);
+
+    await prefs.setBool(LocalBackupService.automaticKey, true);
+    await LocalBackupService.runScheduledBackups(now);
+    expect(exportedFormats, [2]);
+    await prefs.setBool(LocalBackupService.weeklyFullKey, true);
+    await LocalBackupService.runScheduledBackups(
+      now.add(const Duration(days: 4)),
+    );
+    expect(exportedFormats, [2, 2]);
+    await LocalBackupService.runScheduledBackups(
+      now.add(const Duration(days: 5, minutes: 1)),
+    );
+    expect(exportedFormats, [2, 2, 1]);
+    await prefs.setBool(LocalBackupService.automaticKey, false);
+    await LocalBackupService.runScheduledBackups(
+      now.add(const Duration(days: 8)),
+    );
+    expect(exportedFormats, [2, 2, 1, 1]);
+  });
+
   test('restore selection creates a staging folder and verifies an isolated restore', () async {
     LocalBackupService.debugOwnerAuthorization = (_) async {};
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger

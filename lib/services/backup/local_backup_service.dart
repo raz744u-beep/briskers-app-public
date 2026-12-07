@@ -49,11 +49,16 @@ class LocalBackupService {
   }
 
   static bool _busy = false;
+  static bool _checkingSchedule = false;
   static const rootKey = 'briskers_backup_tree_v1';
   static const statusKey = 'briskers_backup_status_v1';
   static const _expenseIqImportStatus =
       'briskers_backup_expenseiq_import_status_v1';
   static const automaticKey = 'briskers_backup_automatic_v1';
+  static const weeklyFullKey = 'briskers_backup_weekly_full_v1';
+  static const businessKey = 'briskers_backup_business_v1';
+  static String _lastFullKey(String business, String destination) =>
+      'briskers_backup_full_at_v1:$business:$destination';
   static const restoreRequest = 'briskers_backup_restore_request_v1';
   static Future<File> _restoreRequestFile() async => File(
     '${(await getApplicationSupportDirectory()).path}/backup-restore-request.json',
@@ -144,7 +149,6 @@ class LocalBackupService {
   static Future<Map<String, dynamic>> create(
     String businessId, {
     bool incremental = false,
-    bool allowInitialFull = false,
   }) async {
     await authorize(businessId);
     if (_busy) throw StateError('A backup or restore is already running');
@@ -171,7 +175,7 @@ class LocalBackupService {
             'previousDatabase': previousPath,
           },
         );
-        if (baseline == null && !allowInitialFull) {
+        if (baseline == null) {
           throw StateError(
             'Choose the folder containing your existing Briskers backup.',
           );
@@ -244,6 +248,7 @@ class LocalBackupService {
       }
       final status = <String, dynamic>{
         'created_at': manifest['created_at'],
+        'business_id': businessId,
         'complete': manifest['complete'],
         'warnings': manifest['warnings'],
         'folder': exported,
@@ -252,6 +257,21 @@ class LocalBackupService {
         'incremental': plan != null,
         'destination': tree,
       };
+      final fullKey = _lastFullKey(businessId, tree);
+      if (plan == null) {
+        await prefs.setString(fullKey, manifest['created_at'] as String);
+      } else if (!prefs.containsKey(fullKey)) {
+        final previous = prefs.getString(statusKey);
+        final lastFull = _previousBackupTime(
+          previous,
+          tree,
+          businessId,
+          fullOnly: true,
+        );
+        if (lastFull != null) {
+          await prefs.setString(fullKey, lastFull.toIso8601String());
+        }
+      }
       await prefs.setString(statusKey, jsonEncode(status));
       backupsSaved.value++;
       final update = transferProgress.value;
@@ -802,29 +822,73 @@ class LocalBackupService {
   }
 
   static Future<void> automaticIfDue() async {
-    if (_busy || !Platform.isAndroid) return;
+    if (Platform.isAndroid) await runScheduledBackups(DateTime.now());
+  }
+
+  static DateTime? _previousBackupTime(
+    String? saved,
+    String tree,
+    String business, {
+    bool fullOnly = false,
+  }) {
+    if (saved == null) return null;
+    try {
+      final status = jsonDecode(saved);
+      if (status is! Map ||
+          (status['destination'] != null && status['destination'] != tree) ||
+          (status['business_id'] != null &&
+              status['business_id'] != business) ||
+          (fullOnly && status['incremental'] != false)) {
+        return null;
+      }
+      return DateTime.tryParse(status['created_at']?.toString() ?? '');
+    } on FormatException {
+      return null;
+    }
+  }
+
+  @visibleForTesting
+  static Future<void> runScheduledBackups(DateTime now) async {
+    if (_busy || _checkingSchedule) return;
+    _checkingSchedule = true;
+    String? weeklyFailure;
     try {
       final prefs = await SharedPreferences.getInstance();
-      if (prefs.getBool(automaticKey) != true ||
-          prefs.getString(rootKey) == null) {
-        return;
-      }
+      final daily = prefs.getBool(automaticKey) == true;
+      final weekly = prefs.getBool(weeklyFullKey) == true;
+      final tree = prefs.getString(rootKey);
+      final business = prefs.getString(businessKey);
+      if ((!daily && !weekly) || tree == null || business == null) return;
       final raw = prefs.getString(statusKey);
-      if (raw != null) {
-        final status = jsonDecode(raw) as Map;
-        final time = DateTime.tryParse(status['created_at'] as String? ?? '');
-        if (time != null &&
-            (status['destination'] == null ||
-                status['destination'] == prefs.getString(rootKey)) &&
-            DateTime.now().toUtc().difference(time) < const Duration(days: 1)) {
+      final lastBackup = _previousBackupTime(raw, tree, business);
+      final lastFull =
+          DateTime.tryParse(
+            prefs.getString(_lastFullKey(business, tree)) ?? '',
+          ) ??
+          _previousBackupTime(raw, tree, business, fullOnly: true);
+      if (weekly &&
+          (lastFull == null ||
+              now.difference(lastFull) >= const Duration(days: 7))) {
+        try {
+          await create(business);
           return;
+        } catch (error) {
+          weeklyFailure = 'Weekly full backup failed. ${failureMessage(error)}';
         }
       }
-      final business = prefs.getString('briskers_backup_business_v1');
-      if (business == null) return;
-      await create(business, incremental: true, allowInitialFull: raw == null);
+      if (daily &&
+          (lastBackup == null ||
+              now.difference(lastBackup) >= const Duration(days: 1))) {
+        await create(business, incremental: true);
+      }
+      if (weeklyFailure != null) progress.value = weeklyFailure;
     } catch (error) {
-      progress.value = 'Automatic backup failed. ${failureMessage(error)}';
+      progress.value = [
+        ?weeklyFailure,
+        'Automatic backup failed. ${failureMessage(error)}',
+      ].join('\n');
+    } finally {
+      _checkingSchedule = false;
     }
   }
 }

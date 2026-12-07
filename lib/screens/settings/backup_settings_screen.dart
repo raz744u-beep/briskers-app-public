@@ -20,7 +20,7 @@ class BackupSettingsScreen extends StatefulWidget {
 class _BackupSettingsScreenState extends State<BackupSettingsScreen> {
   String? _folder;
   Map<String, dynamic>? _status;
-  bool _automatic = false, _busy = false;
+  bool _automatic = false, _weeklyFull = false, _busy = false;
   String? _message;
 
   @override
@@ -58,6 +58,7 @@ class _BackupSettingsScreenState extends State<BackupSettingsScreen> {
       final raw = prefs.getString(LocalBackupService.statusKey);
       _status = raw == null ? null : jsonDecode(raw) as Map<String, dynamic>;
       _automatic = prefs.getBool(LocalBackupService.automaticKey) ?? false;
+      _weeklyFull = prefs.getBool(LocalBackupService.weeklyFullKey) ?? false;
     });
   }
 
@@ -87,8 +88,15 @@ class _BackupSettingsScreenState extends State<BackupSettingsScreen> {
     if (folder == null) return;
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(LocalBackupService.rootKey, folder);
-    await prefs.setString('briskers_backup_business_v1', widget.businessId);
+    await prefs.setString(LocalBackupService.businessKey, widget.businessId);
   }
+
+  Future<void> _setBackupSchedule(String key, bool enabled) => _run(() async {
+    await LocalBackupService.authorize(widget.businessId);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(LocalBackupService.businessKey, widget.businessId);
+    await prefs.setBool(key, enabled);
+  });
 
   Future<void> _restore() async {
     final source = await LocalBackupService.inspect(widget.businessId);
@@ -160,7 +168,10 @@ class _BackupSettingsScreenState extends State<BackupSettingsScreen> {
     appBar: AppBar(title: const Text('Backup & Restore')),
     body: ListView(
       padding: EdgeInsets.fromLTRB(
-        16, 16, 16, 16 + MediaQuery.paddingOf(context).bottom,
+        16,
+        16,
+        16,
+        16 + MediaQuery.paddingOf(context).bottom,
       ),
       children: [
         const Text(
@@ -263,22 +274,27 @@ class _BackupSettingsScreenState extends State<BackupSettingsScreen> {
           ),
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
-          title: const Text('Automatic daily backup'),
+          title: const Text('Daily incremental backup'),
           subtitle: const Text(
-            'Saves changes while Briskers is open. The first run makes a full backup if needed. Keep all dated folders together.',
+            'Runs while Briskers is open and requires an existing backup in the selected folder.',
           ),
           value: _automatic,
           onChanged: _busy || _folder == null
               ? null
-              : (value) => _run(() async {
-                  await LocalBackupService.authorize(widget.businessId);
-                  final prefs = await SharedPreferences.getInstance();
-                  await prefs.setBool(LocalBackupService.automaticKey, value);
-                  await prefs.setString(
-                    'briskers_backup_business_v1',
-                    widget.businessId,
-                  );
-                }),
+              : (value) =>
+                    _setBackupSchedule(LocalBackupService.automaticKey, value),
+        ),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Weekly full backup'),
+          subtitle: const Text(
+            'Saves a full copy while Briskers is open when a full backup is due.',
+          ),
+          value: _weeklyFull,
+          onChanged: _busy || _folder == null
+              ? null
+              : (value) =>
+                    _setBackupSchedule(LocalBackupService.weeklyFullKey, value),
         ),
         const Divider(),
         const Text(
