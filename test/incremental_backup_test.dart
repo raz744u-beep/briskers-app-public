@@ -15,8 +15,12 @@ void main() {
   ) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(360, 740);
+    tester.view.padding = const FakeViewPadding(bottom: 48);
+    tester.view.viewPadding = const FakeViewPadding(bottom: 48);
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPadding);
+    addTearDown(tester.view.resetViewPadding);
     SharedPreferences.setMockInitialValues({
       'briskers_backup_tree_v1': 'content://device/tree/saved-backups',
     });
@@ -27,6 +31,14 @@ void main() {
     expect(find.text('Create Full Backup'), findsOneWidget);
     expect(find.text('Create Incremental Backup'), findsOneWidget);
     expect(find.text('Automatic daily backup'), findsOneWidget);
+    final footer = find.textContaining('Copy the entire Briskers_Backup folder');
+    await tester.scrollUntilVisible(footer, 150);
+    final scroll = tester.state<ScrollableState>(find.byType(Scrollable));
+    scroll.position.jumpTo(scroll.position.maxScrollExtent);
+    await tester.pumpAndSettle();
+    final restore = find.text('Check & Restore Backup');
+    expect(tester.getRect(restore).bottom, lessThan(tester.getRect(footer).top));
+    expect(tester.getRect(footer).bottom, lessThanOrEqualTo(740 - 48 - 16));
     expect(tester.takeException(), isNull);
   });
 

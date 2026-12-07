@@ -159,7 +159,9 @@ class _BackupSettingsScreenState extends State<BackupSettingsScreen> {
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: const Text('Backup & Restore')),
     body: ListView(
-      padding: const EdgeInsets.all(16),
+      padding: EdgeInsets.fromLTRB(
+        16, 16, 16, 16 + MediaQuery.paddingOf(context).bottom,
+      ),
       children: [
         const Text(
           'Keep a complete copy of the records and files stored on this device. Choose a folder in Internal storage for offline backups.',
