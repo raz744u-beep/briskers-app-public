@@ -1,6 +1,8 @@
 import 'dart:convert';
 
+import 'package:briskers_app/core/briskers_colors.dart';
 import 'package:briskers_app/core/owner_report_models.dart';
+import 'package:briskers_app/screens/reports/owner_report_panel.dart';
 import 'package:briskers_app/local/briskers_local_database.dart'
     show BriskersLocalDatabase;
 import 'package:briskers_app/screens/reports/year_end_report_screen.dart';
@@ -11,8 +13,11 @@ import 'package:briskers_app/services/year_end_report.dart';
 import 'package:briskers_app/services/year_end_report_pdf.dart';
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import 'support/handoff_qa_fonts.dart';
 
 YearEndReport _report(ReportPeriod period) {
   final chris = EmployeeReportRow('contractor-a', 'Sample Contractor A');
@@ -225,6 +230,7 @@ void main() {
   testWidgets('shows the report and year picker at 360px phone width', (
     tester,
   ) async {
+    await tester.runAsync(loadHandoffFonts);
     tester.view.physicalSize = const Size(360, 780);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
@@ -235,6 +241,7 @@ void main() {
 
     await tester.pumpWidget(
       MaterialApp(
+        theme: ThemeData(fontFamily: 'Roboto'),
         home: YearEndReportScreen(
           businessId: 'shop',
           isOwner: true,
@@ -248,8 +255,28 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    final header = tester.renderObject<RenderParagraph>(
+      find.text('Year-End Reports'),
+    );
+    expect(header.didExceedMaxLines, isFalse);
     expect(find.text('Share accountant PDF'), findsOneWidget);
     expect(find.text('Yearly payments'), findsOneWidget);
+    final paymentIcon = tester.widget<Icon>(
+      find.byIcon(Icons.payments_outlined),
+    );
+    expect(paymentIcon.color, BriskersColors.tabGreen);
+    expect(find.byType(OwnerReportPanel), findsAtLeastNWidgets(2));
+    await tester.scrollUntilVisible(
+      find.text('Total recorded expenses'),
+      200,
+      scrollable: find.byType(Scrollable),
+    );
+    final expenseIcon = tester.widget<Icon>(
+      find.byIcon(Icons.receipt_long_outlined),
+    );
+    expect(expenseIcon.color, BriskersColors.expenses);
+    expect(find.text('1 transaction'), findsWidgets);
+    expect(find.text('1 transactions'), findsNothing);
     await tester.ensureVisible(find.text('Choose people'));
     await tester.tap(find.text('Choose people'));
     await tester.pumpAndSettle();
