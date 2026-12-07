@@ -193,10 +193,7 @@ class LocalBackupService {
         }
         await File(previousPath).delete();
       }
-      if (plan != null) {
-        progress.value = 'Preparing changed database blocks';
-        await plan.prepare(payload, manifest);
-      }
+      if (plan != null) await plan.prepare(payload, manifest);
       final details = summarizeBackup(
         manifest,
         baseline: baseline,

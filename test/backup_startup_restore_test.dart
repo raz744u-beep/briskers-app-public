@@ -825,6 +825,12 @@ void main() {
                     )
                     as Map;
             expect(manifest['format'], 2);
+            final database = File('${payload.path}/Database/briskers_local.sqlite');
+            expect(manifest.containsKey('database_parts'), isFalse);
+            expect(
+              await BackupArchive.digest(database),
+              manifest['files']['Database/briskers_local.sqlite']['sha256'],
+            );
             expect(
               manifest['summary']['record_changes']['Customers']['updated'],
               1,

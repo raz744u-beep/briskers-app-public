@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:briskers_app/screens/settings/backup_settings_screen.dart';
 import 'package:briskers_app/services/backup/backup_archive.dart';
+import 'package:briskers_app/services/backup/backup_summary.dart';
 import 'package:briskers_app/services/backup/incremental_backup.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -30,7 +31,7 @@ void main() {
   });
 
   test(
-    'two dated increments keep only new bytes and reconstruct record edits',
+    'each dated increment includes a complete database and reuses photos',
     () async {
       final root = await Directory.systemTemp.createTemp('incremental-backup-');
       addTearDown(() => root.delete(recursive: true));
@@ -52,9 +53,6 @@ void main() {
         try {
           db.execute('CREATE TABLE customers (name TEXT NOT NULL)');
           db.execute('INSERT INTO customers VALUES (?)', [customer]);
-          // Keep a few database blocks stable while updating the first page.
-          db.execute('CREATE TABLE stable_image (image BLOB NOT NULL)');
-          db.execute('INSERT INTO stable_image VALUES (zeroblob(3100000))');
           db.execute('CREATE TABLE deleted_items (name TEXT NOT NULL)');
           if (initial) db.execute("INSERT INTO deleted_items VALUES ('old')");
         } finally {
@@ -99,10 +97,8 @@ void main() {
         final stored = manifest['stored_files'] as Map? ?? {};
         return {
           for (final entry in files.entries)
-            if (entry.key != IncrementalBackup.databasePath ||
-                !manifest.containsKey('database_parts'))
-              '${entry.value['bytes']}:${entry.value['sha256']}':
-                  (stored[entry.key] as String?) ?? '$name/${entry.key}',
+            '${entry.value['bytes']}:${entry.value['sha256']}':
+                (stored[entry.key] as String?) ?? '$name/${entry.key}',
         };
       }
 
@@ -116,6 +112,11 @@ void main() {
         'third',
         'Carol',
         increment: IncrementalBackup(index('second', second)),
+      );
+      final unchanged = await snapshot(
+        'unchanged',
+        'Carol',
+        increment: IncrementalBackup(index('third', third)),
       );
       final secondStorage = second['stored_files'] as Map;
       final thirdStorage = third['stored_files'] as Map;
@@ -140,40 +141,42 @@ void main() {
         await File('${dates['third']!.path}/Photos/new.jpg').exists(),
         isFalse,
       );
-      expect(
-        thirdStorage.keys.where((key) => key.startsWith('DatabasePages/')),
-        isNotEmpty,
-      );
-
-      final reconstructed = File('${root.path}/restored.sqlite');
-      final output = reconstructed.openWrite();
-      for (final part in third['database_parts'] as List) {
-        final location = thirdStorage[part] as String? ?? 'third/$part';
-        final directory = dates[location.split('/').first]!;
-        final original = File(
-          '${directory.path}/${location.substring(location.indexOf('/') + 1)}',
-        );
-        await output.addStream(original.openRead());
-      }
-      await output.close();
-      expect(
-        await BackupArchive.digest(reconstructed),
-        thirdFiles[IncrementalBackup.databasePath]['sha256'],
-      );
-      final restored = sqlite3.open(
-        reconstructed.path,
-        mode: OpenMode.readOnly,
-      );
-      try {
-        BackupArchive.checkDatabase(restored);
+      const databasePath = IncrementalBackup.databasePath;
+      for (final (name, manifest, customer) in [
+        ('second', second, 'Bobby'),
+        ('third', third, 'Carol'),
+        ('unchanged', unchanged, 'Carol'),
+      ]) {
+        final folder = dates[name]!;
+        final database = File('${folder.path}/$databasePath');
+        expect(manifest.containsKey('database_parts'), isFalse);
+        expect(manifest['stored_files'], isNot(contains(databasePath)));
         expect(
-          restored.select('SELECT name FROM customers').single['name'],
-          'Carol',
+          await Directory('${folder.path}/DatabasePages').exists(),
+          isFalse,
         );
-        expect(restored.select('SELECT name FROM deleted_items'), isEmpty);
-      } finally {
-        restored.close();
+        expect(
+          await BackupArchive.digest(database),
+          manifest['files'][databasePath]['sha256'],
+        );
+        final restored = sqlite3.open(database.path, mode: OpenMode.readOnly);
+        try {
+          BackupArchive.checkDatabase(restored);
+          expect(
+            restored.select('SELECT name FROM customers').single['name'],
+            customer,
+          );
+          expect(restored.select('SELECT name FROM deleted_items'), isEmpty);
+        } finally {
+          restored.close();
+        }
       }
+      expect(thirdFiles[databasePath], unchanged['files'][databasePath]);
+      expect(summarizeBackup(unchanged)['written_files'], 1);
+      expect(
+        summarizeBackup(unchanged)['written_bytes'],
+        unchanged['files'][databasePath]['bytes'],
+      );
     },
   );
 }
