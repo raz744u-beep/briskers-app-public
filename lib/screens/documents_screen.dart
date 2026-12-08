@@ -35,7 +35,6 @@ import '../services/local_job_retirement.dart';
 import '../services/local_job_work_date.dart';
 import '../local/local_database_provider.dart';
 import '../services/invoice_expense_reader.dart';
-import '../services/local_catalog_repository.dart';
 import '../services/local_document_repository.dart';
 import '../services/local_document_detail_cache.dart';
 import '../services/local_financial_cache.dart';
@@ -210,7 +209,7 @@ class _DocumentsScreenState extends State<DocumentsScreen>
   List<Map<String, dynamic>> _invoiceStyles = const [];
   String? _selectedStatus;
   int? _invoiceYear;
-  String _expenseReviewDate = '30d';
+  String _expenseReviewDate = SavedMissingExpenseReview.defaultRange;
   DateTime? _invoiceHistoryChecked;
   bool _downloadingInvoices = false;
   Map<String, num> _receiptTotals = const {};
@@ -234,9 +233,7 @@ class _DocumentsScreenState extends State<DocumentsScreen>
   bool _matchesExpenseScope(Map<String, dynamic> row) {
     if (!_withoutExpenses) return true;
     final index = _expenseIndex;
-    return index != null &&
-        !DocumentPresentation(row).isVoid &&
-        !index.documentIds.contains(row['id']) && !index.jobIds.contains(row['job_id']);
+    return index != null && SavedMissingExpenseReview.needsExpense(row, index);
   }
 
   String _invoiceStage(Map<String, dynamic> row) {
@@ -531,7 +528,7 @@ class _DocumentsScreenState extends State<DocumentsScreen>
       _selectedStatus = widget.dockDefaultsToOpen ? 'Open' : null;
       _futureDatedOnly = false;
       _invoiceYear = null;
-      _expenseReviewDate = '30d';
+      _expenseReviewDate = SavedMissingExpenseReview.defaultRange;
       _invoiceHistoryChecked = null;
       _expenseIndex = null;
       _expenseReviewItems = null;
@@ -692,31 +689,17 @@ class _DocumentsScreenState extends State<DocumentsScreen>
     }
   }
 
-  String _expenseReviewDismissKey(String businessId) =>
-      'missing_invoice_expense_dismissed_v1:$businessId';
-
   Future<void> _refreshExpenseReviewItems(int epoch, String businessId) async {
-    if (!mounted || epoch != _loadEpoch || _expenseIndex == null) return;
-    final eligible = _scopeExpenseReviewDates(
-      (_rows ?? const <Map<String, dynamic>>[]).where(_matchesExpenseScope).toList(),
-    );
+    final index = _expenseIndex;
+    if (!mounted || epoch != _loadEpoch || index == null) return;
     try {
-      final prefs = await SharedPreferences.getInstance();
-      final dismissed = (prefs.getStringList(_expenseReviewDismissKey(businessId)) ?? []).toSet();
-      final details = await _localDetailCache.documentPreviews(
-        businessId,
-        eligible.map((row) => row['id']?.toString() ?? '')
-            .where((id) => !dismissed.contains(id)),
-        kind: 'invoice',
+      final review = await SavedMissingExpenseReview(_localDetailCache).load(
+        businessId, _rows ?? const [], index, _expenseReviewDate,
       );
-      final rules = MissingInvoiceExpenseItemRules(
-        await LocalCatalogRepository().items(businessId),
-      );
-      final items = details.map((id, detail) => MapEntry(id, rules.itemsFor(detail)));
       if (!mounted || epoch != _loadEpoch) return;
       setState(() {
-        _expenseReviewItems = items;
-        _expenseReviewDismissed = dismissed;
+        _expenseReviewItems = review.items;
+        _expenseReviewDismissed = review.dismissed;
       });
     } catch (_) {
       if (mounted && epoch == _loadEpoch) {
@@ -734,7 +717,7 @@ class _DocumentsScreenState extends State<DocumentsScreen>
     _dismissingExpenseReview = true;
     try {
       final prefs = await SharedPreferences.getInstance();
-      final key = _expenseReviewDismissKey(businessId);
+      final key = SavedMissingExpenseReview.dismissKey(businessId);
       final ids = {...?prefs.getStringList(key), invoiceId};
       if (!await prefs.setStringList(key, ids.toList())) {
         throw StateError('Could not dismiss this suggestion.');
@@ -977,24 +960,11 @@ class _DocumentsScreenState extends State<DocumentsScreen>
   List<Map<String, dynamic>> _scopeExpenseReviewDates(
     List<Map<String, dynamic>> rows,
   ) {
-    if (!_withoutExpenses || _expenseReviewDate == 'all') return rows;
-    final year = int.tryParse(_expenseReviewDate);
-    if (year != null) {
-      return rows.where((row) => _documentYear(row) == year).toList();
-    }
-    final days = switch (_expenseReviewDate) {
-      '60d' => 60,
-      '90d' => 90,
-      _ => 30,
-    };
+    if (!_withoutExpenses) return rows;
     final today = LocalJobWorkDate.today();
-    final firstDay = DateUtils.addDaysToDate(today, 1 - days);
-    return rows.where((row) {
-      final date = DateTime.tryParse(row['document_date']?.toString() ?? '');
-      if (date == null) return false;
-      final invoiceDay = DateUtils.dateOnly(date);
-      return !invoiceDay.isBefore(firstDay) && !invoiceDay.isAfter(today);
-    }).toList();
+    return rows.where((row) => SavedMissingExpenseReview.inRange(
+      row, _expenseReviewDate, today,
+    )).toList();
   }
 
   Future<void> _downloadInvoices() async {

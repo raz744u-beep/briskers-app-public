@@ -8,6 +8,21 @@ class BriskersColors {
     end: Alignment.centerRight,
     colors: [Color(0xFF31A9D9), Color(0xFF2075BC), Color(0xFF174B92)],
   );
+  static const ownerAttentionSurface = Color(0xFFFFF1F2);
+  static const ownerAttentionHeader = LinearGradient(
+    colors: [Color(0xFFFFE4E7), Color(0xFFF8BCC5)],
+  );
+  static const ownerActivitySurface = Color(0xFFEFF6FF);
+  static const ownerActivityHeader = LinearGradient(
+    colors: [Color(0xFFDBEDFF), Color(0xFFB8D8F8)],
+  );
+  static const ownerFinanceSurface = Color(0xFFEFFAF3);
+  static const ownerFinanceHeader = LinearGradient(
+    colors: [Color(0xFFDAF2E3), Color(0xFFB5E1C9)],
+  );
+  static const ownerRecentHeader = LinearGradient(
+    colors: [Color(0xFFF1F4FA), Color(0xFFECF0F8)],
+  );
   static const surface = Color(0xFFFFFFFF);
   static const text = Color(0xFF17202A);
   static const secondaryText = Color(0xFF667085);

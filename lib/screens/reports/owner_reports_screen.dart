@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
 import '../../core/briskers_colors.dart';
+import '../../core/module_modal_theme.dart';
 import '../../core/owner_report_models.dart';
 import 'employee_reports_pane.dart';
 import 'owner_report_panel.dart';
@@ -27,6 +28,125 @@ class OwnerReportsScreen extends StatefulWidget {
   final bool isOwner;
   final Widget? sharedBottomNavigationBar;
   final LocalOwnerReports? repository;
+  static Future<void> showQuickView(
+    BuildContext context, {
+    required String businessId,
+    required LocalOwnerReports repository,
+  }) {
+    final preferences = OwnerReportPreferences(businessId);
+    final snapshot = (
+      repository.load(businessId, isOwner: true),
+      preferences.tiles(),
+      preferences.period(DateTime.now()),
+    ).wait;
+    final theme = moduleModalTheme(
+      Theme.of(context),
+      BriskersColors.tabGreen,
+    );
+    return showDialog<void>(
+      context: context,
+      builder: (context) => Theme(
+        data: theme,
+        child: Dialog(
+          insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 440),
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
+              child: FutureBuilder(
+                future: snapshot,
+                builder: (context, state) {
+                  final report = state.data;
+                  return Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              report == null ? 'Quick View' : _quickViewDates(report.$3),
+                              style: Theme.of(context).textTheme.titleSmall,
+                            ),
+                          ),
+                          IconButton(
+                            onPressed: () => Navigator.of(context).pop(),
+                            tooltip: 'Close Quick View',
+                            icon: const Icon(Icons.close),
+                          ),
+                        ],
+                      ),
+                      if (report != null)
+                        _quickViewTiles(context, report)
+                      else if (state.hasError)
+                        const Padding(
+                          padding: EdgeInsets.all(12),
+                          child: Text('Saved reports could not be read.'),
+                        )
+                      else
+                        const Padding(
+                          padding: EdgeInsets.all(12),
+                          child: CircularProgressIndicator(),
+                        ),
+                    ],
+                  );
+                },
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  static String _quickViewDates(ReportPeriod period) {
+    final date = DateFormat.yMMMd();
+    return '${date.format(period.start)} – ${date.format(period.end)}';
+  }
+
+  static Widget _quickViewTiles(
+    BuildContext context,
+    (OwnerReportData, List<OwnerReportMetric>, ReportPeriod) report,
+  ) {
+    final (data, tiles, period) = report;
+    final summary = data.summary(period);
+    final forecast = data.openJobForecast;
+    final payments = OwnerReportPeriod(
+      data,
+      period,
+      ReportTransactionBasis.payments,
+      includeBalances: false,
+    );
+    return GridView.count(
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      crossAxisCount: 2,
+      crossAxisSpacing: 8,
+      mainAxisSpacing: 8,
+      mainAxisExtent: MediaQuery.textScalerOf(context).scale(104),
+      children: [
+        for (final metric in tiles)
+          Builder(
+            builder: (context) {
+              final (title, value) = _OwnerReportsScreenState._overviewFigure(
+                metric,
+                summary,
+                payments,
+                forecast.subtotal,
+              );
+              final style = _OwnerReportsScreenState._style(metric);
+              return _OwnerReportsScreenState._tile(
+                context,
+                title,
+                value,
+                style.icon,
+                style.color,
+              );
+            },
+          ),
+      ],
+    );
+  }
+
   @override
   State<OwnerReportsScreen> createState() => _OwnerReportsScreenState();
 }
@@ -50,7 +170,7 @@ class _OwnerReportsScreenState extends State<OwnerReportsScreen>
   final _employeeReports = GlobalKey<EmployeeReportsPaneState>();
   static final _currency = NumberFormat.simpleCurrency(locale: 'en_US');
   static final _itemQuantity = NumberFormat('#,##0.##');
-  String _money(int? cents) => cents == null ? 'Not recorded' : _currency.format(cents / 100);
+  static String _money(int? cents) => cents == null ? 'Not recorded' : _currency.format(cents / 100);
   String _percent(double? value) => value == null ? 'Not recorded' : '${value.toStringAsFixed(1)}%';
 
   @override
@@ -182,7 +302,7 @@ class _OwnerReportsScreenState extends State<OwnerReportsScreen>
     catch (_) { if (mounted) _notice('The tile selection could not be saved.'); }
   }
 
-  Widget _tile(String title, String value, IconData icon, Color color, {String? subtitle, VoidCallback? onTap,
+  static Widget _tile(BuildContext context, String title, String value, IconData icon, Color color, {String? subtitle, VoidCallback? onTap,
     VoidCallback? onEdit, Key? key}) => Material(key: key, color: Colors.white,
       borderRadius: BorderRadius.circular(18), elevation: 1,
       child: InkWell(borderRadius: BorderRadius.circular(18), onTap: onTap, onLongPress: onEdit,
@@ -271,6 +391,27 @@ class _OwnerReportsScreenState extends State<OwnerReportsScreen>
 
   Widget _card(Widget child) => OwnerReportPanel(child: child);
 
+  static (String, String) _overviewFigure(
+    OwnerReportMetric metric,
+    OwnerReportSummary summary,
+    OwnerReportPeriod payments,
+    int? projectedSubtotal,
+  ) {
+    final partialIncome = metric == OwnerReportMetric.income &&
+        summary.values[metric] == null && payments.verifiedIncome != null;
+    final value = switch (metric) {
+      OwnerReportMetric.income when partialIncome => payments.verifiedIncome,
+      OwnerReportMetric.projected => projectedSubtotal,
+      _ => summary.values[metric],
+    };
+    final title = switch (metric) {
+      OwnerReportMetric.income when partialIncome => 'Verified Income',
+      OwnerReportMetric.salesTax => 'Paid Invoice Tax',
+      _ => metric.label,
+    };
+    return (title, metric.isCount ? '${value ?? '—'}' : _money(value));
+  }
+
   Widget _overview(OwnerReportData data) {
     final summary = data.summary(_period);
     final payments = OwnerReportPeriod(data, _period, ReportTransactionBasis.payments,
@@ -284,20 +425,10 @@ class _OwnerReportsScreenState extends State<OwnerReportsScreen>
           crossAxisSpacing: 10, mainAxisSpacing: 10),
         itemBuilder: (context, index) {
           final metric = _tiles[index];
-          final partialIncome = metric == OwnerReportMetric.income &&
-              summary.values[metric] == null && payments.verifiedIncome != null;
-          final value = switch (metric) {
-            OwnerReportMetric.income when partialIncome => payments.verifiedIncome,
-            OwnerReportMetric.projected => forecast.subtotal,
-            _ => summary.values[metric],
-          };
-          final title = switch (metric) {
-            OwnerReportMetric.income when partialIncome => 'Verified Income',
-            OwnerReportMetric.salesTax => 'Paid Invoice Tax',
-            _ => metric.label,
-          };
+          final (title, value) =
+              _overviewFigure(metric, summary, payments, forecast.subtotal);
           final style = _style(metric);
-          return _tile(title, metric.isCount ? '${value ?? '—'}' : _money(value), style.icon, style.color,
+          return _tile(context, title, value, style.icon, style.color,
             key: ValueKey('overview-report-tile-$index'),
             subtitle: metric == OwnerReportMetric.projected
               ? (forecast.included == forecast.total
@@ -464,7 +595,7 @@ class _OwnerReportsScreenState extends State<OwnerReportsScreen>
       height: 65 + 2.2 * scaler.scale(12) + 1.1 * scaler.scale(25),
       child: Row(children: [for (final (index, entry) in entries.indexed) ...[
         if (index != 0) const SizedBox(width: 7),
-        Expanded(child: _tile(entry.title, entry.value, entry.icon, entry.color)),
+        Expanded(child: _tile(context, entry.title, entry.value, entry.icon, entry.color)),
       ]]),
     );
   }

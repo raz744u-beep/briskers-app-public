@@ -1,4 +1,8 @@
+import 'package:briskers_app/core/briskers_colors.dart';
+import 'package:briskers_app/widgets/briskers_section_card.dart';
 import 'package:briskers_app/core/connection_mode.dart';
+import 'package:briskers_app/core/owner_report_models.dart';
+import 'package:briskers_app/services/owner_report_preferences.dart';
 import 'package:briskers_app/local/briskers_local_database.dart'
     show BriskersLocalDatabase;
 import 'package:briskers_app/local/local_database_provider.dart';
@@ -97,6 +101,9 @@ void main() {
             businessId: 'shop',
             roleCode: 'owner',
             jobsCount: 4,
+            appointmentsCount: 3,
+            estimatesOpenCount: 261,
+            invoicesOpenCount: 2,
             estimatesNavigationBar: const SizedBox(height: 64),
             onCustomersTap: () {},
             onAppointmentsTap: () {},
@@ -115,6 +122,78 @@ void main() {
     );
     expect(find.text('Menu'), findsNothing);
     await tester.pumpAndSettle();
+    expect(find.text('Open estimates'), findsNothing);
+    final missingCount = find.descendant(of: entry, matching: find.text('1'));
+    await _waitFor(tester, missingCount);
+    for (final (label, count) in [
+      ('Active jobs', '4'), ('Appointments today', '3'), ('Open invoices', '2'),
+      ('Review Missing Expenses', '1'),
+    ]) {
+      final tile = find.widgetWithText(ListTile, label);
+      final number = find.descendant(of: tile, matching: find.text(count));
+      final labelStyle = tester.widget<Text>(find.text(label)).style;
+      expect(tester.widget<Text>(number).style, labelStyle);
+      expect(tester.getSize(number).height, greaterThan(0));
+    }
+    final paymentTile = find.widgetWithText(ListTile, 'Reconcile payments');
+    final paymentCount = find.descendant(
+      of: paymentTile, matching: find.textContaining(RegExp(r'^(\d+|—)$')),
+    );
+    expect(tester.widget<Text>(paymentCount).style,
+      tester.widget<Text>(find.text('Reconcile payments')).style);
+    final sectionHeadings = [
+      ('Owner Dashboard', BriskersColors.blueHeader),
+      ('Needs Attention', BriskersColors.ownerAttentionHeader),
+      ('Shop Activity', BriskersColors.ownerActivityHeader),
+      ('Financial Review', BriskersColors.ownerFinanceHeader),
+    ];
+    await tester.fling(find.byType(ListView).first, const Offset(0, 1000), 2000);
+    await tester.pumpAndSettle();
+    expect(find.byWidgetPredicate((widget) =>
+      widget is Image &&
+      widget.image is AssetImage &&
+      (widget.image as AssetImage).assetName == 'assets/briskers_header_logo.png',
+    ), findsOneWidget);
+    for (final (title, gradient) in sectionHeadings) {
+      final card = find.widgetWithText(BriskersSectionCard, title);
+      await tester.scrollUntilVisible(card, 100,
+        scrollable: find.byType(Scrollable).first);
+      expect(tester.widget<BriskersSectionCard>(card).headerGradient, gradient);
+    }
+    expect(tester.takeException(), isNull);
+    await tester.runAsync(() async {
+      const preferences = OwnerReportPreferences('shop');
+      await preferences.saveTiles([
+        OwnerReportMetric.billedGross,
+        OwnerReportMetric.expenses,
+        OwnerReportMetric.net,
+        OwnerReportMetric.openJobs,
+      ]);
+      await preferences.savePeriod(
+        ReportPeriod(DateTime(2026, 1, 1), DateTime(2026, 12, 7)),
+      );
+    });
+    final quickView = find.widgetWithText(TextButton, 'Quick View');
+    await tester.ensureVisible(quickView);
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<TextButton>(quickView).style?.foregroundColor?.resolve({}),
+      BriskersColors.secondaryText,
+    );
+    await tester.tap(quickView);
+    await _waitFor(tester, find.text('Invoiced Total'));
+    await tester.pumpAndSettle();
+    final overlay = find.byType(Dialog);
+    expect(find.descendant(of: overlay, matching: find.byType(GridView)),
+        findsOneWidget);
+    for (final label in ['Invoiced Total', 'Total Expenses', 'Net Profit', 'Open Jobs']) {
+      expect(find.descendant(of: overlay, matching: find.text(label)), findsOneWidget);
+    }
+    expect(find.text('Jan 1, 2026 – Dec 7, 2026'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.tap(find.byTooltip('Close Quick View'));
+    await tester.pumpAndSettle();
+    expect(overlay, findsNothing);
     final reviewLabel = find.text('Review Missing Expenses');
     // The unauthenticated fixture can show a startup recurring-expense notice.
     // Dismiss it before exercising the actual dashboard tap below it.

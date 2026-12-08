@@ -6,10 +6,11 @@ import 'briskers_section_card.dart';
 /// Presentation only: the account-scoped local store owns ordering and clearing.
 class RecentRecordsCard extends StatefulWidget {
   const RecentRecordsCard({super.key,required this.records,required this.onOpen,
-    required this.onClear});
+    required this.onClear, this.neutralHeader = false});
   final List<RecentRecord> records;
   final ValueChanged<RecentRecord> onOpen;
   final VoidCallback onClear;
+  final bool neutralHeader;
 
   @override
   State<RecentRecordsCard> createState() => _RecentRecordsCardState();
@@ -130,13 +131,20 @@ class _RecentRecordsCardState extends State<RecentRecordsCard> {
   Widget build(BuildContext context) {
     final shown = widget.records.take(10).toList();
     return BriskersSectionCard(
-      margin: const EdgeInsets.fromLTRB(12,0,12,12),
+      margin: EdgeInsets.fromLTRB(widget.neutralHeader ? 16 : 12, 0,
+        widget.neutralHeader ? 16 : 12, 12),
+      headerGradient: widget.neutralHeader
+          ? BriskersColors.ownerRecentHeader : BriskersColors.blueHeader,
+      headerForeground: widget.neutralHeader ? BriskersColors.text : Colors.white,
+      headerHeight: widget.neutralHeader ? 48 : 56,
       title: 'Recently Viewed',icon: Icons.history,
       expanded: _expanded,
       onToggle: _toggleExpanded,
       action: shown.isEmpty ? null : TextButton(
         onPressed: widget.onClear,
-        style: TextButton.styleFrom(foregroundColor: Colors.white,
+        style: TextButton.styleFrom(
+          foregroundColor: widget.neutralHeader
+              ? BriskersColors.customerSave : Colors.white,
           minimumSize: const Size(0, 40),
           padding: const EdgeInsets.symmetric(horizontal: 6,vertical: 4),
           textStyle: const TextStyle(fontSize: 12,fontWeight: FontWeight.w600)),

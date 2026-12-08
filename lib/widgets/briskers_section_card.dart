@@ -2,33 +2,43 @@ import 'package:flutter/material.dart';
 
 import '../core/briskers_colors.dart';
 
-/// Shared Briskers section surface with a compact official blue header.
+/// Shared Briskers section surface with a compact gradient header.
 class BriskersSectionCard extends StatelessWidget {
   const BriskersSectionCard({
     super.key,
     required this.title,
-    required this.icon,
+    this.icon,
     required this.child,
     this.action,
     this.onToggle,
     this.expanded = true,
     this.margin = EdgeInsets.zero,
     this.titleMaxLines = 1,
+    this.headerGradient = BriskersColors.blueHeader,
+    this.headerForeground = Colors.white,
+    this.surfaceColor = BriskersColors.surface,
+    this.headerHeight = 56,
+    this.titleFontSize = 16,
   });
 
   final String title;
-  final IconData icon;
+  final IconData? icon;
   final Widget child;
   final Widget? action;
   final VoidCallback? onToggle;
   final bool expanded;
   final EdgeInsetsGeometry margin;
   final int titleMaxLines;
+  final Gradient headerGradient;
+  final Color headerForeground;
+  final Color surfaceColor;
+  final double headerHeight;
+  final double titleFontSize;
 
   @override
   Widget build(BuildContext context) => Card(
     margin: margin,
-    color: BriskersColors.surface,
+    color: surfaceColor,
     surfaceTintColor: Colors.transparent,
     elevation: 1,
     shadowColor: BriskersColors.secondaryText.withValues(alpha: 0.18),
@@ -42,14 +52,12 @@ class BriskersSectionCard extends StatelessWidget {
           expanded: onToggle == null ? null : expanded,
           child: InkWell(
             onTap: onToggle,
-            splashColor: Colors.white24,
-            highlightColor: Colors.white10,
+            splashColor: headerForeground.withValues(alpha: 0.24),
+            highlightColor: headerForeground.withValues(alpha: 0.10),
             child: Ink(
-              decoration: const BoxDecoration(
-                gradient: BriskersColors.blueHeader,
-              ),
+              decoration: BoxDecoration(gradient: headerGradient),
               child: ConstrainedBox(
-                constraints: const BoxConstraints(minHeight: 56),
+                constraints: BoxConstraints(minHeight: headerHeight),
                 child: Padding(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 12,
@@ -58,16 +66,18 @@ class BriskersSectionCard extends StatelessWidget {
                   child: LayoutBuilder(
                     builder: (context, constraints) => Row(
                       children: [
-                        Icon(icon, color: Colors.white, size: 22),
-                        const SizedBox(width: 8),
+                        if (icon != null) ...[
+                          Icon(icon, color: headerForeground, size: 22),
+                          const SizedBox(width: 8),
+                        ],
                         Expanded(
                           child: Text(
                             title,
                             maxLines: titleMaxLines,
                             overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 16,
+                            style: TextStyle(
+                              color: headerForeground,
+                              fontSize: titleFontSize,
                               fontWeight: FontWeight.w700,
                             ),
                           ),
@@ -86,7 +96,7 @@ class BriskersSectionCard extends StatelessWidget {
                             onPressed: onToggle,
                             tooltip:
                                 '${expanded ? 'Collapse' : 'Expand'} $title',
-                            color: Colors.white,
+                            color: headerForeground,
                             icon: Icon(
                               expanded ? Icons.expand_less : Icons.expand_more,
                             ),

@@ -599,13 +599,18 @@ class _OwnerReportTransactionsScreenState
     String title,
     List<(String, int?, Color?)> rows, {
     VoidCallback? onOutstandingBalance,
+    bool gradientTitle = false,
   }) => Card(
-    child: Padding(
+    clipBehavior: gradientTitle ? Clip.antiAlias : null,
+    child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+    if (gradientTitle) _reconciliationHeading(title),
+    Padding(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(title, style: const TextStyle(fontWeight: FontWeight.w800)),
+          if (!gradientTitle)
+            Text(title, style: const TextStyle(fontWeight: FontWeight.w800)),
           for (final (label, amount, color) in rows)
             InkWell(
               onTap: label == 'Outstanding balance' ? onOutstandingBalance : null,
@@ -638,6 +643,17 @@ class _OwnerReportTransactionsScreenState
             ),
         ],
       ),
+    ),
+    ]),
+  );
+
+  Widget _reconciliationHeading(String label) => DecoratedBox(
+    decoration: const BoxDecoration(gradient: BriskersColors.blueHeader),
+    child: Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      child: Text(label, style: const TextStyle(
+        color: Colors.white, fontWeight: FontWeight.w800,
+      )),
     ),
   );
 
@@ -775,6 +791,11 @@ class _OwnerReportTransactionsScreenState
   }
 
   Widget _reconciliation(OwnerReportPeriod receipts) {
+    const balanceAccent = Color(0xFF8B4A12);
+    final theme = Theme.of(context);
+    Color foreground(Color accent) => theme.brightness == Brightness.dark
+        ? Color.lerp(accent, theme.colorScheme.onSurface, .65)!
+        : accent;
     final register = OwnerReportPeriod(_data, _period, ReportTransactionBasis.invoices);
     final paid = register.totals.paid;
     final verified = receipts.verifiedIncome;
@@ -811,25 +832,64 @@ class _OwnerReportTransactionsScreenState
         - total(later, retained) - total(unassigned, retained)
         - total(currentDifferences, difference);
     Widget group(String label, List<ReportPeriodEntry> entries,
-        int Function(ReportPeriodEntry) amount) {
-      final title = Text(label);
-      final trailing = Text(_money(total(entries, amount)));
-      if (entries.isEmpty) return ListTile(title: title, trailing: trailing);
-      return ExpansionTile(
-        title: title,
-        subtitle: trailing,
-        children: [for (final entry in entries) ListTile(
+        int Function(ReportPeriodEntry) amount, {
+        Color accent = BriskersColors.reports, Widget? footer,
+    }) {
+      final color = entries.isEmpty ? theme.colorScheme.onSurfaceVariant : foreground(accent);
+      final surface = theme.cardTheme.color ?? theme.colorScheme.surfaceContainerLow;
+      final heading = Row(children: [
+        Expanded(child: Text(label, style: const TextStyle(
+          color: Colors.white, fontSize: 14, fontWeight: FontWeight.w800,
+        ))),
+        const SizedBox(width: 8),
+        Container(
+          constraints: const BoxConstraints(maxWidth: 112),
+          decoration: BoxDecoration(color: surface, borderRadius: BorderRadius.circular(8)),
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+          child: FittedBox(fit: BoxFit.scaleDown, child: Text(
+            _money(total(entries, amount)),
+            style: TextStyle(color: color, fontWeight: FontWeight.w800),
+          )),
+        ),
+      ]);
+      final details = [for (final entry in entries) ListTile(
           title: Text(entry.invoiceNumber.isEmpty ? entry.name
-              : '#${entry.invoiceNumber} · ${entry.name}'),
+              : '#${entry.invoiceNumber} · ${entry.name}',
+              style: const TextStyle(fontWeight: FontWeight.w600)),
           subtitle: entry.date == null ? null : Text(DateFormat.yMMMd().format(entry.date!)),
-          trailing: Text(_money(amount(entry))),
+          dense: true,
+          trailing: Text(_money(amount(entry)), style: TextStyle(
+            color: color, fontWeight: FontWeight.w700,
+          )),
           onTap: entry.paymentReviewLabel != null || entry.confirmedPaymentMatch != null
               ? () => _paymentReview(entry)
               : entry.invoice == null ? null : () => _invoice(entry, showPayment: true),
-        )],
-      );
+        )];
+      return Card(clipBehavior: Clip.antiAlias, child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        DecoratedBox(
+          decoration: const BoxDecoration(gradient: BriskersColors.blueHeader),
+          child: entries.isEmpty
+              ? ListTile(title: heading, dense: true)
+              : ExpansionTile(
+                  title: heading,
+                  iconColor: Colors.white,
+                  collapsedIconColor: Colors.white,
+                  shape: const Border(),
+                  collapsedShape: const Border(),
+                  expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [Material(color: surface, child: Column(children: details))],
+                ),
+        ),
+        ?footer,
+      ]));
     }
 
+    final checksAccent = reviewCount == 0 ? BriskersColors.tabGreen : balanceAccent;
+    final checksColor = foreground(checksAccent);
+    final differenceAccent = gap == null || gap == 0
+        ? BriskersColors.reports : BriskersColors.tabPurple;
+    final balance = register.totals.amountDue;
     return ListView(padding: const EdgeInsets.all(12), children: [
       Align(alignment: AlignmentDirectional.centerStart, child: OutlinedButton.icon(
         onPressed: _choosePeriod,
@@ -838,39 +898,56 @@ class _OwnerReportTransactionsScreenState
       )),
       if (_error != null) Text(_error!),
       _totalsCard('Compare payment and invoice totals', [
-        ('Verified income by payment date', verified, null),
-        ('Total paid by invoice date', paid, null),
-        ('Difference', gap, null),
-        ('Balance due', register.totals.amountDue, null),
-      ]),
-      Card(child: ListTile(
-        title: const Text('Payment checks'),
-        subtitle: Text(switch (reviewCount) {
-          0 => 'No payments need review in this period',
-          1 => '1 payment needs review',
-          _ => '$reviewCount payments need review',
-        }),
-        leading: const Icon(Icons.fact_check_outlined),
-        trailing: const Icon(Icons.chevron_right),
-        onTap: () async {
-          await Navigator.of(context).push<void>(MaterialPageRoute(builder: (_) =>
-            OwnerReportTransactionsScreen(businessId: widget.businessId, isOwner: widget.isOwner,
-              data: _data, period: _period, initialBasis: ReportTransactionBasis.payments,
-              initialReviewOnly: true, reload: widget.reload,
-              sharedBottomNavigationBar: widget.sharedBottomNavigationBar,
-              onSetPaymentMatch: widget.onSetPaymentMatch),
-          ));
-          if (mounted) await _refresh();
-        },
-      )),
-      Card(child: Column(children: [
-        group('Payments on earlier invoices', earlier, retained),
-        group('Payments on later invoices', later, retained),
-        group('Income without a dated invoice link', unassigned, retained),
-        group('Differences on invoices in this period', currentDifferences, difference),
-        if (unexplained != null && unexplained != 0)
-          ListTile(title: const Text('Unexplained difference'), trailing: Text(_money(unexplained))),
+        ('Verified income by payment date', verified, foreground(BriskersColors.tabGreen)),
+        ('Total paid by invoice date', paid, foreground(BriskersColors.reports)),
+      ], gradientTitle: true),
+      const SizedBox(height: 8),
+      IntrinsicHeight(child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Expanded(child: _summaryTile('Difference', _money(gap), differenceAccent)),
+        const SizedBox(width: 8),
+        Expanded(child: _summaryTile('Balance due', _money(balance),
+          balance == 0 ? BriskersColors.tabGreen : balanceAccent)),
       ])),
+      const SizedBox(height: 8),
+      Card(
+        color: Color.alphaBlend(checksAccent.withValues(alpha: .07), theme.colorScheme.surface),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: () async {
+            await Navigator.of(context).push<void>(MaterialPageRoute(builder: (_) =>
+              OwnerReportTransactionsScreen(businessId: widget.businessId, isOwner: widget.isOwner,
+                data: _data, period: _period, initialBasis: ReportTransactionBasis.payments,
+                initialReviewOnly: true, reload: widget.reload,
+                sharedBottomNavigationBar: widget.sharedBottomNavigationBar,
+                onSetPaymentMatch: widget.onSetPaymentMatch),
+            ));
+            if (mounted) await _refresh();
+          },
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            _reconciliationHeading('Payment checks'),
+            ListTile(
+              title: Text(switch (reviewCount) {
+                0 => 'No payments need review in this period',
+                1 => '1 payment needs review',
+                _ => '$reviewCount payments need review',
+              }),
+              leading: Icon(reviewCount == 0 ? Icons.check_circle_outline : Icons.fact_check_outlined,
+                  color: checksColor),
+              trailing: Icon(Icons.chevron_right, color: checksColor),
+            ),
+          ]),
+        ),
+      ),
+      const SizedBox(height: 6),
+      group('Differences on invoices in this period', currentDifferences, difference,
+        accent: BriskersColors.tabPurple,
+        footer: unexplained == null || unexplained == 0 ? null
+          : ListTile(title: const Text('Unexplained difference'), trailing: Text(_money(unexplained),
+            style: TextStyle(color: foreground(BriskersColors.destructive), fontWeight: FontWeight.w800)))),
+      const SizedBox(height: 6),
+      group('Payments on earlier invoices', earlier, retained),
+      group('Payments on later invoices', later, retained),
+      group('Income without a dated invoice link', unassigned, retained),
     ]);
   }
 
