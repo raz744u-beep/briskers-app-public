@@ -205,15 +205,24 @@ class ReportJobFigure {
       : sales! - expenses! - labor!;
 }
 
+typedef ReportJobProfitExclusion = ({
+  ReportRow? job,
+  List<ReportRow> invoices,
+  List<String> reasons,
+  Map<Object, Set<String>> invoiceIssues,
+});
+
 class ReportJobProfitability {
   const ReportJobProfitability({
     required this.invoicedJobs,
     required this.includedJobs,
     required this.sales,
     required this.profit,
+    required this.excludedJobs,
   });
 
   final int invoicedJobs, includedJobs, sales, profit;
+  final List<ReportJobProfitExclusion> excludedJobs;
 
   int? get averageProfit =>
       includedJobs == 0 ? null : (profit / includedJobs).round();
@@ -552,14 +561,19 @@ class OwnerReportData {
           ? expected
           : paidMinutes;
       final remaining = minutes - paidMinutes;
-      final rate = reportInt(r['rate_cents']);
+      final assignmentRate = reportInt(r['rate_cents']);
+      final rate = assignmentRate > 0
+          ? assignmentRate : reportInt(r['saved_employee_rate_cents']);
       if (remaining < 0 ||
           (r['paid_operation_id'] != null && paidMinutes == 0) ||
+          (r['owner_prior_paid'] == 1 && paidMinutes < minutes) ||
           (remaining > 0 && rate <= 0)) {
         laborKnown = false;
-        flagInvoice(r['invoice_id'], remaining > 0 && rate <= 0
-            ? 'An assigned mechanic rate is missing.'
-            : 'Saved labor payment or hours need review.');
+        flagInvoice(r['invoice_id'], r['owner_prior_paid'] == 1 && paidMinutes < minutes
+            ? 'The original historical payroll cost is unavailable.'
+            : remaining > 0 && rate <= 0
+                ? 'An assigned mechanic rate is missing.'
+                : 'Saved labor payment or hours need review.');
       } else {
         laborTotal += paid + (remaining * rate / 60).round();
       }
@@ -601,25 +615,39 @@ class OwnerReportData {
   }
 
   ReportJobProfitability jobProfitability(ReportPeriod period) {
-    final invoicedJobs = <String>{};
+    final invoicedJobs = <String, List<ReportRow>>{};
     final jobsOutsidePeriod = <String>{};
     for (final invoice in invoices) {
       final jobId = invoice['job_id']?.toString();
       if (jobId == null || jobId.isEmpty) continue;
       if (inPeriod(period, invoice['document_date'])) {
-        invoicedJobs.add(jobId);
+        (invoicedJobs[jobId] ??= []).add(invoice);
       } else {
         jobsOutsidePeriod.add(jobId);
       }
     }
 
     var included = 0, sales = 0, profit = 0;
-    for (final job in jobs) {
-      final id = job['id']?.toString();
-      if (!invoicedJobs.contains(id) || jobsOutsidePeriod.contains(id)) continue;
+    final jobsById = {for (final job in jobs) job['id'].toString(): job};
+    final excluded = <ReportJobProfitExclusion>[];
+    for (final MapEntry(key: id, value: selected) in invoicedJobs.entries) {
+      final job = jobsById[id];
+      if (job == null || jobsOutsidePeriod.contains(id)) {
+        excluded.add((job: job, invoices: selected, invoiceIssues: const {},
+          reasons: [
+            if (job == null) 'The linked job record is unavailable.',
+            if (jobsOutsidePeriod.contains(id))
+              'Another invoice for this job is outside the date range or undated.',
+          ]));
+        continue;
+      }
       final figure = jobFigure(job, projected: false);
       final jobProfit = figure.profit;
-      if (jobProfit == null) continue;
+      if (jobProfit == null) {
+        excluded.add((job: job, invoices: figure.invoices, reasons: figure.issues,
+          invoiceIssues: figure.invoiceIssues));
+        continue;
+      }
       included++;
       sales += figure.sales!;
       profit += jobProfit;
@@ -629,6 +657,7 @@ class OwnerReportData {
       includedJobs: included,
       sales: sales,
       profit: profit,
+      excludedJobs: excluded,
     );
   }
 

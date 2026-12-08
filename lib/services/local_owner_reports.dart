@@ -320,15 +320,20 @@ class LocalOwnerReports {
           ? ' AND NOT EXISTS (SELECT 1 FROM regular_payroll_reversals_v1 r WHERE r.business_id=w.business_id AND r.operation_id=w.operation_id)' : '';
         final estimated = names.contains('regular_payroll_estimates');
         final meta = names.contains('regular_payroll_assignment_meta');
+        final employeeRates = names.contains('regular_payroll_employees');
+        final priorPaid = names.contains('regular_payroll_owner_prior_paid_v1');
         final rows = await db.customSelect('SELECT c.*,s.line_id AS source_line_id,s.invoice_id,s.active AS source_active,'
           '${estimated ? 'COALESCE(e.minutes,0)' : '0'} AS estimated_minutes,'
           '${meta ? 'COALESCE(m.active,1)' : '1'} AS assignment_active,'
+          '${employeeRates ? 'staff.rate' : 'NULL'} AS saved_employee_rate_cents,'
+          '${priorPaid ? 'EXISTS(SELECT 1 FROM regular_payroll_owner_prior_paid_v1 h WHERE h.business_id=c.business_id AND h.allocation_id=c.allocation_id)' : '0'} AS owner_prior_paid,'
           '${coverage == null ? '0' : '(SELECT COALESCE(SUM(w.amount),0) FROM $coverage w WHERE w.business_id=c.business_id AND w.credit_id=c.allocation_id$reversalFilter)'} AS paid_cents,'
           '${coverage == null ? '0' : '(SELECT COALESCE(SUM(w.minutes),0) FROM $coverage w WHERE w.business_id=c.business_id AND w.credit_id=c.allocation_id$reversalFilter)'} AS paid_minutes '
           'FROM local_mechanic_work_credits_v1 c '
           'LEFT JOIN regular_payroll_task_sources s ON s.business_id=c.business_id AND s.task_id=c.task_id '
           '${estimated ? 'LEFT JOIN regular_payroll_estimates e ON e.business_id=c.business_id AND e.task_id=c.task_id AND e.employee_id=c.employee_id ' : ''}'
           '${meta ? 'LEFT JOIN regular_payroll_assignment_meta m ON m.business_id=c.business_id AND m.task_id=c.task_id AND m.employee_id=c.employee_id ' : ''}'
+          '${employeeRates ? 'LEFT JOIN regular_payroll_employees staff ON staff.business_id=c.business_id AND staff.id=c.employee_id ' : ''}'
           'WHERE c.business_id=?', variables: [Variable(business)]).get();
         for (final r in rows) {
           if (blockedJobs.contains(r.data['job_id'])) continue;

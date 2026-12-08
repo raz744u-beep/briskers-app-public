@@ -193,9 +193,35 @@ void main() {
     final stats = report.jobProfitability(period);
     expect(stats.invoicedJobs, 4);
     expect(stats.includedJobs, 2);
+    expect(stats.excludedJobs, hasLength(2));
+    expect(stats.excludedJobs.first.reasons.single, contains('outside the date range'));
+    expect(stats.excludedJobs.last.invoiceIssues['missing-labor'],
+      contains('A labor line has no active mechanic assignment.'));
     expect(stats.averageProfit, 50000);
     expect(stats.margin, 50);
     expect(report.jobProfitability(period.shift(-1)).averageProfit, isNull);
+  });
+
+  test('profit uses the saved employee rate only for hours still unpaid', () {
+    final allocation = {
+      ...credit(assigned: 360, actual: 360, rate: 0, paid: 16000,
+        paidMinutes: 240, done: true),
+      'saved_employee_rate_cents': 4500,
+    };
+    final report = data(credits: [allocation]);
+    expect(report.jobFigure(report.jobs.single, projected: false).labor, 25000);
+    expect(report.jobProfitability(period).includedJobs, 1);
+
+    final paidWhileOpen = data(credits: [{
+      ...allocation, 'estimated_minutes': 240, 'actual_minutes': 0, 'completed': 0,
+    }]);
+    expect(paidWhileOpen.jobFigure(paidWhileOpen.jobs.single, projected: true).labor, 16000);
+
+    final historical = data(credits: [{
+      ...allocation, 'owner_prior_paid': 1, 'paid_cents': 0, 'paid_minutes': 0,
+    }]);
+    expect(historical.jobProfitability(period).excludedJobs.single.invoiceIssues['invoice'],
+      contains('The original historical payroll cost is unavailable.'));
   });
 
   test('customer margin requires known profit and positive sales', () {
@@ -462,7 +488,10 @@ void main() {
       ['briskers_document_detail_shop_invoice',jsonEncode(invoice())]);
     await db.customStatement("INSERT INTO regular_payroll_task_sources(business_id,task_id,invoice_id,line_id,source_kind) VALUES('shop','task','invoice','line','invoice')");
     await db.customStatement("INSERT INTO regular_payroll_estimates VALUES('shop','task','chris',180)");
-    await db.customStatement("INSERT INTO local_mechanic_work_credits_v1(business_id,allocation_id,job_id,labor_line_id,task_id,employee_id,actual_minutes,rate_cents) VALUES('shop','allocation','job','line','task','chris',0,4000)");
+    await db.customStatement(
+      "INSERT INTO regular_payroll_employees VALUES('shop','chris','Chris',4000,0)",
+    );
+    await db.customStatement("INSERT INTO local_mechanic_work_credits_v1(business_id,allocation_id,job_id,labor_line_id,task_id,employee_id,actual_minutes,rate_cents) VALUES('shop','allocation','job','line','task','chris',0,0)");
     await db.customStatement("INSERT INTO regular_payroll_work_coverage VALUES('shop','allocation','paid',60,3500,'{}')");
     await db.customStatement("INSERT INTO regular_payroll_work_coverage VALUES('shop','allocation','reversed',60,9900,'{}')");
     await db.customStatement("INSERT INTO regular_payroll_reversals_v1 VALUES('shop','reversed','owner','Correction','2026-11-19')");
@@ -475,6 +504,9 @@ void main() {
     report=await repository.load('shop',isOwner:true);
     expect(report.jobFigure(report.openJobs.single,projected:true).labor,11500);
     expect((await db.customSelect('SELECT * FROM regular_payroll_work_coverage').get()),hasLength(2));
+    await db.customStatement("UPDATE regular_payroll_employees SET rate=4500 WHERE id='chris'");
+    report = await repository.load('shop', isOwner: true);
+    expect(report.jobFigure(report.openJobs.single, projected: true).labor, 12500);
   });
   test('a locally finalized receipt represented in both journal and feed is received once', () async {
     final db=BriskersLocalDatabase(NativeDatabase.memory());

@@ -531,6 +531,25 @@ void main() {
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
   });
+  testWidgets('financial report explains excluded jobs at phone width', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(360, 820));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    reports.snapshot = OwnerReportData(
+      business: 'shop',
+      invoices: [{...fixture().invoices.single, 'job_id': 'missing-job'}],
+      transactions: [], jobs: [], expenses: [], labor: [],
+    );
+    await open(tester);
+    await tab(tester, 'Financial');
+    expect(find.textContaining('0 of 1 linked jobs included'), findsOneWidget);
+    await tester.tap(find.text('Review 1 excluded job'));
+    await tester.pumpAndSettle();
+    expect(find.text('Jobs excluded from profit'), findsOneWidget);
+    expect(find.text('The linked job record is unavailable.'), findsOneWidget);
+    expect(find.text('Invoice #6380'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('customer and item searches use actual local results', (tester) async {
     await open(tester); await tab(tester,'Customers');
     expect(find.text('Jennifer'),findsOneWidget);

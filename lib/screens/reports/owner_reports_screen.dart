@@ -653,6 +653,64 @@ class _OwnerReportsScreenState extends State<OwnerReportsScreen>
       })]), actions: [OutlinedButton(style: BriskersDialog.cancelStyle, onPressed: () => Navigator.pop(context), child: const Text('Close'))]));
   }
 
+  Future<void> _showExcludedProfitJobs(ReportJobProfitability figures) async {
+    final invoice = await showDialog<ReportRow>(
+      context: context,
+      builder: (dialogContext) => BriskersDialog(
+        title: 'Jobs excluded from profit',
+        icon: Icons.receipt_long_outlined,
+        content: SizedBox(
+          height: MediaQuery.sizeOf(dialogContext).height * 0.52,
+          child: ListView.separated(
+            itemCount: figures.excludedJobs.length,
+            separatorBuilder: (_, _) => const Divider(),
+            itemBuilder: (context, index) {
+              final excluded = figures.excludedJobs[index];
+              final number = excluded.job?['job_number'];
+              final name = excluded.job?['customer_name'] ??
+                  excluded.invoices.first['customer_name'];
+              final title = [
+                if (number != null) number,
+                if (name != null && name.toString().trim().isNotEmpty) name,
+              ].join(' · ');
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (title.isNotEmpty)
+                    Text(title, style: const TextStyle(fontWeight: FontWeight.w700)),
+                  for (final reason in excluded.reasons) Text(reason),
+                  for (final invoice in excluded.invoices)
+                    ListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(
+                        invoice['document_number'] == null
+                            ? 'Open invoice' : 'Invoice #${invoice['document_number']}',
+                        style: const TextStyle(color: BriskersColors.invoices),
+                      ),
+                      subtitle: excluded.invoiceIssues.containsKey(invoice['id'])
+                          ? Text(excluded.invoiceIssues[invoice['id']]!.join('\n'))
+                          : null,
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () => Navigator.pop(dialogContext, invoice),
+                    ),
+                ],
+              );
+            },
+          ),
+        ),
+        actions: [
+          OutlinedButton(
+            style: BriskersDialog.cancelStyle,
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
+    );
+    if (mounted && invoice != null) await _invoice(invoice);
+  }
+
   Widget _jobProfitability(OwnerReportData data) {
     final figures = data.jobProfitability(_period);
     return Column(
@@ -676,10 +734,17 @@ class _OwnerReportsScreenState extends State<OwnerReportsScreen>
         const SizedBox(height: 8),
         Text(
           '${figures.includedJobs} of ${figures.invoicedJobs} linked jobs included. '
-          'Uses jobs with recorded costs and all invoices in the date range. '
-          'Margin is based on total profit and sales excluding tax, before shop overhead.',
+          'Profit uses the included jobs only. Margin is before shop overhead and excludes sales tax.',
           style: const TextStyle(fontSize: 12, color: BriskersColors.secondaryText),
         ),
+        if (figures.excludedJobs.isNotEmpty)
+          TextButton.icon(
+            style: TextButton.styleFrom(foregroundColor: BriskersColors.tabGreen),
+            onPressed: () => _showExcludedProfitJobs(figures),
+            icon: const Icon(Icons.receipt_long_outlined),
+            label: Text('Review ${figures.excludedJobs.length} excluded '
+                '${figures.excludedJobs.length == 1 ? 'job' : 'jobs'}'),
+          ),
         const SizedBox(height: 8),
       ],
     );
