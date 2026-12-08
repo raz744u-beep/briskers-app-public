@@ -15,8 +15,15 @@ void main() {
     expect(scope, contains('detailBottomNavigationBar: _shellNavigationBar(nested: true)'));
     expect(scope, contains('index == 3 ? _shellNavigationBar(nested: true) : null'));
     expect(documents, contains('final Widget? detailBottomNavigationBar'));
-    expect(documents, contains('widget.detailBottomNavigationBar ??'));
-    expect('widget.detailBottomNavigationBar ??'.allMatches(documents).length, 3);
+    expect('sharedBottomNavigationBar: widget.detailBottomNavigationBar ??'
+        .allMatches(documents).length, 3);
+    final jobRouteStart = documents.indexOf('Future<void> _openLinkedJob(');
+    final jobRouteEnd = documents.indexOf('Future<void> _deleteDocument(', jobRouteStart);
+    expect(jobRouteStart, greaterThanOrEqualTo(0));
+    expect(jobRouteEnd, greaterThan(jobRouteStart));
+    final jobRoute = documents.substring(jobRouteStart, jobRouteEnd);
+    expect(jobRoute, contains('JobDetailScreen('));
+    expect(jobRoute, contains('bottomNavigationBar: widget.detailBottomNavigationBar ??'));
     expect(dock, contains('FocusManager.instance.addListener(_onFocusChanged)'));
     expect(dock, contains('FocusManager.instance.removeListener(_onFocusChanged)'));
     expect(dock, contains('MediaQuery.viewInsetsOf(context).bottom > 0 && _editingText'));
