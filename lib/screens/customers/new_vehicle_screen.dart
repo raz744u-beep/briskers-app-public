@@ -45,6 +45,19 @@ class _NewVehicleScreenState extends State<NewVehicleScreen> {
   final _keyPassword = TextEditingController();
 
   late final List<int> _yearOptions;
+  late final Map<String, String?> _initialFields;
+
+  Map<String, String?> get _formFields => {
+    'year': _year == _customYearOption ? _customYear.text : _year,
+    'make': _make,
+    'model': _model.text,
+    'vin': _vin.text,
+    'license_plate': _plate.text,
+    'license_state': _licenseState,
+    'mileage': _mileage.text,
+    'color': _color.text,
+    'key_password': _keyPassword.text,
+  };
   String _year = '';
   String? _make;
   String? _licenseState;
@@ -75,15 +88,16 @@ class _NewVehicleScreenState extends State<NewVehicleScreen> {
       _keyPassword.text = vehicle['key_password']?.toString() ?? '';
 
       final existingMake = vehicle['make']?.toString();
-      if (existingMake != null && existingMake.isNotEmpty) {
-        _make = vehicleMakes.contains(existingMake) ? existingMake : null;
+      if (existingMake != null && existingMake.trim().isNotEmpty) {
+        _make = existingMake;
       }
 
       final existingState = vehicle['license_state']?.toString();
-      if (existingState != null && usStateCodes.contains(existingState)) {
+      if (existingState != null && existingState.trim().isNotEmpty) {
         _licenseState = existingState;
       }
     }
+    _initialFields = _formFields;
   }
 
   @override
@@ -109,6 +123,16 @@ class _NewVehicleScreenState extends State<NewVehicleScreen> {
   }
 
   Future<void> _save() async {
+    final changedFields = widget.isEditing
+        ? _formFields.entries
+              .where((entry) => entry.value != _initialFields[entry.key])
+              .map((entry) => entry.key)
+              .toSet()
+        : null;
+    if (changedFields?.isEmpty == true) {
+      Navigator.pop(context, false);
+      return;
+    }
     final make = _make;
     final model = _model.text.trim();
 
@@ -121,7 +145,8 @@ class _NewVehicleScreenState extends State<NewVehicleScreen> {
     final year = int.tryParse(
       customYearSelected ? _customYear.text.trim() : _year,
     );
-    if (customYearSelected && (year == null || year < 1 || year > 9999)) {
+    if (customYearSelected && (changedFields?.contains('year') ?? true) &&
+        (year == null || year < 1 || year > 9999)) {
       setState(() => _error = 'Enter a valid vehicle year.');
       return;
     }
@@ -129,7 +154,8 @@ class _NewVehicleScreenState extends State<NewVehicleScreen> {
     final mileage = _mileage.text.trim().isEmpty
         ? null
         : num.tryParse(_mileage.text.replaceAll(',', '').trim());
-    if (_mileage.text.trim().isNotEmpty &&
+    if ((changedFields?.contains('mileage') ?? true) &&
+        _mileage.text.trim().isNotEmpty &&
         (mileage == null || !mileage.isFinite || mileage < 0 ||
             mileage > 9999999 || mileage != mileage.roundToDouble())) {
       setState(() => _error = 'Enter valid mileage.');
@@ -170,6 +196,8 @@ class _NewVehicleScreenState extends State<NewVehicleScreen> {
         mileage: params.mileage,
         color: params.color,
         keyPassword: params.keyPassword,
+        changedFields: changedFields,
+        originalVehicle: widget.vehicle,
       );
 
       if (!BriskersConnectionModeController.instance.forceOffline) {
@@ -236,14 +264,13 @@ class _NewVehicleScreenState extends State<NewVehicleScreen> {
                   initialValue: _make,
                   isExpanded: true,
                   decoration: const InputDecoration(labelText: 'Make *'),
-                  items: vehicleMakes
-                      .map(
-                        (make) => DropdownMenuItem(
-                          value: make,
-                          child: Text(make),
-                        ),
-                      )
-                      .toList(),
+                  items: [
+                    for (final make in vehicleMakes)
+                      DropdownMenuItem(value: make, child: Text(make)),
+                    if (_initialFields['make'] case final make?
+                        when !vehicleMakes.contains(make))
+                      DropdownMenuItem(value: make, child: Text(make)),
+                  ],
                   onChanged: _busy ? null : (value) => setState(() => _make = value),
                 ),
               ),
@@ -301,14 +328,13 @@ class _NewVehicleScreenState extends State<NewVehicleScreen> {
                   initialValue: _licenseState,
                   isExpanded: true,
                   decoration: const InputDecoration(labelText: 'State issued'),
-                  items: usStateCodes
-                      .map(
-                        (state) => DropdownMenuItem(
-                          value: state,
-                          child: Text(state),
-                        ),
-                      )
-                      .toList(),
+                  items: [
+                    for (final state in usStateCodes)
+                      DropdownMenuItem(value: state, child: Text(state)),
+                    if (_initialFields['license_state'] case final state?
+                        when !usStateCodes.contains(state))
+                      DropdownMenuItem(value: state, child: Text(state)),
+                  ],
                   onChanged: _busy
                       ? null
                       : (value) => setState(() => _licenseState = value),

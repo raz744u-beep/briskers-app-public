@@ -167,7 +167,16 @@ class OfflineCustomerVehicleAdminService {
     num? mileage,
     String? color,
     String? keyPassword,
+    Set<String>? changedFields,
+    Map<String, dynamic>? originalVehicle,
   }) async {
+    if (changedFields != null && (vehicleId == null || vehicleId.isEmpty)) {
+      throw ArgumentError('An existing vehicle is required for an edit.');
+    }
+    if (changedFields != null) {
+      vehicleId = await LocalCustomerVehicleIdentity(_database)
+          .resolve(businessId, vehicleId);
+    }
     final creating = vehicleId == null ||
         vehicleId.isEmpty || vehicleId.startsWith('local-vehicle-');
     final id = vehicleId == null || vehicleId.isEmpty
@@ -190,6 +199,37 @@ class OfflineCustomerVehicleAdminService {
     await _database.transaction(() async {
       customerId = (await LocalCustomerVehicleIdentity(_database)
           .resolve(businessId, customerId))!;
+      final fields = <String, Object?>{
+        'year': year,
+        'make': make,
+        'model': model,
+        'vin': vin,
+        'license_plate': licensePlate,
+        'license_state': licenseState,
+        'mileage': mileage?.toDouble(),
+        'color': color,
+        'key_password': keyPassword,
+      };
+      if (changedFields != null) {
+        final saved = await _database.customSelect(
+          'SELECT year, make, model, vin, license_plate, license_state, '
+          'mileage, color, key_password FROM local_vehicles WHERE business_id=? AND id=?',
+          variables: [Variable(businessId), Variable(id)],
+        ).getSingleOrNull();
+        // Some older customer snapshots still expose a vehicle that has not
+        // been indexed locally. Preserve that snapshot when it is all we have.
+        final original = originalVehicle;
+        final current = saved?.data ??
+            (original?['id']?.toString() == id ? original : null);
+        if (current == null) {
+          throw StateError('The saved vehicle could not be found. Reopen its details and try again.');
+        }
+        for (final key in fields.keys.toList()) {
+          if (!changedFields.contains(key) && current.containsKey(key)) {
+            fields[key] = current[key];
+          }
+        }
+      }
       await _database.customStatement(
         '''
         INSERT INTO local_vehicles (
@@ -203,7 +243,7 @@ class OfflineCustomerVehicleAdminService {
           color=excluded.color, key_password=excluded.key_password,
           sync_state='pending'
         ''',
-        [id, businessId, year, make, model, vin, licensePlate, licenseState, mileage?.toDouble(), color, keyPassword],
+        [id, businessId, ...fields.values],
       );
       if (creating) {
         await _database.customStatement(
@@ -222,15 +262,7 @@ class OfflineCustomerVehicleAdminService {
         {
           'customer_id': customerId,
           if (creating) 'idempotent_v1': true,
-          'make': make,
-          'model': model,
-          'year': year,
-          'vin': vin,
-          'license_plate': licensePlate,
-          'license_state': licenseState,
-          'mileage': mileage,
-          'color': color,
-          'key_password': keyPassword,
+          ...fields,
         },
       );
     });
