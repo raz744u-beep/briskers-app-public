@@ -69,6 +69,7 @@ class HomeScreen extends StatefulWidget {
     this.attentionRefreshToken = 0,
     this.estimatesNavigationBar,
     this.onOpenOwnerSection,
+    this.dashboardReports,
     this.navigationColors = const {},
   });
 
@@ -89,6 +90,7 @@ class HomeScreen extends StatefulWidget {
   final int attentionRefreshToken;
   final Widget? estimatesNavigationBar;
   final ValueChanged<ShopNavigationSection>? onOpenOwnerSection;
+  final LocalOwnerReports? dashboardReports;
   final Map<ShopNavigationSection, Color> navigationColors;
 
   @override
@@ -100,7 +102,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   StreamSubscription<(String, String)>? _recentSubscription;
   List<RecentRecord> _recent = const [];
   (String, String)? _recentScope;
-  late final _closeoutReports = LocalOwnerReports();
+  late final _closeoutReports = widget.dashboardReports ?? LocalOwnerReports();
   FridayCloseoutSchedule _closeoutSchedule = const FridayCloseoutSchedule();
   StreamSubscription<String>? _closeoutPreferencesChanges;
   Timer? _closeoutTimer;
@@ -110,6 +112,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   StreamSubscription<String>? _overviewPreferencesChanges;
   Future<OwnerQuickViewSnapshot?>? _quickViewRefresh;
   OwnerQuickViewSnapshot? _quickViewCached;
+  Timer? _dashboardReviewTimer;
+  Future<void>? _dashboardReviewWork;
+  bool _dashboardReviewPending = false;
+  bool _dashboardVisible = false;
+  bool _dashboardScrolling = false;
   int _dashboardReviewRequest = 0;
   int? _paymentsToReview;
   int? _invoicesMissingExpenses;
@@ -279,7 +286,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     if (state == AppLifecycleState.resumed) {
       unawaited(_catchUpRecurring());
       if (widget.roleCode == 'owner') _updateCloseoutWindow();
-      unawaited(_loadDashboardReviewCounts());
+      _scheduleDashboardReview();
     }
   }
 
@@ -319,7 +326,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     _overviewPreferencesChanges =
         OwnerReportPreferences.overviewChanges.listen((business) {
       if (business == widget.businessId) {
-        unawaited(_loadDashboardReviewCounts());
+        _dashboardReviewRequest++;
+        _quickViewRefresh = null;
+        _scheduleDashboardReview();
       }
     });
     unawaited(_loadCloseoutPreferences());
@@ -340,7 +349,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       unawaited(_loadAttention());
     });
     _loadAttention();
-    unawaited(_loadDashboardReviewCounts());
+    _scheduleDashboardReview();
     _loadWeather();
     BriskersConnectionModeController.instance.addListener(_onConnectionMode);
   }
@@ -352,6 +361,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   @override
   void dispose() {
     _closeoutTimer?.cancel();
+    _dashboardReviewTimer?.cancel();
     unawaited(_closeoutPreferencesChanges?.cancel());
     unawaited(_overviewPreferencesChanges?.cancel());
     unawaited(_recentSubscription?.cancel());
@@ -359,6 +369,21 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     BriskersConnectionModeController.instance.removeListener(_onConnectionMode);
     super.dispose();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final visible = TickerMode.of(context) &&
+        ModalRoute.isCurrentOf(context) != false;
+    if (_dashboardVisible == visible) return;
+    _dashboardVisible = visible;
+    if (!visible) {
+      _dashboardScrolling = false;
+      _dashboardReviewTimer?.cancel();
+    } else if (_dashboardReviewPending) {
+      _scheduleDashboardReview();
+    }
   }
 
   @override
@@ -384,6 +409,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
     if (oldWidget.businessId != widget.businessId ||
         oldWidget.roleCode != widget.roleCode) {
+      _dashboardReviewRequest++;
+      _dashboardReviewPending = false;
+      _dashboardReviewTimer?.cancel();
       _quickViewCached = null;
       _quickViewRefresh = null;
       _paymentsToReview = null;
@@ -393,7 +421,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         oldWidget.roleCode != widget.roleCode ||
         oldWidget.invoicesOpenCount != widget.invoicesOpenCount ||
         oldWidget.attentionRefreshToken != widget.attentionRefreshToken) {
-      unawaited(_loadDashboardReviewCounts());
+      _scheduleDashboardReview();
     }
     if (oldWidget.businessId != widget.businessId ||
         oldWidget.roleCode != widget.roleCode ||
@@ -1383,6 +1411,47 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
   }
 
+  void _scheduleDashboardReview() {
+    if (!mounted || widget.roleCode != 'owner' || widget.businessId.isEmpty) {
+      return;
+    }
+    _dashboardReviewPending = true;
+    _dashboardReviewTimer?.cancel();
+    if (!_dashboardVisible || _dashboardScrolling || _dashboardReviewWork != null) {
+      return;
+    }
+    // Home receives overlapping invalidations when the dock and local
+    // subscriptions update together. Let the current interaction settle.
+    _dashboardReviewTimer = Timer(const Duration(milliseconds: 350), () {
+      unawaited(_startDashboardReview());
+    });
+  }
+
+  bool _onDashboardScroll(ScrollNotification notification) {
+    if (notification.depth != 0) return false;
+    if (notification is ScrollStartNotification) {
+      _dashboardScrolling = true;
+      _dashboardReviewTimer?.cancel();
+    } else if (notification is ScrollEndNotification) {
+      _dashboardScrolling = false;
+      if (_dashboardReviewPending) _scheduleDashboardReview();
+    }
+    return false;
+  }
+
+  Future<void> _startDashboardReview() {
+    final active = _dashboardReviewWork;
+    if (active != null) return active;
+    _dashboardReviewPending = false;
+    _dashboardReviewTimer?.cancel();
+    final work = _loadDashboardReviewCounts().whenComplete(() {
+      _dashboardReviewWork = null;
+      if (_dashboardReviewPending) _scheduleDashboardReview();
+    });
+    _dashboardReviewWork = work;
+    return work;
+  }
+
   Future<void> _loadDashboardReviewCounts() async {
     final request = ++_dashboardReviewRequest;
     final business = widget.businessId;
@@ -1425,6 +1494,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
     final counts = await Future.wait([payments(), expenses()]);
     if (!mounted || request != _dashboardReviewRequest) return;
+    if (counts[0] == _paymentsToReview && counts[1] == _invoicesMissingExpenses) {
+      return;
+    }
     setState(() {
       _paymentsToReview = counts[0];
       _invoicesMissingExpenses = counts[1];
@@ -1461,20 +1533,29 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
   }
 
+  Future<OwnerQuickViewSnapshot?> _quickViewOnDemand(String business) async {
+    while (mounted && widget.roleCode == 'owner' && widget.businessId == business) {
+      final refresh = _quickViewRefresh;
+      if (refresh != null) return refresh;
+      final work = _startDashboardReview();
+      final started = _quickViewRefresh;
+      if (started != null) return started;
+      await work;
+    }
+    return null;
+  }
+
   Future<void> _openFinancialQuickView() async {
     if (widget.roleCode != 'owner' || widget.businessId.isEmpty) return;
-    if (_quickViewRefresh == null) {
-      unawaited(_loadDashboardReviewCounts());
-    }
-    final refresh = _quickViewRefresh;
-    if (refresh == null) return;
+    final business = widget.businessId;
+    final refresh = _quickViewRefresh ?? _quickViewOnDemand(business);
     await OwnerReportsScreen.showQuickView(
       context,
       snapshot: refresh,
       cached: _quickViewCached,
     );
-    if (mounted && _quickViewCached == null &&
-        identical(refresh, _quickViewRefresh)) {
+    if (mounted && widget.businessId == business && _quickViewCached == null &&
+        _dashboardReviewWork == null) {
       // A failed first read can be retried the next time Quick View is opened.
       _quickViewRefresh = null;
     }
@@ -1495,7 +1576,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         ),
       ),
     );
-    if (mounted) unawaited(_loadDashboardReviewCounts());
+    if (mounted) _scheduleDashboardReview();
   }
 
   Future<void> _openPaymentReconciliation() async {
@@ -1530,7 +1611,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         );
       }),
     ));
-    if (mounted) unawaited(_loadDashboardReviewCounts());
+    if (mounted) _scheduleDashboardReview();
   }
 
   Widget _ownerDashboard() {
@@ -1663,9 +1744,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       color: Colors.white,
       child: SafeArea(
         bottom: false,
-        child: ListView(
-          padding: EdgeInsets.zero,
-          children: [
+        child: NotificationListener<ScrollNotification>(
+          onNotification: _onDashboardScroll,
+          child: ListView(
+            padding: EdgeInsets.zero,
+            children: [
             ConstrainedBox(
               constraints: const BoxConstraints(minHeight: 158),
               child: Stack(
@@ -1674,12 +1757,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     right: -12,
                     top: 22,
                     width: 230,
-                    child: Opacity(
-                      opacity: 0.20,
-                      child: Image.asset(
-                        'assets/home_car.png',
-                        fit: BoxFit.contain,
-                      ),
+                    child: Image.asset(
+                      'assets/home_car.png',
+                      cacheWidth: (230 * MediaQuery.devicePixelRatioOf(context)).ceil(),
+                      opacity: const AlwaysStoppedAnimation<double>(0.20),
+                      fit: BoxFit.contain,
                     ),
                   ),
                   Padding(
@@ -1988,7 +2070,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               _recentlyViewed(),
             ],
             const SizedBox(height: 24),
-          ],
+            ],
+          ),
         ),
       ),
     );

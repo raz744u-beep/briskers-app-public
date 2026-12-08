@@ -14,12 +14,77 @@ import 'package:briskers_app/services/local_document_detail_cache.dart';
 import 'package:briskers_app/services/local_catalog_repository.dart';
 import 'package:briskers_app/services/catalog_sync_service.dart';
 import 'package:briskers_app/services/local_job_work_date.dart';
+import 'package:briskers_app/services/local_owner_reports.dart';
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+class _CountingDashboardReports extends LocalOwnerReports {
+  _CountingDashboardReports(BriskersLocalDatabase database)
+      : super(database: database);
+
+  int reads = 0;
+
+  @override
+  Future<OwnerReportData> load(String business, {required bool isOwner}) async {
+    reads++;
+    return OwnerReportData(
+      business: business, invoices: [], transactions: [], jobs: [],
+      expenses: [], labor: [],
+    );
+  }
+}
+
 void main() {
+  testWidgets('Home merges dashboard refreshes and pauses them offstage', (
+    tester,
+  ) async {
+    final (db, _) = await _offlineShop(tester);
+    final reports = _CountingDashboardReports(db);
+    final state = ValueNotifier((visible: false, token: 0));
+    addTearDown(state.dispose);
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: ValueListenableBuilder(
+          valueListenable: state,
+          builder: (context, page, _) => TickerMode(
+            enabled: page.visible,
+            child: HomeScreen(
+              businessId: 'shop',
+              roleCode: 'owner',
+              jobsCount: 0,
+              attentionRefreshToken: page.token,
+              dashboardReports: reports,
+              onCustomersTap: () {},
+              onAppointmentsTap: () {},
+              onJobsTap: () {},
+              onInvoicesTap: () {},
+              onMoreTap: () {},
+            ),
+          ),
+        ),
+      ),
+    ));
+    await tester.pump(const Duration(seconds: 1));
+    expect(reports.reads, 0);
+    state.value = (visible: true, token: 1);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    state.value = (visible: true, token: 2);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 349));
+    expect(reports.reads, 0);
+    await tester.pump(const Duration(milliseconds: 2));
+    expect(reports.reads, 1);
+    state.value = (visible: false, token: 3);
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    expect(reports.reads, 1);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+
   testWidgets('Owner opens Items and Expenses separately from the review card', (
     tester,
   ) async {

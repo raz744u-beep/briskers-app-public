@@ -97,18 +97,19 @@ void main() {
       final nameStyle = tester.widget<Text>(customer).style!;
       final invoiceStyle = tester.widget<Text>(invoice).style!;
       final jobStyle = tester.widget<Text>(job).style!;
-      expect(invoiceStyle.color, jobStyle.color);
-      for (final style in [invoiceStyle, jobStyle]) {
-        expect(style.fontWeight, nameStyle.fontWeight);
-        expect(style.decoration, TextDecoration.underline);
-      }
+      expect(invoiceStyle, nameStyle);
+      expect(invoiceStyle.decoration, isNull);
+      expect(jobStyle.fontWeight, nameStyle.fontWeight);
+      expect(jobStyle.decoration, TextDecoration.underline);
+      expect(jobStyle.fontSize, 16);
       expect(tester.getTopLeft(invoice).dx, lessThan(tester.getTopLeft(customer).dx));
       expect(tester.getCenter(invoice).dy, closeTo(tester.getCenter(customer).dy, 1));
       expect(tester.getTopLeft(job).dx, greaterThan(tester.getTopRight(vehicle).dx));
       final card = tester.widget<JobListApprovedCard>(find.ancestor(
         of: invoice, matching: find.byType(JobListApprovedCard),
       ));
-      expect(card.onOpenInvoice, isNotNull);
+      expect(card.onOpenInvoice, isNull);
+      expect(card.onOpen, isNotNull);
       expect(card.onOpenJob, isNotNull);
       final standalone = tester.widget<JobListApprovedCard>(find.ancestor(
         of: find.text('#6373'), matching: find.byType(JobListApprovedCard),
