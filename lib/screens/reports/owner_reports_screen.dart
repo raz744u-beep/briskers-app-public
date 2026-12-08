@@ -670,7 +670,7 @@ class _OwnerReportsScreenState extends State<OwnerReportsScreen>
               final name = excluded.job?['customer_name'] ??
                   excluded.invoices.first['customer_name'];
               final title = [
-                if (number != null) number,
+                ?number,
                 if (name != null && name.toString().trim().isNotEmpty) name,
               ].join(' · ');
               return Column(
