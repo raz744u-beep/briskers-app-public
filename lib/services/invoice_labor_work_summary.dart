@@ -1,6 +1,9 @@
 import 'dart:async';
 import 'dart:io';
 
+// Owner-approved start of the current payroll workflow, in shop-local time.
+const invoicePayrollCutover = '2026-11-09';
+
 String _descriptionKey(String value) =>
     value.trim().replaceAll(RegExp(r'\s+'), ' ').toLowerCase();
 

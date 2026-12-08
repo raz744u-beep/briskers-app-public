@@ -62,6 +62,28 @@ class YearEndReportPdf {
         for (final issue in report.issues)
           pw.Paragraph(text: issue.replaceAll('→', '>')),
       ],
+      if (report.labor case final labor?) ...[
+        _heading('2026 labor profit'),
+        _table(
+          ['Labor summary', 'Amount'],
+          [
+            [
+              'Invoiced labor sales before tax, including unpaid invoices',
+              _money(labor.salesCents),
+            ],
+            ['Recorded mechanic payroll', _money(labor.payrollCents)],
+            [
+              labor.issues.isEmpty
+                  ? 'Labor profit before overhead'
+                  : 'Provisional labor profit',
+              _money(labor.profitCents),
+            ],
+          ],
+          numeric: {1},
+        ),
+        for (final issue in labor.issues)
+          pw.Paragraph(text: issue.replaceAll('→', '>')),
+      ],
       _heading('Yearly payments'),
       _table(
         ['Person', 'Payments', 'Total paid', '1099-NEC worksheet'],

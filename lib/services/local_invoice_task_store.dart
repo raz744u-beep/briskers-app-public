@@ -17,7 +17,7 @@ class LocalInvoiceTaskStore {
   final BriskersLocalDatabase db;
   // Owner cutoff: through Sunday November 8, shop-local calendar date.
   // Historical completion is not evidence that a mechanic was paid.
-  static const payrollCutover = '2026-11-09';
+  static const payrollCutover = invoicePayrollCutover;
   static bool currentPayrollDate(Object? value) {
     if (value is! String || !RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(value)) return false;
     final parsed = DateTime.tryParse(value);

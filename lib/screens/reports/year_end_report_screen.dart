@@ -528,6 +528,36 @@ class _YearEndReportScreenState extends State<YearEndReportScreen> {
           for (final issue in report.issues)
             Padding(padding: const EdgeInsets.only(top: 8), child: Text(issue)),
         ]),
+      if (report.labor case final labor?)
+        _section(
+          '2026 labor profit',
+          Icons.build_outlined,
+          BriskersColors.tabGreen,
+          [
+            _amountRow(
+              'Invoiced labor sales',
+              'Before tax, including unpaid invoices',
+              labor.salesCents,
+            ),
+            _amountRow(
+              'Recorded mechanic payroll',
+              'Paid during this period',
+              labor.payrollCents,
+            ),
+            _amountRow(
+              labor.issues.isEmpty
+                  ? 'Labor profit'
+                  : 'Provisional labor profit',
+              'Before shop overhead',
+              labor.profitCents,
+            ),
+            for (final issue in labor.issues)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text(issue),
+              ),
+          ],
+        ),
       _section(
         'Yearly payments',
         Icons.payments_outlined,

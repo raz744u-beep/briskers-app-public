@@ -719,13 +719,15 @@ class _OwnerReportsScreenState extends State<OwnerReportsScreen>
         const SizedBox(height: 16),
         _summaries([
           (
-            title: 'Average profit\nper job',
+            title: figures.estimatedJobs == 0
+                ? 'Average profit\nper job' : 'Avg. estimated\nprofit per job',
             value: _money(figures.averageProfit),
             icon: Icons.payments_outlined,
             color: BriskersColors.tabGreen,
           ),
           (
-            title: 'Job profit\nmargin',
+            title: figures.estimatedJobs == 0
+                ? 'Job profit\nmargin' : 'Estimated job\nprofit margin',
             value: _percent(figures.margin),
             icon: Icons.percent,
             color: BriskersColors.tabGreen,
@@ -737,6 +739,15 @@ class _OwnerReportsScreenState extends State<OwnerReportsScreen>
           'Profit uses the included jobs only. Margin is before shop overhead and excludes sales tax.',
           style: const TextStyle(fontSize: 12, color: BriskersColors.secondaryText),
         ),
+        if (figures.estimatedJobs > 0)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Text(
+              '${figures.estimatedJobs} of the included jobs use estimated 2026 '
+              r'labor cost of $40 per billed hour where payroll cost is unavailable.',
+              style: const TextStyle(fontSize: 12, color: BriskersColors.secondaryText),
+            ),
+          ),
         if (figures.excludedJobs.isNotEmpty)
           TextButton.icon(
             style: TextButton.styleFrom(foregroundColor: BriskersColors.tabGreen),

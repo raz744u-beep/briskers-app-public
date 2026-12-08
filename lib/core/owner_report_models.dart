@@ -5,6 +5,9 @@ import '../services/invoice_labor_work_summary.dart';
 part 'owner_report_period.dart';
 
 typedef ReportRow = Map<String, dynamic>;
+const _historicalLaborYear = 2026;
+const _historicalLaborBillingRate = 15000;
+const _historicalLaborCostRate = 4000;
 
 typedef ReportPaymentMatch = ({
   String invoiceId,
@@ -194,12 +197,14 @@ class ReportJobFigure {
     required this.issues,
     this.invoices = const [],
     this.invoiceIssues = const {},
+    this.estimatedLabor = false,
   });
   final ReportRow job;
   final int? sales, expenses, labor;
   final List<String> issues;
   final List<ReportRow> invoices;
   final Map<Object, Set<String>> invoiceIssues;
+  final bool estimatedLabor;
   int? get profit => sales == null || expenses == null || labor == null
       ? null
       : sales! - expenses! - labor!;
@@ -219,9 +224,10 @@ class ReportJobProfitability {
     required this.sales,
     required this.profit,
     required this.excludedJobs,
+    required this.estimatedJobs,
   });
 
-  final int invoicedJobs, includedJobs, sales, profit;
+  final int invoicedJobs, includedJobs, sales, profit, estimatedJobs;
   final List<ReportJobProfitExclusion> excludedJobs;
 
   int? get averageProfit =>
@@ -476,12 +482,18 @@ class OwnerReportData {
     );
   }();
 
-  ReportJobFigure jobFigure(ReportRow job, {required bool projected}) =>
+  ReportJobFigure jobFigure(
+    ReportRow job, {
+    required bool projected,
+    bool estimateHistoricalLabor = false,
+  }) =>
       _figures.putIfAbsent(
-        '${job['id']}:$projected',
-        () => _jobFigure(job, projected),
+        '${job['id']}:$projected:$estimateHistoricalLabor',
+        () => _jobFigure(job, projected, estimateHistoricalLabor),
       );
-  ReportJobFigure _jobFigure(ReportRow job, bool projected) {
+  ReportJobFigure _jobFigure(
+    ReportRow job, bool projected, bool estimateHistoricalLabor,
+  ) {
     final id = job['id']?.toString();
     final docs = invoices.where((r) => r['job_id'] == id).toList();
     final ids = docs.map((r) => r['id']).toSet();
@@ -529,7 +541,7 @@ class OwnerReportData {
     }
     if (!expenseReadable) issues.add('Some job expenses are unreadable.');
     final credits = labor.where((r) => r['job_id'] == id).toList();
-    var laborTotal = 0, laborKnown = true;
+    var laborTotal = 0, laborKnown = true, estimatedLabor = false;
     final seenCredits = <String>{};
     for (final r in credits) {
       if (!seenCredits.add((r['allocation_id'] ?? r['id']).toString())) {
@@ -578,6 +590,8 @@ class OwnerReportData {
         laborTotal += paid + (remaining * rate / 60).round();
       }
     }
+    final hasUnlinkedCredits = credits.any((r) =>
+      r['invoice_id'] == null || (r['source_line_id'] ?? r['labor_line_id']) == null);
     for (final doc in docs) {
       if (doc['lines'] is! List) {
         laborKnown = false;
@@ -587,17 +601,29 @@ class OwnerReportData {
       for (final line in (doc['lines'] as List).whereType<Map>().where(
         isInvoiceLaborLine,
       )) {
-        if (line['id'] == null ||
-            !credits.any(
-              (r) =>
-                  r['source_active'] != 0 &&
-                  r['duplicate_of_task_id'] == null &&
-                  r['invoice_id'] == doc['id'] &&
-                  (r['source_line_id'] ?? r['labor_line_id']) == line['id'],
-            )) {
-          laborKnown = false;
-          flagInvoice(doc['id'], 'A labor line has no active mechanic assignment.');
+        final linked = credits.where((r) =>
+          line['id'] != null && r['invoice_id'] == doc['id'] &&
+            (r['source_line_id'] ?? r['labor_line_id']) == line['id']);
+        if (linked.any((r) => r['source_active'] != 0 &&
+            r['duplicate_of_task_id'] == null)) {
+          continue;
         }
+        final hours = reportNumber(line['quantity']);
+        final invoiceDate = dateOf(doc['document_date']);
+        if (estimateHistoricalLabor && !projected &&
+            invoiceDate != null && invoiceDate.year == _historicalLaborYear &&
+            invoiceDate.isBefore(DateTime.parse(invoicePayrollCutover)) &&
+            !hasUnlinkedCredits && linked.isEmpty &&
+            (line['id'] != null || credits.isEmpty) &&
+            reportCents(line['unit_price']) == _historicalLaborBillingRate &&
+            hours.isFinite && hours > 0 &&
+            (hours * _historicalLaborCostRate).isFinite) {
+          laborTotal += (hours * _historicalLaborCostRate).round();
+          estimatedLabor = true;
+          continue;
+        }
+        laborKnown = false;
+        flagInvoice(doc['id'], 'A labor line has no active mechanic assignment.');
       }
     }
     if (!laborKnown) {
@@ -611,6 +637,7 @@ class OwnerReportData {
       issues: issues,
       invoices: docs,
       invoiceIssues: invoiceIssues,
+      estimatedLabor: estimatedLabor,
     );
   }
 
@@ -627,7 +654,7 @@ class OwnerReportData {
       }
     }
 
-    var included = 0, sales = 0, profit = 0;
+    var included = 0, sales = 0, profit = 0, estimated = 0;
     final jobsById = {for (final job in jobs) job['id'].toString(): job};
     final excluded = <ReportJobProfitExclusion>[];
     for (final MapEntry(key: id, value: selected) in invoicedJobs.entries) {
@@ -641,7 +668,7 @@ class OwnerReportData {
           ]));
         continue;
       }
-      final figure = jobFigure(job, projected: false);
+      final figure = jobFigure(job, projected: false, estimateHistoricalLabor: true);
       final jobProfit = figure.profit;
       if (jobProfit == null) {
         excluded.add((job: job, invoices: figure.invoices, reasons: figure.issues,
@@ -649,6 +676,7 @@ class OwnerReportData {
         continue;
       }
       included++;
+      if (figure.estimatedLabor) estimated++;
       sales += figure.sales!;
       profit += jobProfit;
     }
@@ -658,6 +686,7 @@ class OwnerReportData {
       sales: sales,
       profit: profit,
       excludedJobs: excluded,
+      estimatedJobs: estimated,
     );
   }
 
@@ -967,6 +996,42 @@ class OwnerReportData {
     return rows;
   }
 
+  ({int cents, int incompleteInvoices}) invoicedLaborSales(ReportPeriod period) {
+    var cents = 0;
+    var incompleteInvoices = 0;
+    for (final invoice in invoices) {
+      final date = dateOf(invoice['document_date']);
+      if (date != null && !period.containsDate(date)) continue;
+      final lines = invoice['lines'];
+      if (date == null || lines is! List) {
+        incompleteInvoices++;
+        continue;
+      }
+      var incomplete = false;
+      for (final line in lines) {
+        if (line is! Map) {
+          incomplete = true;
+        } else if (isInvoiceLaborLine(line)) {
+          final net = _invoiceLineRevenue(line);
+          if (net == null) {
+            incomplete = true;
+          } else {
+            cents += net;
+          }
+        }
+      }
+      if (incomplete) incompleteInvoices++;
+    }
+    return (cents: cents, incompleteInvoices: incompleteInvoices);
+  }
+
+  static int? _invoiceLineRevenue(Map line) {
+    final quantity = num.tryParse('${line['quantity']}');
+    final price = num.tryParse('${line['unit_price']}');
+    return reportCents(line['net_amount']) ??
+        (quantity == null || price == null ? null : reportCents(quantity * price));
+  }
+
   List<ItemReportRow> _buildItemReport(ReportPeriod p) {
     final groups = <String, ItemReportRow>{};
     for (final doc in invoicesIn(p)) {
@@ -993,9 +1058,7 @@ class OwnerReportData {
           ),
         );
         final qty = reportNumber(line['quantity']);
-        final revenue =
-            reportCents(line['net_amount']) ??
-            reportCents(qty * reportNumber(line['unit_price']));
+        final revenue = _invoiceLineRevenue(line);
         group.quantity += qty;
         group.revenue += revenue ?? 0;
         group.invoiceIds.add(doc['id'].toString());

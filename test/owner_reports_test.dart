@@ -224,6 +224,25 @@ void main() {
       contains('The original historical payroll cost is unavailable.'));
   });
 
+  test('2026 pre-cutover jobs estimate only unassigned standard-rate labor', () {
+    final year = ReportPeriod(DateTime(2026), DateTime(2026, 12, 31));
+    final oldInvoice = invoice(date: '2026-10-19', total: 1180, lines: [
+      {'id': 'line', 'name': 'Labor', 'quantity': 8, 'unit_price': 150},
+    ]);
+    final report = data(docs: [oldInvoice], credits: [], spend: [expense('parts', 50)]);
+    final result = report.jobProfitability(year);
+    expect(result.includedJobs, 1);
+    expect(result.estimatedJobs, 1);
+    // A discount reduced the invoice before tax to $1,100.
+    expect(result.averageProfit, 73000);
+    expect(report.jobFigure(report.jobs.single, projected: false).profit, isNull);
+    expect(data(docs: [{...oldInvoice, 'document_date': '2026-11-09'}], credits: [])
+      .jobProfitability(year).includedJobs, 0);
+    expect(data(docs: [oldInvoice], credits: [
+      credit(actual: 480, paidMinutes: 480, paid: 33000, done: true),
+    ]).jobProfitability(year).estimatedJobs, 0);
+  });
+
   test('customer margin requires known profit and positive sales', () {
     final row = CustomerReportRow('customer', 'Sample Customer')
       ..sales = 10000

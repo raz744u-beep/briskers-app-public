@@ -56,6 +56,44 @@ class YearEndReport {
          for (final employee in payroll.employees)
            if (!employee.historical) YearEndPay(employee),
        ] {
+    if (period.start.year == 2026) {
+      final sales = financial.invoicedLaborSales(period);
+      final mechanics = payroll.employees.where(
+        (row) => row.isMechanic == true,
+      );
+      final mechanicPay = mechanics.fold<int>(
+        0,
+        (total, row) => row.payments.fold(
+          total,
+          (sum, pay) => sum + (pay.grossCents ?? pay.cents ?? 0),
+        ),
+      );
+      final unidentified = payroll.employees
+          .where((row) => row.isMechanic == null)
+          .fold<int>(0, (total, row) => total + row.payments.length);
+      final review = [
+        if (sales.incompleteInvoices > 0)
+          '${sales.incompleteInvoices} invoices could not be checked for labor sales.',
+        if (unidentified > 0)
+          '$unidentified payroll entries are for people whose role could not be verified.',
+        if (payroll.review.isNotEmpty)
+          'Some payroll entries need review in Reports → Employees.',
+        if (mechanics.any(
+          (row) => YearEndPay(row).issues(worksheet: false).isNotEmpty,
+        ))
+          'Some mechanic payments have the same date and amount. Check for duplicates.',
+      ];
+      labor = (
+        salesCents: sales.cents,
+        payrollCents: mechanics.isEmpty ? null : mechanicPay,
+        profitCents: mechanics.isEmpty || sales.incompleteInvoices > 0
+            ? null
+            : sales.cents - mechanicPay,
+        issues: review,
+      );
+    } else {
+      labor = null;
+    }
     final categories = <String, YearEndExpenseCategory>{};
     var undated = 0;
     var missingAmounts = 0;
@@ -124,6 +162,13 @@ class YearEndReport {
 
   final ReportPeriod period;
   final List<YearEndPay> people;
+  late final ({
+    int salesCents,
+    int? payrollCents,
+    int? profitCents,
+    List<String> issues,
+  })?
+  labor;
   late final List<YearEndExpenseCategory> expenseCategories;
   late final List<String> issues;
 

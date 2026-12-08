@@ -536,12 +536,22 @@ void main() {
     addTearDown(() => tester.binding.setSurfaceSize(null));
     reports.snapshot = OwnerReportData(
       business: 'shop',
-      invoices: [{...fixture().invoices.single, 'job_id': 'missing-job'}],
-      transactions: [], jobs: [], expenses: [], labor: [],
+      invoices: [
+        {...fixture().invoices.single, 'job_id': 'missing-job'},
+        {...fixture().invoices.single, 'id': 'historical-invoice',
+          'job_id': 'historical-job', 'document_date': '2026-11-06',
+          'total_amount': 150, 'tax_amount': 0, 'lines': [
+            {'id': 'labor', 'name': 'Labor', 'quantity': 1, 'unit_price': 150},
+          ]},
+      ],
+      transactions: [], jobs: [{'id': 'historical-job'}], expenses: [], labor: [],
     );
     await open(tester);
     await tab(tester, 'Financial');
-    expect(find.textContaining('0 of 1 linked jobs included'), findsOneWidget);
+    expect(find.textContaining('1 of 2 linked jobs included'), findsOneWidget);
+    expect(find.textContaining(r'labor cost of $40 per billed hour'), findsOneWidget);
+    await tester.ensureVisible(find.text('Review 1 excluded job'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Review 1 excluded job'));
     await tester.pumpAndSettle();
     expect(find.text('Jobs excluded from profit'), findsOneWidget);

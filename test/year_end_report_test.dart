@@ -20,7 +20,11 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'support/handoff_qa_fonts.dart';
 
 YearEndReport _report(ReportPeriod period) {
-  final chris = EmployeeReportRow('contractor-a', 'Sample Contractor A');
+  final chris = EmployeeReportRow(
+    'contractor-a',
+    'Sample Contractor A',
+    position: 'Mechanic',
+  );
   chris.payments.addAll([
     (
       date: period.start,
@@ -57,7 +61,17 @@ YearEndReport _report(ReportPeriod period) {
     ),
     financial: OwnerReportData(
       business: 'shop',
-      invoices: [],
+      invoices: [
+        {
+          'id': 'invoice',
+          'kind': 'invoice',
+          'document_date': '${period.start.year}-01-01',
+          'lines': [
+            {'name': 'Labor', 'net_amount': 1200},
+            {'name': 'Water pump', 'net_amount': 300},
+          ],
+        },
+      ],
       jobs: [],
       expenses: [],
       labor: [],
@@ -138,6 +152,9 @@ void main() {
       final report = _report(YearEndReport.calendarYear(2026, today));
       expect(report.period.end, today);
       expect(report.isYearToDate, isTrue);
+      expect(report.labor?.salesCents, 120000);
+      expect(report.labor?.payrollCents, 45000);
+      expect(report.labor?.profitCents, 75000);
       expect(
         YearEndReport.calendarYear(2025, today).end,
         DateTime(2025, 12, 31),
@@ -261,6 +278,11 @@ void main() {
     expect(header.didExceedMaxLines, isFalse);
     expect(find.text('Share accountant PDF'), findsOneWidget);
     expect(find.text('Yearly payments'), findsOneWidget);
+    if (years.first == 2026) {
+      expect(find.text('2026 labor profit'), findsOneWidget);
+      expect(find.text('Recorded mechanic payroll'), findsOneWidget);
+      expect(find.text(r'$750.00'), findsOneWidget);
+    }
     final paymentIcon = tester.widget<Icon>(
       find.byIcon(Icons.payments_outlined),
     );

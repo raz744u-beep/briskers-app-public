@@ -41,14 +41,26 @@ class EmployeeReportRow {
     this.name, {
     this.historical = false,
     this.inactive = false,
+    this.position,
   });
 
   final String id;
   final String name;
   final bool historical;
   final bool inactive;
+  final String? position;
   final labor = <EmployeeReportLabor>[];
   final payments = <EmployeeReportPayment>[];
+
+  bool? get isMechanic {
+    final normalized = position?.trim().toLowerCase();
+    if (normalized != null && normalized.isNotEmpty &&
+        !const {'employee', 'staff', 'no position'}.contains(normalized)) {
+      return normalized.contains('mechanic') || normalized.contains('technician') ||
+          const {'foreman', 'shop foreman'}.contains(normalized);
+    }
+    return labor.isEmpty ? null : true;
+  }
 
   int get completed => labor.fold(0, (total, row) => total + row.minutes);
   int get paid => labor.fold(0, (total, row) => total + row.paidMinutes);
@@ -297,6 +309,8 @@ class LocalEmployeeReports {
           entry.key,
           label.isEmpty ? 'Saved employee' : label,
           inactive: entry.value['active'] == false,
+          position: _text(entry.value['position']) ??
+              _text(entry.value['position_name']) ?? _text(entry.value['role']),
         );
         for (final value in [entry.value['name'], entry.value['nickname']]) {
           if (_normalized(value) case final name?) {
