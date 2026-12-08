@@ -2,6 +2,7 @@ import 'reports/owner_reports_screen.dart';
 import '../core/invoice_attention_projection.dart';
 import '../services/verified_invoice_close_events.dart';
 import '../widgets/recent_records_card.dart';
+import '../widgets/briskers_section_card.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -229,6 +230,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     return RecentRecordsCard(
       key: ValueKey((store.business, store.user)),
       records: _recent,
+      neutralHeader: widget.roleCode == 'owner',
       onOpen: (record) => unawaited(_openRecent(record)),
       onClear: () => unawaited(_clearRecent()),
     );
@@ -1478,7 +1480,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         onBackToDashboard: () => unawaited(_chooseDashboard(regular: true)),
       );
     }
-    final headingColor = BriskersPageAccent.of(context) ?? BriskersColors.today;
     final theme = Theme.of(context);
     final rowStyle = theme.textTheme.titleMedium?.copyWith(
       color: theme.colorScheme.onSurface,
@@ -1505,19 +1506,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         trailing: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Container(
-              constraints: const BoxConstraints(minWidth: 38),
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-              decoration: BoxDecoration(
-                color: (countColor ?? color).withValues(alpha: 0.18),
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Text(count?.toString() ?? '—',
-                textAlign: TextAlign.center,
-                style: rowStyle,
-                semanticsLabel: count == null ? 'Count unavailable' : null,
-              ),
-            ),
+            _DashboardCountPill(count: count, accent: countColor ?? color,
+              textStyle: rowStyle),
             const SizedBox(width: 6),
             SizedBox(
               width: 18,
@@ -1531,32 +1521,38 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       );
     }
 
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16),
-      child: Card(
-        clipBehavior: Clip.antiAlias,
-        child: Column(
-          children: [
-            ListTile(
-              tileColor: headingColor.withValues(alpha: 0.10),
-              title: Text(
-                'Owner Dashboard',
-                style: TextStyle(color: headingColor, fontWeight: FontWeight.w800),
-              ),
-              trailing: friday == null
-                  ? null
-                  : TextButton(
-                      onPressed: () => unawaited(_chooseDashboard(regular: false)),
-                      child: const Text('Friday Closeout'),
-                    ),
-            ),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        BriskersSectionCard(
+          margin: const EdgeInsets.symmetric(horizontal: 16),
+          title: 'Shop Activity',
+          headerGradient: BriskersColors.ownerActivityHeader,
+          headerForeground: BriskersColors.text,
+          surfaceColor: BriskersColors.ownerActivitySurface,
+          headerHeight: 40,
+          titleFontSize: 18,
+          child: Column(children: [
             dashboardRow(ShopNavigationSection.jobs, 'Active jobs',
               widget.onJobsTap, count: widget.jobsCount),
+            const Divider(height: 1, indent: 16, endIndent: 16),
             dashboardRow(ShopNavigationSection.schedule, 'Appointments today',
               widget.onAppointmentsTap, count: widget.appointmentsCount),
+            const Divider(height: 1, indent: 16, endIndent: 16),
             dashboardRow(ShopNavigationSection.invoices, 'Open invoices',
               widget.onInvoicesTap, count: widget.invoicesOpenCount),
-            const Divider(indent: 16, endIndent: 16),
+          ]),
+        ),
+        const SizedBox(height: 12),
+        BriskersSectionCard(
+          margin: const EdgeInsets.symmetric(horizontal: 16),
+          title: 'Financial Review',
+          headerGradient: BriskersColors.ownerFinanceHeader,
+          headerForeground: BriskersColors.text,
+          surfaceColor: BriskersColors.ownerFinanceSurface,
+          headerHeight: 40,
+          titleFontSize: 18,
+          child: Column(children: [
             dashboardRow(
               ShopNavigationSection.reports,
               'Reconcile payments',
@@ -1566,6 +1562,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               subtitle: 'Payments to review',
               icon: Icons.receipt_long_outlined,
             ),
+            const Divider(height: 1, indent: 16, endIndent: 16),
             dashboardRow(
               ShopNavigationSection.expenses,
               'Review Missing Expenses',
@@ -1575,9 +1572,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               subtitle: 'Invoices missing expenses',
               icon: Icons.playlist_add_check,
             ),
-          ],
+          ]),
         ),
-      ),
+      ],
     );
   }
 
@@ -1702,7 +1699,27 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               ),
             ),
             const SizedBox(height: 8),
+            if (owner) ...[
+              BriskersSectionCard(
+                margin: const EdgeInsets.symmetric(horizontal: 16),
+                title: 'Owner Dashboard',
+                headerHeight: 46,
+                titleFontSize: 20,
+                titleMaxLines: 2,
+                expanded: false,
+                action: _closeoutFriday != null && _regularFriday == _closeoutFriday
+                    ? TextButton(
+                        onPressed: () => unawaited(_chooseDashboard(regular: false)),
+                        style: TextButton.styleFrom(foregroundColor: Colors.white),
+                        child: const Text('Friday Closeout'),
+                      )
+                    : null,
+                child: const SizedBox.shrink(),
+              ),
+              const SizedBox(height: 10),
+            ],
             _NeedsAttentionPanel(
+              ownerLayout: owner,
               appointmentRequests:
                   _attentionCount('appointment_requests') + widget.websiteAppointmentCount,
               pendingCloseInvoices:
@@ -1902,8 +1919,39 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 }
 
+class _DashboardCountPill extends StatelessWidget {
+  const _DashboardCountPill({
+    required this.count,
+    required this.accent,
+    required this.textStyle,
+    this.minWidth = 38,
+  });
+
+  final int? count;
+  final Color accent;
+  final TextStyle? textStyle;
+  final double minWidth;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    constraints: BoxConstraints(minWidth: minWidth),
+    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+    decoration: BoxDecoration(
+      color: accent.withValues(alpha: 0.18),
+      borderRadius: BorderRadius.circular(12),
+    ),
+    child: Text(
+      count?.toString() ?? '—',
+      textAlign: TextAlign.center,
+      style: textStyle,
+      semanticsLabel: count == null ? 'Count unavailable' : null,
+    ),
+  );
+}
+
 class _NeedsAttentionPanel extends StatelessWidget {
   const _NeedsAttentionPanel({
+    required this.ownerLayout,
     required this.appointmentRequests,
     required this.pendingCloseInvoices,
     required this.unassignedJobs,
@@ -1915,6 +1963,7 @@ class _NeedsAttentionPanel extends StatelessWidget {
     required this.onViewAll,
   });
 
+  final bool ownerLayout;
   final int appointmentRequests;
   final int pendingCloseInvoices;
   final int unassignedJobs;
@@ -1925,8 +1974,87 @@ class _NeedsAttentionPanel extends StatelessWidget {
   final VoidCallback onUnreadMessages;
   final VoidCallback onViewAll;
 
+  Widget _ownerPanel(BuildContext context) {
+    final style = Theme.of(context).textTheme.bodyMedium?.copyWith(
+      color: BriskersColors.text,
+    );
+    Widget shortcut(
+      IconData icon,
+      Color accent,
+      String label,
+      int count,
+      VoidCallback onTap, {
+      String? accessibilityLabel,
+    }) => InkWell(
+      onTap: onTap,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 48),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
+          child: Row(
+            children: [
+              Icon(icon, color: accent, size: 19),
+              const SizedBox(width: 6),
+              Expanded(child: Text(
+                label, style: style, semanticsLabel: accessibilityLabel,
+              )),
+              const SizedBox(width: 4),
+              _DashboardCountPill(
+                count: count,
+                accent: accent,
+                textStyle: style?.copyWith(fontWeight: FontWeight.w700),
+                minWidth: 25,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    return BriskersSectionCard(
+      margin: const EdgeInsets.symmetric(horizontal: 16),
+      title: 'Needs Attention',
+      headerGradient: BriskersColors.ownerAttentionHeader,
+      headerForeground: BriskersColors.text,
+      surfaceColor: BriskersColors.ownerAttentionSurface,
+      headerHeight: 40,
+      titleFontSize: 18,
+      action: TextButton(
+        onPressed: onViewAll,
+        child: const Text('View All'),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+        child: Table(
+          defaultVerticalAlignment: TableCellVerticalAlignment.middle,
+          border: const TableBorder(
+            horizontalInside: BorderSide(color: BriskersColors.divider),
+            verticalInside: BorderSide(color: BriskersColors.divider),
+          ),
+          children: [
+            TableRow(children: [
+              shortcut(Icons.calendar_month_outlined, BriskersColors.appointments,
+                'Requests', appointmentRequests, onAppointmentRequests,
+                accessibilityLabel: 'Appointment Requests'),
+              shortcut(Icons.receipt_long_outlined, BriskersColors.invoices,
+                'Ready to close', pendingCloseInvoices, onPendingCloseInvoices),
+            ]),
+            TableRow(children: [
+              shortcut(Icons.build_outlined, BriskersColors.jobs,
+                'Unassigned jobs', unassignedJobs, onUnassignedJobs),
+              shortcut(Icons.chat_bubble_outline, BriskersColors.reports,
+                'Unread messages', unreadMessages, onUnreadMessages),
+            ]),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (ownerLayout) return _ownerPanel(context);
+
     Widget item(
       IconData icon,
       int count,

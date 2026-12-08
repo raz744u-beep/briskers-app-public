@@ -1,3 +1,5 @@
+import 'package:briskers_app/core/briskers_colors.dart';
+import 'package:briskers_app/widgets/briskers_section_card.dart';
 import 'package:briskers_app/core/connection_mode.dart';
 import 'package:briskers_app/local/briskers_local_database.dart'
     show BriskersLocalDatabase;
@@ -131,11 +133,31 @@ void main() {
       expect(tester.widget<Text>(number).style, labelStyle);
       expect(tester.getSize(number).height, greaterThan(0));
     }
-    final paymentTile = tester.widget<ListTile>(
-      find.widgetWithText(ListTile, 'Reconcile payments'),
+    final paymentTile = find.widgetWithText(ListTile, 'Reconcile payments');
+    final paymentCount = find.descendant(
+      of: paymentTile, matching: find.textContaining(RegExp(r'^(\d+|—)$')),
     );
-    final paymentPill = (paymentTile.trailing! as Row).children.first as Container;
-    expect((paymentPill.child! as Text).style, (paymentTile.title! as Text).style);
+    expect(tester.widget<Text>(paymentCount).style,
+      tester.widget<Text>(find.text('Reconcile payments')).style);
+    final sectionHeadings = [
+      ('Owner Dashboard', BriskersColors.blueHeader),
+      ('Needs Attention', BriskersColors.ownerAttentionHeader),
+      ('Shop Activity', BriskersColors.ownerActivityHeader),
+      ('Financial Review', BriskersColors.ownerFinanceHeader),
+    ];
+    await tester.fling(find.byType(ListView).first, const Offset(0, 1000), 2000);
+    await tester.pumpAndSettle();
+    expect(find.byWidgetPredicate((widget) =>
+      widget is Image &&
+      widget.image is AssetImage &&
+      (widget.image as AssetImage).assetName == 'assets/briskers_header_logo.png',
+    ), findsOneWidget);
+    for (final (title, gradient) in sectionHeadings) {
+      final card = find.widgetWithText(BriskersSectionCard, title);
+      await tester.scrollUntilVisible(card, 100,
+        scrollable: find.byType(Scrollable).first);
+      expect(tester.widget<BriskersSectionCard>(card).headerGradient, gradient);
+    }
     expect(tester.takeException(), isNull);
     final reviewLabel = find.text('Review Missing Expenses');
     // The unauthenticated fixture can show a startup recurring-expense notice.
