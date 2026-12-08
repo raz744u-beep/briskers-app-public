@@ -321,8 +321,11 @@ void main() {
       expect(t.widget<InkWell>(addressLink.first).onTap, isNotNull);
       await t.tap(find.text('Set Job Profitability Rate'));
       await t.pumpAndSettle();
-      final rateField = find.widgetWithText(TextFormField, 'Rate per hour');
-      expect(t.widget<TextFormField>(rateField).controller!.text, '40.00');
+      final rateField = find.descendant(
+        of: find.widgetWithText(TextFormField, 'Rate per hour'),
+        matching: find.byType(EditableText),
+      );
+      expect(t.widget<EditableText>(rateField).controller.text, '40.00');
       await t.tap(find.text('Link and save rate'));
       await settle(t);
       expect(find.text(r'Job Profitability Rate · $40.00/hr'), findsOneWidget);
