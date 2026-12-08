@@ -721,6 +721,105 @@ class _TasksWorkspaceState extends State<TasksWorkspace> {
     );
   }
 
+  String? _highestPriority(List<Map<String, dynamic>> rows) {
+    String? highest;
+    for (final row in rows) {
+      switch (row['priority']?.toString().trim().toLowerCase()) {
+        case 'high':
+          return 'High';
+        case 'low':
+          highest ??= 'Low';
+        default:
+          highest = 'Normal';
+      }
+    }
+    return highest;
+  }
+
+  Widget _taskTab({
+    required bool general,
+    required List<Map<String, dynamic>> rows,
+  }) {
+    final selected = _general == general;
+    final tab = general ? 'general' : 'service';
+    final priority = _highestPriority(rows);
+    final badgeColor = switch (priority) {
+      'High' => BriskersColors.destructive,
+      'Normal' => BriskersColors.invoices,
+      _ => BriskersColors.secondaryText,
+    };
+    final radius = BorderRadius.circular(22);
+    return Semantics(
+      button: true,
+      selected: selected,
+      child: Ink(
+        decoration: BoxDecoration(
+          color: selected ? const Color(0xFFD7F1EE) : null,
+          border: selected ? Border.all(color: BriskersColors.jobs) : null,
+          borderRadius: radius,
+        ),
+        child: InkWell(
+          key: ValueKey('$tab-tasks-tab'),
+          borderRadius: radius,
+          onTap: () {
+            FocusManager.instance.primaryFocus?.unfocus();
+            if (!selected) setState(() => _general = general);
+          },
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 28),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      general ? 'General Tasks' : 'Service Tasks',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        color: selected
+                            ? const Color(0xFF00575A)
+                            : BriskersColors.ownerDashboardLink,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 4),
+                  Tooltip(
+                    message: priority == null
+                        ? 'No matching tasks'
+                        : 'Highest priority: $priority',
+                    triggerMode: TooltipTriggerMode.manual,
+                    child: Container(
+                      constraints: const BoxConstraints(
+                        minWidth: 24,
+                        minHeight: 24,
+                      ),
+                      alignment: Alignment.center,
+                      padding: const EdgeInsets.symmetric(horizontal: 5),
+                      decoration: ShapeDecoration(
+                        color: badgeColor,
+                        shape: const StadiumBorder(),
+                      ),
+                      child: Text(
+                        '${rows.length}',
+                        key: ValueKey('$tab-tasks-count'),
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final serviceRows = _serviceRows(sort: !_general);
@@ -750,62 +849,13 @@ class _TasksWorkspaceState extends State<TasksWorkspace> {
                     ),
                   ],
                 ),
-              Container(
-                decoration: BoxDecoration(
-                  color: const Color(0xFFE3E7EF),
-                  borderRadius: BorderRadius.circular(22),
-                ),
+              Material(
+                color: const Color(0xFFE7EAF1),
+                borderRadius: BorderRadius.circular(22),
                 child: Row(
                   children: [
-                    for (final option in [false, true])
-                      Expanded(
-                        child: InkWell(
-                          key: ValueKey(
-                            option ? 'general-tasks-tab' : 'service-tasks-tab',
-                          ),
-                          onTap: () {
-                            FocusManager.instance.primaryFocus?.unfocus();
-                            if (_general != option) {
-                              setState(() => _general = option);
-                            }
-                          },
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(vertical: 11),
-                            decoration: BoxDecoration(
-                              color: _general == option
-                                  ? const Color(0xFF007E77)
-                                  : null,
-                              borderRadius: BorderRadius.circular(22),
-                            ),
-                            child: Row(
-                              children: [
-                                const SizedBox(width: 8),
-                                Expanded(child: Text(
-                                  option ? 'General Tasks' : 'Service Tasks',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  textAlign: TextAlign.center,
-                                  style: TextStyle(
-                                    fontWeight: FontWeight.w700,
-                                    color: _general == option
-                                        ? Colors.white
-                                        : const Color(0xFF344054),
-                                  ),
-                                )),
-                                Padding(
-                                  padding: const EdgeInsets.only(right: 10),
-                                  child: Text(
-                                    '${option ? generalRows.length : serviceRows.length}',
-                                    key: ValueKey(option ? 'general-tasks-count' : 'service-tasks-count'),
-                                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700,
-                                      color: _general == option ? Colors.white : const Color(0xFF344054)),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ),
+                    Expanded(child: _taskTab(general: false, rows: serviceRows)),
+                    Expanded(child: _taskTab(general: true, rows: generalRows)),
                   ],
                 ),
               ),

@@ -1,3 +1,4 @@
+import 'package:briskers_app/core/briskers_colors.dart';
 import 'package:briskers_app/screens/payroll/employee_work_review.dart';
 import 'package:briskers_app/screens/payroll/tasks_workspace.dart';
 import 'package:flutter/material.dart';
@@ -85,11 +86,14 @@ void main() {
     phone(tester);
     final service = [
       {'line_id': 'a', 'job_id': 'job22', 'source_description': 'Oil', 'status': 'planned'},
-      {'line_id': 'b', 'job_id': 'job22', 'source_description': 'Timing', 'status': 'done'},
+      {'line_id': 'b', 'job_id': 'job22', 'source_description': 'Timing', 'status': 'done', 'priority': 'High'},
       {'line_id': 'c', 'job_id': 'job22', 'source_description': 'Turbo', 'status': 'done'},
       {'line_id': 'other', 'job_id': 'other', 'source_description': 'Other', 'status': 'planned'},
     ];
-    final generalTasks = [general(71, 'planned'), general(72, 'done', job: 'other')];
+    final generalTasks = [
+      {...general(71, 'planned'), 'priority': 'Low'},
+      {...general(72, 'done', job: 'other'), 'priority': 'High'},
+    ];
     await tester.pumpWidget(MaterialApp(
       home: Scaffold(body: TasksWorkspace(
         scopedJob: 'job22',
@@ -110,12 +114,26 @@ void main() {
     expect(find.byKey(const ValueKey('general-tasks-count')), findsOneWidget);
     String count(String tab) =>
         tester.widget<Text>(find.byKey(ValueKey('$tab-tasks-count'))).data!;
+    Color badgeColor(String tab) {
+      final badge = find.ancestor(
+        of: find.byKey(ValueKey('$tab-tasks-count')),
+        matching: find.byWidgetPredicate(
+          (widget) => widget is Container && widget.decoration is ShapeDecoration,
+        ),
+      );
+      return (tester.widget<Container>(badge).decoration! as ShapeDecoration)
+          .color!;
+    }
+
     expect(count('service'), '1');
     expect(count('general'), '1');
+    expect(badgeColor('service'), BriskersColors.invoices);
+    expect(badgeColor('general'), BriskersColors.secondaryText);
 
     await tester.tap(find.text('Show completed tasks'));
     await tester.pumpAndSettle();
     expect(count('service'), '2');
+    expect(badgeColor('service'), BriskersColors.destructive);
 
     await tester.tap(find.byKey(const ValueKey('general-tasks-tab')));
     await tester.pumpAndSettle();
