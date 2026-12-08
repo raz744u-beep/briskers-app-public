@@ -122,7 +122,7 @@ class OwnerReportsScreen extends StatefulWidget {
       crossAxisCount: 2,
       crossAxisSpacing: 8,
       mainAxisSpacing: 8,
-      mainAxisExtent: MediaQuery.textScalerOf(context).scale(104),
+      mainAxisExtent: 64 + MediaQuery.textScalerOf(context).scale(52),
       children: [
         for (final metric in tiles)
           Builder(
