@@ -1447,7 +1447,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         preferences.period(DateTime.now()),
       ).wait;
       if (!sameOwnerScope()) return null;
-      if (request != _dashboardReviewRequest) return _quickViewRefresh;
+      if (request != _dashboardReviewRequest) return await _quickViewRefresh;
       if (data.readIssues.contains('Saved financial records could not be read.')) {
         return _quickViewCached;
       }

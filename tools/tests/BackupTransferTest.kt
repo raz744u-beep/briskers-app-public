@@ -111,6 +111,36 @@ fun main() {
         check(repaired["bytes"] == document.bytes && repaired["checked"] == document.bytes)
         check(File(root, "corrupt-once/${document.path}").readBytes().contentEquals(byteArrayOf(1, 2, 3)))
 
+        val jpegBytes = byteArrayOf(1, 2, 3)
+        val jpeg = fixture("Photos/file-27713.jpg", jpegBytes)
+        val photoBackup = File(root, "photo-readback").apply { mkdir() }
+        val savedNames = mutableMapOf<String, String>()
+        BriskersBackupTransfer(clock = { 0L }, report = {}).export(
+            source, listOf(jpeg),
+            copyToDestination = { path, retry, write ->
+                val filename = path.substringAfter('/')
+                val savedName = if (retry) {
+                    check(File(photoBackup, filename).delete())
+                    checkNotNull(BriskersBackupTransfer.incrementalImageRetryName(filename, "image/jpeg"))
+                } else filename
+                File(photoBackup, savedName).outputStream().use(write)
+                savedNames[path] = savedName
+            },
+            openDestination = { path ->
+                val savedName = savedNames.getValue(path)
+                // The simulated media document provider changes bytes only on read.
+                if (savedName.endsWith(".jpg")) byteArrayOf(1, 2, 4).inputStream()
+                else File(photoBackup, savedName).inputStream()
+            },
+        )
+        check(savedNames[jpeg.path] == "file-27713.jpg.bin")
+        check(photoBackup.list()!!.toList() == listOf("file-27713.jpg.bin"))
+        val restoredPhoto = ByteArrayOutputStream()
+        BriskersBackupTransfer.copyChecked(
+            File(photoBackup, savedNames.getValue(jpeg.path)).inputStream(), restoredPhoto, jpeg,
+        )
+        check(restoredPhoto.toByteArray().contentEquals(jpegBytes))
+
         val badHash = runCatching {
             transfer("corrupt", listOf(document), change = { file, _ -> file.writeBytes(byteArrayOf(1, 2, 4)) })
         }.exceptionOrNull()

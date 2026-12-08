@@ -110,6 +110,9 @@ internal class BriskersBackupTransfer(
     }
 
     companion object {
+        fun incrementalImageRetryName(filename: String, mime: String): String? =
+            if (mime.startsWith("image/")) "$filename.bin" else null
+
         fun copyChecked(input: InputStream, output: OutputStream, entry: BackupPayload) {
             verify(input, entry, onChunk = { buffer, count -> output.write(buffer, 0, count) })
         }
