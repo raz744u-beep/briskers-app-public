@@ -366,6 +366,7 @@ class _AppointmentsScreenState extends State<AppointmentsScreen> {
     }
 
     try {
+      await _appointmentSync.flushNoShows(businessId);
       final appliedJobs = await _appointmentSync.flush(businessId);
       if (appliedJobs.isNotEmpty) {
         try {
@@ -807,7 +808,14 @@ class _AppointmentsScreenState extends State<AppointmentsScreen> {
   ) async {
     if (!_canManage) return;
     try {
-      if (status == 'cancelled') {
+      if (status == 'no_show') {
+        if (!_canMarkNoShow(item)) return;
+        await _appointmentSync.queueNoShow(
+          widget.businessId, item['id'].toString(), canManage: _canManage,
+        );
+        if (!mounted) return;
+        await _loadLocal(reportError: true);
+      } else if (status == 'cancelled') {
         if (item['id'].toString().startsWith('local-appointment-')) {
           await _appointmentSync.cancelPendingCreate(
             widget.businessId,item['id'].toString(),canManage:true,
@@ -828,6 +836,19 @@ class _AppointmentsScreenState extends State<AppointmentsScreen> {
     } catch (error) {
       if (mounted) setState(() => _error = error.toString());
     }
+  }
+
+  bool _canMarkNoShow(Map<String, dynamic> item) {
+    final syncState = item['sync_state'] ?? 'synced';
+    final pendingCreate = syncState == 'pending' &&
+        (item['id']?.toString().startsWith('local-appointment-') ?? false);
+    return AppointmentActionPolicy.canCancel(
+      canManage: _canManage,
+      linkedJob: item['job_id'] != null,
+      status: item['status']?.toString() ?? '',
+      pending: syncState != 'synced' && !pendingCreate,
+      conflict: syncState == 'conflict',
+    );
   }
 
   Future<void> _checkIn(Map<String, dynamic> item) async {
@@ -1015,13 +1036,32 @@ class _AppointmentsScreenState extends State<AppointmentsScreen> {
                 title: const Text('Check in'),
                 onTap: () => Navigator.pop(sheetContext, 'checkin'),
               ),
-            if (queued)
+            if (_canMarkNoShow(item))
+              ListTile(
+                leading: const Icon(Icons.person_off_outlined,
+                    color: BriskersColors.appointments),
+                title: Text(tr('noShow')),
+                onTap: () => Navigator.pop(sheetContext, 'no_show'),
+              ),
+            if (queued && status == 'no_show')
+              const ListTile(
+                leading: Icon(Icons.cloud_upload_outlined),
+                title: Text('No show saved locally'),
+                subtitle: Text('Waiting to sync'),
+              )
+            else if (queued)
               const ListTile(
                 leading: Icon(Icons.cloud_upload_outlined),
                 title: Text('Check-in saved locally'),
                 subtitle: Text('Waiting to sync'),
               ),
-            if (conflict)
+            if (conflict && status == 'no_show')
+              const ListTile(
+                leading: Icon(Icons.warning_amber_rounded, color: Colors.orange),
+                title: Text('No-show sync conflict'),
+                subtitle: Text('The appointment changed on another device'),
+              )
+            else if (conflict)
               const ListTile(
                 leading: Icon(
                   Icons.warning_amber_rounded,
@@ -1081,6 +1121,9 @@ class _AppointmentsScreenState extends State<AppointmentsScreen> {
 
     if (!mounted) return;
     switch (action) {
+      case 'no_show':
+        await _setStatus(item, 'no_show');
+        break;
       case 'edit':
         await _editAppointment(item);
         break;
@@ -1143,7 +1186,10 @@ class _AppointmentsScreenState extends State<AppointmentsScreen> {
     final color = _statusColor(status);
     final locked =
         item['job_id'] != null || {'arrived', 'finished'}.contains(status);
-    final canChange = _canManage && _onlineReady && !locked;
+    final canMarkNoShow = _canMarkNoShow(item);
+    final canChangeOnline = _canManage && _onlineReady && !locked &&
+        (item['sync_state'] ?? 'synced') == 'synced';
+    final canChange = canChangeOnline || canMarkNoShow;
 
     final pill = Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
@@ -1180,10 +1226,14 @@ class _AppointmentsScreenState extends State<AppointmentsScreen> {
       tooltip: tr('changeStatus'),
       onSelected: (value) => _setStatus(item, value),
       itemBuilder: (_) => [
-        PopupMenuItem(value: 'tentative', child: Text(tr('tentative'))),
-        PopupMenuItem(value: 'confirmed', child: Text(tr('confirmed'))),
-        PopupMenuItem(value: 'no_show', child: Text(tr('noShow'))),
-        PopupMenuItem(value: 'cancelled', child: Text(tr('canceled'))),
+        if (canChangeOnline) ...[
+          PopupMenuItem(value: 'tentative', child: Text(tr('tentative'))),
+          PopupMenuItem(value: 'confirmed', child: Text(tr('confirmed'))),
+        ],
+        if (canMarkNoShow)
+          PopupMenuItem(value: 'no_show', child: Text(tr('noShow'))),
+        if (canChangeOnline)
+          PopupMenuItem(value: 'cancelled', child: Text(tr('canceled'))),
       ],
       child: pill,
     );

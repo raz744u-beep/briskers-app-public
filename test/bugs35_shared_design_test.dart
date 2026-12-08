@@ -6,6 +6,8 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:briskers_app/screens/payroll/job_tasks_access.dart';
 import 'package:briskers_app/screens/documents_screen.dart';
+import 'package:briskers_app/screens/jobs/job_detail_screen.dart';
+import 'package:briskers_app/screens/jobs/job_document_screen.dart';
 import 'package:briskers_app/services/local_document_repository.dart';
 import 'package:briskers_app/services/invoice_payment_feed.dart';
 import 'package:briskers_app/core/connection_mode.dart';
@@ -65,8 +67,10 @@ void main() {
       final db = BriskersLocalDatabase(NativeDatabase.memory());
       addTearDown(db.close);
       final key = GlobalKey();
+      final navigation = _PushedRoute();
       await tester.pumpWidget(
         MaterialApp(
+          navigatorObservers: [navigation],
           home: _CaptureBoundary(
             key: key,
             child: DocumentsScreen(
@@ -86,12 +90,46 @@ void main() {
       expect(find.byType(JobListApprovedCard), findsNWidgets(2));
       expect(find.text('Total: \$100.00'), findsOneWidget);
       expect(find.text('Unpaid'), findsNothing);
-      expect(find.text('Invoice #6372'), findsOneWidget);
+      final invoice = find.text('#6372');
+      final customer = find.text('Norman Louis');
+      final job = find.text('J-52');
+      final vehicle = find.text('2023 Audi Q3');
+      final nameStyle = tester.widget<Text>(customer).style!;
+      final invoiceStyle = tester.widget<Text>(invoice).style!;
+      final jobStyle = tester.widget<Text>(job).style!;
+      expect(invoiceStyle.color, jobStyle.color);
+      for (final style in [invoiceStyle, jobStyle]) {
+        expect(style.fontWeight, nameStyle.fontWeight);
+        expect(style.decoration, TextDecoration.underline);
+      }
+      expect(tester.getTopLeft(invoice).dx, lessThan(tester.getTopLeft(customer).dx));
+      expect(tester.getCenter(invoice).dy, closeTo(tester.getCenter(customer).dy, 1));
+      expect(tester.getTopLeft(job).dx, greaterThan(tester.getTopRight(vehicle).dx));
+      final card = tester.widget<JobListApprovedCard>(find.ancestor(
+        of: invoice, matching: find.byType(JobListApprovedCard),
+      ));
+      expect(card.onOpenInvoice, isNotNull);
+      expect(card.onOpenJob, isNotNull);
+      final standalone = tester.widget<JobListApprovedCard>(find.ancestor(
+        of: find.text('#6373'), matching: find.byType(JobListApprovedCard),
+      ));
+      expect(standalone.onOpenJob, isNull);
       expect(find.text('Total: \$600.00'), findsOneWidget);
       expect(find.descendant(of:find.byType(JobListApprovedCard),matching:find.byIcon(Icons.chevron_right)), findsNothing);
       expect(find.byType(LinearProgressIndicator), findsNothing);
       expect(tester.takeException(), isNull);
       await capture(tester, key, 'invoices');
+      final context = tester.element(invoice);
+      await tester.tap(invoice);
+      final invoicePage = navigation.route!.builder(context) as JobDocumentScreen;
+      expect(invoicePage.documentId, 'invoice');
+      navigation.navigator!.pop();
+      await tester.pumpAndSettle();
+      await tester.tap(job);
+      final jobPage = navigation.route!.builder(context) as JobDetailScreen;
+      expect(jobPage.jobId, 'fixture-job');
+      navigation.navigator!.pop();
+      await tester.pumpAndSettle();
     },
   );
   testWidgets(
@@ -297,6 +335,17 @@ void main() {
   );
 }
 
+class _PushedRoute extends NavigatorObserver {
+  MaterialPageRoute<void>? route;
+
+  @override
+  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    if (previousRoute != null && route is MaterialPageRoute<void>) {
+      this.route = route;
+    }
+  }
+}
+
 class _FixtureInvoices extends LocalDocumentRepository {
   _FixtureInvoices(BriskersLocalDatabase db) : super(database: db);
   @override
@@ -308,6 +357,7 @@ class _FixtureInvoices extends LocalDocumentRepository {
       'id': 'invoice',
       'kind': 'invoice',
       'document_number': '6372',
+      'job_id': 'fixture-job',
       'job_number': 'J-52',
       'customer_name': 'Norman Louis',
       'vehicle': '2023 Audi Q3',

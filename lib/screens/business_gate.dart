@@ -515,6 +515,7 @@ class _BusinessGateState extends State<BusinessGate> with WidgetsBindingObserver
       await _appointmentSync.flushCreates(businessId);
       await _appointmentSync.flushEdits(businessId);
       await _appointmentSync.flushCancels(businessId);
+      await _appointmentSync.flushNoShows(businessId);
       await _appointmentSync.flushDeletes(businessId);
       await _appointmentSync.flush(businessId);
     } catch (_) {

@@ -21,6 +21,10 @@ void main() {
   ) async {
     final (db, cache) = await _offlineShop(tester);
     await tester.binding.setSurfaceSize(const Size(360, 800));
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
     await tester.runAsync(() async {
       await _saveInvoice(db, 'review', 'J-10', '1010', 'Review customer');
       await _saveInvoice(
@@ -110,7 +114,14 @@ void main() {
       scrollable: find.byType(Scrollable).first,
     );
     expect(find.text('Menu'), findsNothing);
-    await tester.tap(entry);
+    await tester.pumpAndSettle();
+    final reviewLabel = find.text('Review Missing Expenses');
+    // The unauthenticated fixture can show a startup recurring-expense notice.
+    // Dismiss it before exercising the actual dashboard tap below it.
+    ScaffoldMessenger.of(tester.element(reviewLabel)).clearSnackBars();
+    await Scrollable.ensureVisible(tester.element(reviewLabel), alignment: 0.5);
+    await tester.pumpAndSettle();
+    await tester.tap(reviewLabel);
     final review = find.text('Review customer');
     await _waitFor(tester, review);
     await tester.pumpAndSettle();

@@ -1104,18 +1104,22 @@ class _JobDocumentScreenState extends State<JobDocumentScreen>
     return DateFormat('MMM d, yyyy  h:mm a').format(parsed.toLocal());
   }
 
-  Future<void> _ownerForceReopen() async {
-    if (!_canForceReopen || _busy) return;
+  Future<bool> _ownerForceReopen() async {
+    if (!_canForceReopen || _busy) return false;
     final reason = TextEditingController();
+    ModalRoute<dynamic>? reopenDialogRoute;
     final confirmed = await showDialog<String>(
       context: context,
-      builder: (dialogContext) =>
-          _historicalInvoiceReopenDialog(dialogContext, reason),
+      builder: (dialogContext) {
+        reopenDialogRoute ??= ModalRoute.of(dialogContext);
+        return _historicalInvoiceReopenDialog(dialogContext, reason);
+      },
     );
+    await reopenDialogRoute?.completed;
     reason.dispose();
-    if (!mounted || confirmed == null) return;
+    if (!mounted || confirmed == null || !_canForceReopen || _busy) return false;
     if (!BriskersConnectionModeController.instance.forceOnline) {
-      await _run(() async {
+      return _run(() async {
         final grant = await DeviceOwnerAuthorization.instance.authority
             .authorizeLocal(widget.businessId);
         if (!mounted) return;
@@ -1125,9 +1129,8 @@ class _JobDocumentScreenState extends State<JobDocumentScreen>
           reason: confirmed,
         );
       });
-      return;
     }
-    await _run(() async { await _api.ownerForceReopenInvoice(
+    return _run(() async { await _api.ownerForceReopenInvoice(
       widget.businessId,
       widget.documentId,
       expectedVersion: _version,
@@ -5713,6 +5716,18 @@ class _JobDocumentScreenState extends State<JobDocumentScreen>
        _detail!['mileage_schema_version']?.toString() == '2' ||
        _detail!.containsKey('mileage_out'));
 
+  bool get _canReopenForMileageOut =>
+      _canForceReopen && _detail?['closed_at'] != null &&
+      _usesInvoiceMileageOut &&
+      (_detail?['vehicle_id']?.toString().trim().isNotEmpty ?? false);
+
+  Future<void> _reopenForMileageOut() async {
+    if (!_canReopenForMileageOut || _busy) return;
+    final reopened = await _ownerForceReopen();
+    if (!mounted || !reopened || _readOnly || !_usesInvoiceMileageOut) return;
+    await _editInvoiceMileage();
+  }
+
   String get _visibleInvoiceMileage {
     final detail = _detail;
     if (detail == null) return '';
@@ -5774,7 +5789,8 @@ class _JobDocumentScreenState extends State<JobDocumentScreen>
     // Let the closing route finish before disposing its TextField controller.
     await mileageDialogRoute?.completed;
     controller.dispose();
-    if (changed == null || !mounted || _detail == null ||
+    if (changed == null || !mounted || _detail == null || _readOnly ||
+        _detail?['vehicle_id']?.toString() != vehicleId ||
         changed == existing) {
       return;
     }
@@ -5926,7 +5942,8 @@ class _JobDocumentScreenState extends State<JobDocumentScreen>
       padding: const EdgeInsets.only(left: 30, top: 3),
       child: InkWell(
         key: const ValueKey('invoice-header-mileage'),
-        onTap: !_readOnly && !_busy ? _editInvoiceMileage : null,
+        onTap: _busy ? null : _canReopenForMileageOut
+            ? _reopenForMileageOut : _readOnly ? null : _editInvoiceMileage,
         borderRadius: BorderRadius.circular(6),
         child: Row(
           children: [
@@ -5939,7 +5956,13 @@ class _JobDocumentScreenState extends State<JobDocumentScreen>
                     color: Color(0xFF405064), fontWeight: FontWeight.w600),
               ),
             ),
-            if (!_readOnly)
+            if (_canReopenForMileageOut)
+              const Tooltip(
+                message: 'Reopen invoice to edit Miles Out',
+                child: Icon(Icons.lock_open_outlined, size: 16,
+                    color: Color(0xFF667085)),
+              )
+            else if (!_readOnly)
               const Icon(Icons.edit_outlined, size: 16,
                   color: Color(0xFF667085)),
           ],

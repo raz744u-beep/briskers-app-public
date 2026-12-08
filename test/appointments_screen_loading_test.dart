@@ -30,6 +30,7 @@ class _Appointments extends LocalAppointmentRepository {
   bool bootstrapped = true;
   bool canCheckIn = false;
   String syncState = 'synced';
+  String status = 'confirmed';
   String? checkedInJob;
 
   @override
@@ -60,6 +61,7 @@ class _Appointments extends LocalAppointmentRepository {
           '${fresh ? 'Fresh' : 'Saved'} $filter ${search ?? ''}',
         ),
         'can_check_in': canCheckIn,
+        'status': status,
         'sync_state': syncState,
         'job_id': checkedInJob,
       },
@@ -76,6 +78,14 @@ class _Sync extends AppointmentSyncService {
   VoidCallback? onPull;
   VoidCallback? onCheckIn;
   int checkIns = 0;
+  VoidCallback? onNoShow;
+
+  @override
+  Future<void> queueNoShow(String businessId, String appointmentId,
+      {required bool canManage}) async => onNoShow?.call();
+
+  @override
+  Future<void> flushNoShows(String businessId) async {}
 
   @override
   Future<void> queueCheckIn(String businessId, String appointmentId) async {
@@ -208,6 +218,27 @@ void main() {
     await tester.enterText(find.byType(TextField), value);
     await tester.pumpAndSettle();
   }
+
+  testWidgets('No show is available from a saved appointment while offline', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await BriskersConnectionModeController.instance.setMode(BriskersConnectionMode.offline);
+    sync.onNoShow = () {
+      repository.status = 'no_show';
+      repository.syncState = 'pending';
+    };
+    await show(tester);
+    await tester.tap(find.text('Saved today '));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(tr('noShow')));
+    await tester.pumpAndSettle();
+    expect(find.text(tr('noShow')), findsOneWidget);
+    expect(find.text('Saved today '), findsOneWidget);
+    expect(api.statusUpdates, 0);
+    expect(sync.pulls, 0);
+  });
 
   testWidgets(
     'cached appointments paint before sync without an offline warning',
@@ -437,7 +468,11 @@ void main() {
     await filter(tester, tr('all'));
     expect(sync.flushes, 1);
     expect(find.text('Saved all '), findsOneWidget);
-    expect(find.byType(PopupMenuButton<String>), findsNothing);
+    final statusMenu = find.byType(PopupMenuButton<String>);
+    expect(statusMenu, findsOneWidget);
+    final menu = tester.widget<PopupMenuButton<String>>(statusMenu);
+    expect(menu.itemBuilder(tester.element(statusMenu)).map((item) =>
+      (item as PopupMenuItem<String>).value), ['no_show']);
   });
 
   testWidgets('retained screen reacts to offline and online mode changes', (
@@ -468,7 +503,11 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(sync.flushes, 1);
-    expect(find.byType(PopupMenuButton<String>), findsNothing);
+    final statusMenu = find.byType(PopupMenuButton<String>);
+    expect(statusMenu, findsOneWidget);
+    final menu = tester.widget<PopupMenuButton<String>>(statusMenu);
+    expect(menu.itemBuilder(tester.element(statusMenu)).map((item) =>
+      (item as PopupMenuItem<String>).value), ['no_show']);
     expect(find.text(tr('savedAppointmentsOffline')), findsOneWidget);
   });
 

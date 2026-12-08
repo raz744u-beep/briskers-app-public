@@ -6,6 +6,7 @@ import 'dart:math';
 import 'package:drift/drift.dart';
 
 import '../local/briskers_local_database.dart';
+import '../core/connection_mode.dart';
 import '../local/local_database_provider.dart';
 import 'briskers_api.dart';
 import 'local_job_quarantine.dart';
@@ -407,8 +408,24 @@ class AppointmentSyncService {
   Future<void> queueCancel(
     String businessId, String appointmentId, {
     required bool canManage,
+  }) => _queueTerminalStatus(businessId, appointmentId,
+      canManage: canManage, noShow: false);
+
+  Future<void> queueNoShow(
+    String businessId, String appointmentId, {
+    required bool canManage,
+  }) => _queueTerminalStatus(businessId, appointmentId,
+      canManage: canManage, noShow: true);
+
+  Future<void> _queueTerminalStatus(
+    String businessId, String appointmentId, {
+    required bool canManage,
+    required bool noShow,
   }) async {
     if (!canManage) throw StateError('Appointment management access required.');
+    final status = noShow ? 'no_show' : 'cancelled';
+    final entityType = noShow ? 'appointment_no_show' : 'appointment_cancel';
+    final operation = noShow ? 'no_show' : 'cancel';
     await _database.transaction(() async {
       final rows = await _database.customSelect(
         'SELECT * FROM local_appointments WHERE business_id=? AND id=?',
@@ -417,34 +434,56 @@ class AppointmentSyncService {
       if (rows.length != 1) throw StateError('Appointment is not cached.');
       final row=rows.single;
       if (row.readNullable<String>('job_id') != null) {
-        throw StateError('Linked Job appointments cannot be cancelled offline.');
+        throw StateError('Manage this appointment from its linked job.');
       }
       if (!{'confirmed','tentative'}.contains(row.read<String>('status'))) {
-        throw StateError('Appointment is not eligible for cancellation.');
+        throw StateError('This appointment status cannot be changed.');
       }
-      if (row.read<String>('sync_state') != 'synced') {
-        throw StateError('Resolve pending appointment operations before cancellation.');
+      final syncState = row.read<String>('sync_state');
+      if (noShow && syncState == 'pending' &&
+          appointmentId.startsWith('local-appointment-')) {
+        final create = await _database.customSelect(
+          "SELECT id FROM sync_outbox WHERE business_id=? AND entity_id=? "
+          "AND entity_type='appointment_create' AND state IN ('pending','inflight')",
+          variables: [Variable(businessId), Variable(appointmentId)],
+        ).getSingleOrNull();
+        if (create == null) throw StateError('The saved appointment creation is unavailable.');
+        await _database.customStatement(
+          "UPDATE local_appointments SET status='no_show',can_check_in=0 "
+          'WHERE business_id=? AND id=?', [businessId,appointmentId],
+        );
+        return;
       }
+      if (syncState != 'synced') {
+        throw StateError('Resolve pending appointment changes first.');
+      }
+      final version = row.readNullable<int>('row_version');
+      if (version == null) throw StateError('Refresh the saved appointment first.');
+      await _enqueueTerminalStatus(businessId, appointmentId, version,
+          status: status, entityType: entityType, operation: operation);
       await _database.customStatement(
-        """INSERT INTO sync_outbox
-          (business_id,entity_type,entity_id,operation,payload_json,
-           base_row_version,state,attempt_count,created_at)
-          VALUES (?,'appointment_cancel',?,'cancel',?,?,'pending',0,?)""",
-        [businessId,appointmentId,jsonEncode({
-          'operation_id':_operationId('appointment-cancel'),
-          'appointment_id':appointmentId,
-          'status':'cancelled',
-        }),row.readNullable<int>('row_version'),
-         _unix(DateTime.now().toUtc())],
-      );
-      await _database.customStatement(
-        """UPDATE local_appointments SET status='cancelled',sync_state='pending',
+        """UPDATE local_appointments SET status=?,sync_state='pending',
            can_check_in=0 WHERE business_id=? AND id=?""",
-        [businessId,appointmentId],
+        [status,businessId,appointmentId],
       );
     });
     _syncEvents.add(businessId);
   }
+
+  Future<void> _enqueueTerminalStatus(String businessId, String appointmentId,
+      int version, {required String status, required String entityType,
+      required String operation}) => _database.customStatement(
+        """INSERT INTO sync_outbox
+          (business_id,entity_type,entity_id,operation,payload_json,
+           base_row_version,state,attempt_count,created_at)
+          VALUES (?,?,?,?,?,?,'pending',0,?)""",
+        [businessId,entityType,appointmentId,operation,jsonEncode({
+          'operation_id':_operationId(entityType),
+          'appointment_id':appointmentId,
+          'status':status,
+        }),version,
+         _unix(DateTime.now().toUtc())],
+      );
 
   /// Owner-only read of unresolved appointment deletion conflicts.
   /// Tombstoned records remain hidden from regular appointment lists.
@@ -740,7 +779,7 @@ class AppointmentSyncService {
       }
       await _database.customStatement(
         "DELETE FROM sync_outbox WHERE business_id=? AND entity_id=? "
-        "AND entity_type IN ('appointment_create','appointment_edit','appointment_cancel')",
+        "AND entity_type IN ('appointment_create','appointment_edit','appointment_cancel','appointment_no_show')",
         [businessId, appointmentId],
       );
       await _database.customStatement(
@@ -1197,6 +1236,11 @@ class AppointmentSyncService {
       await LocalJobQuarantine.assertReplayAllowed(
         _database, businessId, outboxId: queueId,
       );
+      final provisional = await _database.customSelect(
+        'SELECT status FROM local_appointments WHERE business_id=? AND id=?',
+        variables: [Variable(businessId), Variable(localId)],
+      ).getSingleOrNull();
+      final noShow = provisional?.read<String>('status') == 'no_show';
       final existing = await _database.customSelect(
         'SELECT id FROM local_appointments WHERE business_id=? AND id=?',
         variables: [Variable<String>(businessId), Variable<String>(serverId)],
@@ -1211,6 +1255,14 @@ class AppointmentSyncService {
           """UPDATE local_appointments SET id=?,sync_state='synced',
              row_version=? WHERE business_id=? AND id=?""",
           [serverId,serverVersion,businessId,localId],
+        );
+      }
+      if (noShow) {
+        await _enqueueTerminalStatus(businessId, serverId, serverVersion,
+            status: 'no_show', entityType: 'appointment_no_show', operation: 'no_show');
+        await _database.customStatement(
+          "UPDATE local_appointments SET status='no_show',sync_state='pending', "
+          'can_check_in=0 WHERE business_id=? AND id=?', [businessId,serverId],
         );
       }
       await _database.customStatement(
@@ -1415,14 +1467,35 @@ class AppointmentSyncService {
   }
 
   Future<void> flushCancels(String businessId) async {
+    await _flushTerminalStatus(businessId, noShow: false);
+  }
+
+  static final _noShowFlushes = Expando<Map<String, Future<void>>>();
+
+  Future<void> flushNoShows(String businessId) async {
+    if (BriskersConnectionModeController.instance.forceOffline) return;
+    final active = _noShowFlushes[_database] ??= {};
+    final running = active[businessId];
+    if (running != null) return running;
+    final replay = _flushTerminalStatus(businessId, noShow: true);
+    active[businessId] = replay;
+    try {
+      await replay;
+    } finally {
+      active.remove(businessId);
+    }
+  }
+
+  Future<void> _flushTerminalStatus(String businessId, {required bool noShow}) async {
     final rows=await _database.customSelect(
       """SELECT * FROM sync_outbox WHERE business_id=?
-         AND entity_type='appointment_cancel' AND state='pending' ORDER BY id""",
-      variables:[Variable<String>(businessId)],
+         AND entity_type=? AND state='pending' ORDER BY id""",
+      variables:[Variable<String>(businessId), Variable(noShow ? 'appointment_no_show' : 'appointment_cancel')],
     ).get();
     for (final row in rows) {
       final id=row.read<int>('id');
       final appointmentId=row.read<String>('entity_id');
+      if (noShow && BriskersConnectionModeController.instance.forceOffline) return;
       final payload=Map<String,dynamic>.from(
         jsonDecode(row.read<String>('payload_json')) as Map);
       try {
@@ -1432,7 +1505,7 @@ class AppointmentSyncService {
         final version=await LocalJobQuarantine.guardReplay(
           _database,
           businessId,
-          () => _api.syncOfflineAppointmentCancel(
+          () => (noShow ? _api.syncOfflineAppointmentNoShow : _api.syncOfflineAppointmentCancel)(
             businessId,appointmentId,
             operationId:payload['operation_id'].toString(),
             baseVersion:row.read<int>('base_row_version'),
@@ -1473,6 +1546,10 @@ class AppointmentSyncService {
             );
           }
         });
+        if (noShow && conflict) {
+          _syncEvents.add(businessId);
+          continue;
+        }
         break;
       }
     }

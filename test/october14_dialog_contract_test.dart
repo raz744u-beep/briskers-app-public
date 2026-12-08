@@ -15,13 +15,15 @@ void main() {
   const invoice = 'lib/screens/jobs/job_document_screen.dart';
 
   test('historical reopen keeps owner/offline/version/audit boundaries', () {
-    final action = _section(invoice, 'Future<void> _ownerForceReopen()',
-        'Future<void> _enableImportedInvoiceEditing()');
+    final action = _section(invoice, 'Future<bool> _ownerForceReopen()',
+        'Future<void> _reviseIssuedEstimate()');
     final confirmation = action.indexOf('await showDialog<String>');
-    expect(action.indexOf('if (!_canForceReopen || _busy) return;'),
+    expect(action.indexOf('if (!_canForceReopen || _busy) return false;'),
         inInclusiveRange(0, confirmation - 1));
     expect(action, contains('_historicalInvoiceReopenDialog(dialogContext, reason)'));
-    final accepted = action.indexOf('if (!mounted || confirmed == null) return;');
+    final accepted = action.indexOf(
+      'if (!mounted || confirmed == null || !_canForceReopen || _busy) return false;',
+    );
     final mutation = action.indexOf('_api.ownerForceReopenInvoice(');
     expect(accepted, greaterThan(confirmation));
     expect(action.indexOf('forceOnline'), greaterThan(accepted));

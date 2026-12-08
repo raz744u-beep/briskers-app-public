@@ -34,6 +34,8 @@ class JobListApprovedCard extends StatelessWidget {
     this.onOpen,
     this.onLongPress,
     this.onOpenInvoice,
+    this.invoiceFirst = false,
+    this.onOpenJob,
     this.financialSummary,
     this.expandedDetails,
     this.footer,
@@ -51,7 +53,33 @@ class JobListApprovedCard extends StatelessWidget {
   final JobTaskProgress? progress;
   final Widget statusControl;
   final Widget? financialSummary, expandedDetails, footer, taskAction;
-  final VoidCallback? onOpen, onLongPress, onOpenInvoice;
+  final VoidCallback? onOpen, onLongPress, onOpenInvoice, onOpenJob;
+  final bool invoiceFirst;
+
+  Widget _referenceLink(String label, TextStyle style, VoidCallback? onTap) {
+    final text = Text(
+      label,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: onTap == null
+          ? style
+          : style.copyWith(
+              decoration: TextDecoration.underline,
+              decorationColor: style.color,
+            ),
+    );
+    if (onTap == null) return text;
+    return Semantics(
+      link: true,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 2),
+          child: text,
+        ),
+      ),
+    );
+  }
 
   String hours(int minutes) {
     final value = minutes / 60;
@@ -64,6 +92,18 @@ class JobListApprovedCard extends StatelessWidget {
   Widget build(BuildContext context) {
     const slate = Color(0xFF526171);
     const black = Color(0xFF101010);
+    const titleStyle = TextStyle(
+      fontSize: 16,
+      fontWeight: FontWeight.w800,
+      color: black,
+    );
+    final referenceStyle = titleStyle.copyWith(color: slate);
+    final invoice = invoiceNumber.trim().replaceFirst(
+      RegExp(r'^(?:#|I-)', caseSensitive: false), '',
+    );
+    final jobNumber = number.trim().replaceFirst(
+      RegExp(r'^J-', caseSensitive: false), '',
+    );
     final color = approvedJobListStatusColor(job);
     final total = progress?.total ?? 0;
     final done = progress?.done ?? 0;
@@ -92,19 +132,22 @@ class JobListApprovedCard extends StatelessWidget {
               children: [
                 Row(
                   children: [
+                    if (invoiceFirst && invoice.isNotEmpty) ...[
+                      _referenceLink(
+                        '#$invoice',
+                        referenceStyle,
+                        onOpenInvoice,
+                      ),
+                      if (customer.isNotEmpty) const SizedBox(width: 8),
+                    ],
                     Expanded(
                       child: Text(
-                        [
-                          number,
-                          customer,
-                        ].where((s) => s.isNotEmpty).join('  '),
+                        invoiceFirst
+                            ? customer
+                            : [number, customer].where((s) => s.isNotEmpty).join('  '),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w800,
-                          color: black,
-                        ),
+                        style: titleStyle,
                       ),
                     ),
                     const SizedBox(width: 5),
@@ -126,7 +169,14 @@ class JobListApprovedCard extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(width: 5),
-                    if (invoiceNumber.isNotEmpty)
+                    if (invoiceFirst) ...[
+                      if (jobNumber.isNotEmpty)
+                        _referenceLink(
+                          'J-$jobNumber',
+                          referenceStyle.copyWith(fontSize: 15),
+                          onOpenJob,
+                        ),
+                    ] else if (invoiceNumber.isNotEmpty)
                       Semantics(
                         link: true,
                         child: InkWell(

@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:briskers_app/core/connection_mode.dart';
+import 'package:briskers_app/core/briskers_i18n.dart';
 import 'package:briskers_app/core/estimate_list_description.dart';
 import 'package:briskers_app/local/briskers_local_database.dart';
 import 'package:briskers_app/local/local_database_provider.dart';
@@ -81,6 +82,42 @@ void main() {
     expect(estimateListDescription({'kind':'invoice','title':'Replace thermostat','description':'Replace thermostat'}),'Replace thermostat');
     expect(estimateListDescription({'title':'Invoice #6372'},detail:{'lines':[{'name':'Labor','description':'Replace thermostat'}]}),'Replace thermostat');
     expect(estimateListDescription({'title':'Invoice #6372'}),'');
+  });
+  testWidgets('closed Miles Out offers the owner reopen confirmation', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final saved = {
+      ...fixture('6402', [175.60]),
+      'legacy_read_only': false,
+      'closed_at': '2026-12-07T20:00:00Z',
+      'vehicle_id': 'fixture-vehicle',
+      'mileage_schema_version': 2,
+      'mileage_out': null,
+    };
+    await LocalDocumentDetailCache(database: db).save('shop', '6402', saved);
+    await tester.pumpWidget(const MaterialApp(home: JobDocumentScreen(
+      businessId: 'shop', documentId: '6402', isOwner: true, roleCode: 'owner',
+      initialTab: 'payment',
+    )));
+    await tester.pumpAndSettle();
+    final mileage = find.byKey(const ValueKey('invoice-header-mileage'));
+    expect(find.text('Miles Out: Not entered'), findsOneWidget);
+    await tester.tap(mileage);
+    await tester.pumpAndSettle();
+    expect(find.text(tr('forceReopenInvoiceTitle')), findsOneWidget);
+    await tester.tap(find.text(tr('forceReopenCancel')));
+    await tester.pumpAndSettle();
+    expect(find.text('Closed'), findsWidgets);
+    expect(find.text('Miles Out: Not entered'), findsOneWidget);
+
+    await tester.pumpWidget(const MaterialApp(home: JobDocumentScreen(
+      key: ValueKey('non-owner'), businessId: 'shop', documentId: '6402',
+      isOwner: false, roleCode: 'secretary', initialTab: 'payment',
+    )));
+    await tester.pumpAndSettle();
+    expect(tester.widget<InkWell>(mileage).onTap, isNull);
   });
   testWidgets('Reginald payment tab confirms and posts original Nov 3 cash receipt offline',(tester) async {
     tester.view.physicalSize = const Size(430, 900);

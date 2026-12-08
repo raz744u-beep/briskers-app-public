@@ -52,6 +52,7 @@ import '../widgets/stale_keyboard_inset_guard.dart';
 import 'jobs/blank_invoice_setup_screen.dart';
 import 'shell_screen.dart';
 import 'jobs/job_document_screen.dart';
+import 'jobs/job_detail_screen.dart';
 import 'expenses/expense_detail_screen.dart';
 
 /// Stable, language-independent values shared by filters, counts and cards.
@@ -1254,6 +1255,22 @@ class _DocumentsScreenState extends State<DocumentsScreen>
         unawaited(refresh);
       }
     }
+  }
+
+  Future<void> _openLinkedJob(String jobId) async {
+    await Navigator.push<void>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => JobDetailScreen(
+          businessId: widget.businessId,
+          jobId: jobId,
+          roleCode: widget.roleCode,
+          bottomNavigationBar: widget.detailBottomNavigationBar ??
+              widget.sharedBottomNavigationBar,
+        ),
+      ),
+    );
+    if (mounted) unawaited(_load());
   }
 
   Future<void> _deleteDocument(Map<String, dynamic> row) async {
@@ -2504,7 +2521,9 @@ class _DocumentsScreenState extends State<DocumentsScreen>
 
     if (!_estimate) {
       final total=num.tryParse(row['total_amount']?.toString()??'');
+      final jobId = row['job_id']?.toString().trim() ?? '';
       return JobListApprovedCard(
+        invoiceFirst: true,
         job:{'status_color':'#${color.toARGB32().toRadixString(16).substring(2)}'},
         number:jobNumber,customer:customer,invoiceNumber:number,vehicle:vehicle,
         description:row['_estimate_list_description']?.toString() ?? estimateListDescription(row),mechanic:'',employee:'',mechanicMinutes:null,progress:null,
@@ -2516,6 +2535,7 @@ class _DocumentsScreenState extends State<DocumentsScreen>
           if(row['customer_problem_flag']==true)const Icon(Icons.flag,color:Colors.red,size:18),
         ]),
         onOpen:()=>_open(row),onOpenInvoice:()=>_open(row),onLongPress:()=>_showDocumentActions(row),
+        onOpenJob: jobId.isEmpty ? null : () => _openLinkedJob(jobId),
       );
     }
 
