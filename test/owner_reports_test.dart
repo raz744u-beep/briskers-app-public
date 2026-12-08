@@ -35,10 +35,11 @@ OwnerReportData data({List<ReportRow>? docs, List<ReportRow>? credits,
   List<ReportRow>? spend, List<ReportRow>? transactions, List<ReportRow>? jobs,
   List<String> issues = const [],
   Map<(String, String), OwnerLaborEstimate> ownerEstimates = const {},
+  OwnerLaborProfile? ownerProfile,
 }) => OwnerReportData(business:'shop', invoices:docs ?? [invoice()],
     labor:credits ?? [credit()], expenses:spend ?? [], transactions:transactions ?? [],
     jobs:jobs ?? [{'id':'job','business_id':'shop','status':'in_progress'}], readIssues:issues,
-    ownerLaborEstimates: ownerEstimates);
+    ownerLaborEstimates: ownerEstimates, ownerLaborProfile: ownerProfile);
 final period = ReportPeriod(DateTime(2026,11,1), DateTime(2026,11,30));
 
 void main() {
@@ -273,6 +274,45 @@ void main() {
     expect(data(credits: [owner, mechanic],
       ownerEstimates: {('invoice', 'line'): (allocationId: null, minutes: 150)},
     ).jobProfitability(period).includedJobs, 0);
+  });
+
+  test('profile matches completed owner labor by ID and only auto-costs newer work', () {
+    final profile = (employeeId: 'raz', rateCents: 4000, linkedOn: DateTime(2026, 11, 20));
+    final owner = {...credit(id: 'owner', rate: 0, actual: 150, done: true),
+      'employee_id': 'raz', 'saved_employee_name': 'Raz'};
+    final mechanic = {...credit(id: 'mechanic', actual: 120, paid: 7000,
+      paidMinutes: 120, done: true), 'employee_id': 'mechanic',
+      'saved_employee_name': 'Same display name'};
+    final historical = data(credits: [owner, mechanic], ownerProfile: profile);
+    expect(historical.historicalOwnerLabor.ready.single.estimate.minutes, 150);
+    expect(historical.jobProfitability(period).includedJobs, 0);
+    final newer = invoice(date: '2026-11-21');
+    final future = data(docs: [newer], credits: [owner, mechanic], ownerProfile: profile);
+    expect(future.historicalOwnerLabor.ready, isEmpty);
+    expect(future.jobProfitability(period).profit, 83000);
+    final ambiguous = data(credits: [{...owner, 'actual_minutes': 0}, mechanic],
+      ownerProfile: profile);
+    expect(ambiguous.historicalOwnerLabor.ready, isEmpty);
+    expect(ambiguous.historicalOwnerLabor.review.single['id'], 'invoice');
+    final billed = data(credits: [{...owner, 'actual_minutes': 0}],
+      ownerProfile: profile);
+    expect(billed.historicalOwnerLabor.ready.single.estimate.minutes, 18 * 60);
+  });
+
+  test('owner profile stores separate reporting rate scoped to the shop', () async {
+    final db = BriskersLocalDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+    final reports = LocalOwnerReports(database: db);
+    await reports.saveOwnerLaborProfile('shop', 'raz', 4000, assertOwnerGrant: () {});
+    final first = (await reports.load('shop', isOwner: true)).ownerLaborProfile!;
+    expect(first.employeeId, 'raz');
+    expect(first.rateCents, 4000);
+    expect(await reports.ownerLaborProfile('other'), isNull);
+    await reports.saveOwnerLaborProfile('shop', 'raz', 4500, assertOwnerGrant: () {});
+    final saved = (await reports.ownerLaborProfile('shop'))!;
+    expect(saved.linkedOn, first.linkedOn);
+    expect(saved.rateCents, 4500);
+    expect((await reports.load('shop', isOwner: true)).labor, isEmpty);
   });
 
   test('owner labor estimates save and remove separately from financial records', () async {

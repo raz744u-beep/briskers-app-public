@@ -900,7 +900,7 @@ class _OwnerReportsScreenState extends State<OwnerReportsScreen>
     );
     bool isCurrentOwner() =>
         mounted && widget.isOwner && widget.businessId == business;
-    if (selected == null || !isCurrentOwner()) return;
+    if (!mounted || selected == null || !isCurrentOwner()) return;
     final existing = data.ownerLaborEstimates[(invoiceId, selected.lineId)];
     final saved = existing?.allocationId == selected.allocationId ? existing : null;
     final suggestedMinutes = selected.suggestedHours * 60;
@@ -933,9 +933,9 @@ class _OwnerReportsScreenState extends State<OwnerReportsScreen>
                 }),
               ),
               const SizedBox(height: 8),
-              Text('Job profitability only · ${_money(ownerLaborEstimateRateCents)}/hr'),
+              Text('Job profitability only · ${_money(data.ownerLaborRateCents)}/hr'),
               if (minutes > 0)
-                Text('Estimated cost ${_money((minutes * ownerLaborEstimateRateCents / 60).round())}'),
+                Text('Estimated cost ${_money((minutes * data.ownerLaborRateCents / 60).round())}'),
             ],
           ),
           actions: [
@@ -970,11 +970,100 @@ class _OwnerReportsScreenState extends State<OwnerReportsScreen>
       );
       if (isCurrentOwner()) {
         await _load();
-        if (isCurrentOwner()) _notice(result == 0
-            ? 'Owner labor estimate removed.' : 'Owner labor estimate saved.');
+        if (isCurrentOwner()) {
+          _notice(result == 0
+              ? 'Owner labor estimate removed.' : 'Owner labor estimate saved.');
+        }
       }
     } catch (_) {
       if (isCurrentOwner()) _notice('Could not save the owner labor estimate.');
+    }
+  }
+
+  Future<void> _findMyLabor(OwnerReportData data) async {
+    final profile = data.ownerLaborProfile;
+    final business = widget.businessId;
+    final (ready: matches, review: review) = data.historicalOwnerLabor;
+    final selection = await showDialog<({bool add, ReportRow? invoice})>(
+      context: context,
+      builder: (dialogContext) => BriskersDialog(
+        title: 'Find My Labor',
+        icon: Icons.manage_search,
+        content: SizedBox(
+          height: MediaQuery.sizeOf(dialogContext).height * 0.46,
+          child: profile == null
+              ? const Text('Open your Employee Details and set your Job Profitability Rate to link your profile.')
+              : ListView.builder(
+                  itemCount: 1 + matches.length + review.length,
+                  itemBuilder: (context, index) {
+                    if (index == 0) {
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: 10),
+                        child: Text('${matches.length} ready to add · ${review.length} invoices to review'),
+                      );
+                    }
+                    if (index <= matches.length) {
+                      final match = matches[index - 1];
+                      final hours = NumberFormat('0.##', 'en_US').format(match.estimate.minutes / 60);
+                      final cost = (match.estimate.minutes * profile.rateCents / 60).round();
+                      return ListTile(
+                        dense: true,
+                        title: Text(_ownerLaborInvoiceLabel(match.invoice)),
+                        subtitle: Text(match.invoice['customer_name']?.toString() ?? ''),
+                        trailing: Text('$hours hr · ${_money(cost)}'),
+                      );
+                    }
+                    final invoice = review[index - matches.length - 1];
+                    return ListTile(
+                      dense: true,
+                      title: Text(_ownerLaborInvoiceLabel(invoice)),
+                      subtitle: const Text('Review assignment or hours'),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () => Navigator.pop(dialogContext, (add: false, invoice: invoice)),
+                    );
+                  },
+                ),
+        ),
+        actions: [
+          OutlinedButton(
+            style: BriskersDialog.cancelStyle,
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Close'),
+          ),
+          if (profile != null && matches.isNotEmpty)
+            FilledButton(
+              style: BriskersDialog.confirmStyle(),
+              onPressed: () => Navigator.pop(dialogContext, (add: true, invoice: null)),
+              child: const Text('Add clear matches'),
+            ),
+        ],
+      ),
+    );
+    if (!mounted || selection == null || profile == null) return;
+    if (selection.invoice case final invoice?) {
+      if (data.ownerLaborOptions(invoice).isEmpty) {
+        await _invoice(invoice);
+      } else {
+        await _chooseOwnerLaborLine(invoice);
+      }
+      return;
+    }
+    bool isCurrentOwner() =>
+        mounted && widget.isOwner && widget.businessId == business;
+    if (!selection.add || !isCurrentOwner()) return;
+    try {
+      final saved = await _repository.saveHistoricalOwnerLabor(
+        business, profile, matches, isCurrentOwner: isCurrentOwner,
+      );
+      if (!isCurrentOwner()) return;
+      await _load();
+      if (isCurrentOwner()) {
+        _notice('$saved owner labor estimates added.');
+      }
+    } catch (_) {
+      if (isCurrentOwner()) {
+        _notice('Could not add the matches. Review your saved labor again.');
+      }
     }
   }
 
@@ -1084,6 +1173,12 @@ class _OwnerReportsScreenState extends State<OwnerReportsScreen>
               style: const TextStyle(fontSize: 12, color: BriskersColors.secondaryText),
             ),
           ),
+        TextButton.icon(
+          style: TextButton.styleFrom(foregroundColor: BriskersColors.tabGreen),
+          onPressed: () => _findMyLabor(data),
+          icon: const Icon(Icons.manage_search),
+          label: const Text('Find My Labor'),
+        ),
         TextButton.icon(
           style: TextButton.styleFrom(foregroundColor: BriskersColors.tabGreen),
           onPressed: () => _chooseOwnerLaborInvoice(data),

@@ -4,13 +4,16 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../core/connection_mode.dart';
 import '../../core/formatters.dart';
+import '../../core/owner_report_models.dart';
 import '../../local/local_database_provider.dart';
 import '../../services/device_owner_authorization.dart';
 import '../../services/employee_nickname_store.dart';
 import '../../services/local_employee_details.dart';
 import '../../services/local_owner_authorization.dart';
+import '../../services/local_owner_reports.dart';
 import '../../services/local_payroll_repository.dart';
 import '../../services/secure_employee_details_cache.dart';
+import '../../widgets/briskers_dialog.dart';
 import '../payroll/approved_tasks_ui.dart';
 
 class LocalEmployeeDetailsScreen extends StatefulWidget {
@@ -44,6 +47,7 @@ class _LocalEmployeeDetailsScreenState
   String? revealedSsn;
   String? localPayType;
   int? localPayCents;
+  OwnerLaborProfile? _ownerLaborProfile;
   List<String> conflicts = [];
   LocalOwnerGrant? grant;
   bool busy = false, editing = false;
@@ -70,6 +74,7 @@ class _LocalEmployeeDetailsScreenState
               conflicts = [];
               localPayType = null;
               localPayCents = null;
+              _ownerLaborProfile = null;
               for (final controller in _editControllers) {
                 controller.clear();
               }
@@ -202,6 +207,12 @@ class _LocalEmployeeDetailsScreenState
     } catch (_) {
       // A nickname storage failure cannot hide protected employee details.
     }
+    OwnerLaborProfile? laborProfile;
+    try {
+      laborProfile = await LocalOwnerReports().ownerLaborProfile(widget.businessId);
+    } catch (_) {
+      // Report settings are independent of the employee details snapshot.
+    }
     grant!.assertValid(widget.businessId, grant!.actorId);
     if (!mounted) return;
     final savedDetails = Map<String, dynamic>.from(value?['details'] as Map? ?? {});
@@ -210,6 +221,7 @@ class _LocalEmployeeDetailsScreenState
       '${savedDetails[verifiedType == 'fixed_weekly' ? 'weekly_rate' : 'hourly_rate'] ?? ''}',
     );
     setState(() {
+      _ownerLaborProfile = laborProfile;
       localPayType = verifiedType == 'hourly' || verifiedType == 'fixed_weekly'
           ? verifiedType
           : employee == null
@@ -992,6 +1004,78 @@ class _LocalEmployeeDetailsScreenState
           ),
           onTap: onTap,
         );
+  Future<void> _editJobProfitabilityRate(String name) async {
+    final access = grant;
+    if (access == null) return;
+    final business = widget.businessId;
+    final employee = widget.employeeId;
+    final previous = _ownerLaborProfile;
+    final linked = previous?.employeeId == employee;
+    var cents = linked ? previous!.rateCents : ownerLaborEstimateRateCents;
+    final rate = await showDialog<int>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setRate) => BriskersDialog(
+          title: 'Job Profitability Rate',
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(linked
+                  ? 'Estimates for $name in Job Profitability.'
+                  : 'Use $name as your profile for Job Profitability.'),
+              if (previous != null && !linked)
+                const Text('This replaces the current owner labor profile.'),
+              const SizedBox(height: 12),
+              TextFormField(
+                initialValue: (cents / 100).toStringAsFixed(2),
+                decoration: const InputDecoration(
+                  labelText: 'Rate per hour', prefixText: '\$',
+                ),
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                onChanged: (value) => setRate(() => cents = reportCents(value) ?? 0),
+              ),
+            ],
+          ),
+          actions: [
+            OutlinedButton(
+              style: BriskersDialog.cancelStyle,
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              style: BriskersDialog.confirmStyle(),
+              onPressed: cents <= 0 || cents > 0x7fffffff
+                  ? null : () => Navigator.pop(dialogContext, cents),
+              child: Text(linked ? 'Save rate' : 'Link and save rate'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || rate == null) return;
+    try {
+      final reports = LocalOwnerReports();
+      await reports.saveOwnerLaborProfile(
+        business, employee, rate,
+        assertOwnerGrant: () => access.assertValid(business, access.actorId),
+      );
+      final saved = await reports.ownerLaborProfile(business);
+      if (!mounted || widget.businessId != business || widget.employeeId != employee) {
+        return;
+      }
+      setState(() => _ownerLaborProfile = saved);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Job Profitability Rate saved.')),
+      );
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not save the Job Profitability Rate.')),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final shownSsn = ModalRoute.of(context)?.isCurrent == false ? null : revealedSsn;
@@ -1011,6 +1095,8 @@ class _LocalEmployeeDetailsScreenState
             value(fixed ? 'weekly_rate' : 'hourly_rate', fallback: ''),
           )
         : localPayCents! / 100;
+    final ownerLabor = _ownerLaborProfile;
+    final displayName = nickname.isEmpty ? name : nickname;
     return Scaffold(
       bottomNavigationBar: widget.sharedBottomNavigationBar,
       backgroundColor: taskCanvas,
@@ -1045,6 +1131,20 @@ class _LocalEmployeeDetailsScreenState
                         ],
                       ],
                     ),
+                    if (grant != null)
+                      TextButton(
+                        style: TextButton.styleFrom(
+                          foregroundColor: taskGreen,
+                          padding: EdgeInsets.zero,
+                          alignment: AlignmentDirectional.centerStart,
+                        ),
+                        onPressed: () => _editJobProfitabilityRate(displayName),
+                        child: Text(ownerLabor?.employeeId == widget.employeeId
+                            ? 'Job Profitability Rate · \$${(ownerLabor!.rateCents / 100).toStringAsFixed(2)}/hr'
+                            : ownerLabor == null
+                                ? 'Set Job Profitability Rate'
+                                : 'Use this profile for my labor'),
+                      ),
                     const SizedBox(height: 6),
                     Wrap(
                       spacing: 10,

@@ -26,6 +26,70 @@ class LocalOwnerReports {
 
   Future<int> revision() async => (await db.customSelect('SELECT total_changes() AS revision').getSingle()).read<int>('revision');
 
+  Future<OwnerLaborProfile?> ownerLaborProfile(String business) async {
+    final table = await db.customSelect(
+      "SELECT name FROM sqlite_master WHERE name='owner_report_labor_profile_v1'",
+    ).getSingleOrNull();
+    return table == null ? null : _readOwnerLaborProfile(business);
+  }
+
+  Future<OwnerLaborProfile?> _readOwnerLaborProfile(String business) async {
+    final row = await db.customSelect(
+      'SELECT employee_id, rate_cents, linked_on FROM owner_report_labor_profile_v1 '
+      'WHERE business_id=?',
+      variables: [Variable(business)],
+    ).getSingleOrNull();
+    if (row == null) return null;
+    final linkedOn = DateTime.tryParse(row.read<String>('linked_on'));
+    return linkedOn == null ? null : (employeeId: row.read<String>('employee_id'),
+        rateCents: row.read<int>('rate_cents'), linkedOn: linkedOn);
+  }
+
+  Future<void> saveOwnerLaborProfile(
+    String business,
+    String employeeId,
+    int rateCents, {
+    required void Function() assertOwnerGrant,
+  }) async {
+    if (business.isEmpty || employeeId.isEmpty || rateCents <= 0 ||
+        rateCents > 0x7fffffff) {
+      throw ArgumentError('Enter a valid hourly rate.');
+    }
+    final linkedOn = DateTime.now().toIso8601String();
+    await db.transaction(() async {
+      assertOwnerGrant();
+      await db.customStatement("""
+        CREATE TABLE IF NOT EXISTS owner_report_labor_profile_v1 (
+          business_id TEXT PRIMARY KEY,
+          employee_id TEXT NOT NULL,
+          rate_cents INTEGER NOT NULL CHECK(rate_cents > 0),
+          linked_on TEXT NOT NULL
+        )
+      """);
+      assertOwnerGrant();
+      await db.customStatement("""
+        INSERT INTO owner_report_labor_profile_v1
+          (business_id, employee_id, rate_cents, linked_on)
+        VALUES (?, ?, ?, ?)
+        ON CONFLICT(business_id) DO UPDATE SET
+          linked_on=CASE WHEN owner_report_labor_profile_v1.employee_id=excluded.employee_id
+            THEN owner_report_labor_profile_v1.linked_on ELSE excluded.linked_on END,
+          employee_id=excluded.employee_id, rate_cents=excluded.rate_cents
+      """, [business, employeeId, rateCents, linkedOn]);
+    });
+  }
+
+  Future<void> _ensureOwnerLaborEstimates() => db.customStatement("""
+    CREATE TABLE IF NOT EXISTS owner_report_labor_estimates_v1 (
+      business_id TEXT NOT NULL,
+      invoice_id TEXT NOT NULL,
+      line_id TEXT NOT NULL,
+      allocation_id TEXT,
+      minutes INTEGER NOT NULL CHECK(minutes > 0),
+      PRIMARY KEY (business_id, invoice_id, line_id)
+    )
+  """);
+
   Future<void> saveOwnerLaborEstimate(
     String business,
     String invoiceId,
@@ -39,16 +103,7 @@ class LocalOwnerReports {
     }
     await db.transaction(() async {
       if (!isCurrentOwner()) throw StateError('Owner access is required.');
-      await db.customStatement("""
-        CREATE TABLE IF NOT EXISTS owner_report_labor_estimates_v1 (
-          business_id TEXT NOT NULL,
-          invoice_id TEXT NOT NULL,
-          line_id TEXT NOT NULL,
-          allocation_id TEXT,
-          minutes INTEGER NOT NULL CHECK(minutes > 0),
-          PRIMARY KEY (business_id, invoice_id, line_id)
-        )
-      """);
+      await _ensureOwnerLaborEstimates();
       if (!isCurrentOwner()) throw StateError('Owner access is required.');
       if (estimate == null) {
         await db.customStatement(
@@ -65,6 +120,41 @@ class LocalOwnerReports {
             allocation_id=excluded.allocation_id, minutes=excluded.minutes
         """, [business, invoiceId, lineId, estimate.allocationId, estimate.minutes]);
       }
+    });
+  }
+
+  Future<int> saveHistoricalOwnerLabor(
+    String business,
+    OwnerLaborProfile profile,
+    List<OwnerLaborMatch> reviewed, {
+    required bool Function() isCurrentOwner,
+  }) async {
+    if (!isCurrentOwner()) throw StateError('Owner access is required.');
+    // Revalidate against current assignments and payment coverage before writing.
+    return db.transaction(() async {
+      final data = await load(business, isOwner: isCurrentOwner());
+      if (data.ownerLaborProfile != profile) {
+        throw StateError('Review the owner labor matches again.');
+      }
+      final allowed = {
+        for (final match in data.historicalOwnerLabor.ready)
+          (match.invoice['id'], match.lineId): match.estimate,
+      };
+      await _ensureOwnerLaborEstimates();
+      var saved = 0;
+      for (final match in reviewed) {
+        if (!isCurrentOwner()) throw StateError('Owner access is required.');
+        final invoiceId = match.invoice['id'].toString();
+        if (allowed[(invoiceId, match.lineId)] != match.estimate) continue;
+        saved += await db.customUpdate("""
+          INSERT OR IGNORE INTO owner_report_labor_estimates_v1
+            (business_id, invoice_id, line_id, allocation_id, minutes)
+          VALUES (?, ?, ?, ?, ?)
+        """, variables: [Variable(business), Variable(invoiceId),
+          Variable(match.lineId), Variable(match.estimate.allocationId!),
+          Variable(match.estimate.minutes)]);
+      }
+      return saved;
     });
   }
 
@@ -401,7 +491,9 @@ class LocalOwnerReports {
       }
       return OwnerReportData(business: business, invoices: invoices, transactions: financial,
         jobs: jobs, expenses: expenses, labor: labor, readIssues: issues.toList(),
-        ownerLaborEstimates: estimates);
+        ownerLaborEstimates: estimates,
+        ownerLaborProfile: names.contains('owner_report_labor_profile_v1')
+            ? await _readOwnerLaborProfile(business) : null);
     });
   }
 }

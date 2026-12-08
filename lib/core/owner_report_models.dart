@@ -212,6 +212,13 @@ class ReportJobFigure {
 
 const ownerLaborEstimateRateCents = 4000;
 
+typedef OwnerLaborProfile = ({String employeeId, int rateCents, DateTime linkedOn});
+typedef OwnerLaborMatch = ({
+  ReportRow invoice,
+  String lineId,
+  OwnerLaborEstimate estimate,
+});
+
 typedef OwnerLaborEstimate = ({String? allocationId, int minutes});
 typedef OwnerLaborOption = ({
   String lineId,
@@ -305,6 +312,7 @@ class OwnerReportData {
     required List<ReportRow> labor,
     this.readIssues = const [],
     this.ownerLaborEstimates = const {},
+    this.ownerLaborProfile,
   }) : invoices = _unique(
          invoices.where(
            (r) =>
@@ -327,6 +335,9 @@ class OwnerReportData {
   final List<ReportRow> invoices, transactions, jobs, expenses, labor;
   final List<String> readIssues;
   final Map<(String, String), OwnerLaborEstimate> ownerLaborEstimates;
+  final OwnerLaborProfile? ownerLaborProfile;
+  int get ownerLaborRateCents =>
+      ownerLaborProfile?.rateCents ?? ownerLaborEstimateRateCents;
 
   late final Map<Object?, List<ReportRow>> _laborByJob = () {
     final result = <Object?, List<ReportRow>>{};
@@ -373,9 +384,12 @@ class OwnerReportData {
       }
       for (final row in linked) {
         final allocation = row['allocation_id']?.toString();
-        final assignee = row['saved_employee_name']?.toString().trim();
-        if (allocation == null || allocation.isEmpty ||
-            assignee == null || assignee.isEmpty ||
+        final profile = ownerLaborProfile;
+        final savedName = row['saved_employee_name']?.toString().trim() ?? '';
+        final assignee = savedName.isNotEmpty ? savedName :
+            profile != null && row['employee_id'] == profile.employeeId ? 'My labor' : '';
+        if (allocation == null || allocation.isEmpty || assignee.isEmpty ||
+            (profile != null && row['employee_id'] != profile.employeeId) ||
             row['source_active'] == 0 || row['duplicate_of_task_id'] != null ||
             row['owner_prior_paid'] == 1 || row['paid_operation_id'] != null ||
             reportInt(row['paid_minutes']) != 0 || reportInt(row['paid_cents']) != 0) {
@@ -390,6 +404,91 @@ class OwnerReportData {
     }
     return options;
   }
+
+  bool _isNewOwnerLaborInvoice(ReportRow invoice, OwnerLaborProfile profile) {
+    final date = dateOf(invoice['document_date']);
+    if (date == null) return false;
+    final linked = profile.linkedOn;
+    final linkedDay = DateTime(linked.year, linked.month, linked.day);
+    if (date != linkedDay) return date.isAfter(linkedDay);
+    final rawCreated = invoice['created_at'];
+    final created = rawCreated is int && rawCreated.abs() <= 8640000000000
+        ? DateTime.fromMillisecondsSinceEpoch(rawCreated * 1000)
+        : DateTime.tryParse(rawCreated?.toString() ?? '');
+    return created != null && created.isAfter(linked);
+  }
+
+  List<OwnerLaborMatch> _matchedOwnerLabor(ReportRow invoice) {
+    final profile = ownerLaborProfile;
+    if (profile == null) return const [];
+    final invoiceId = invoice['id']?.toString();
+    final credits = _laborByJob[invoice['job_id']] ?? const [];
+    final active = credits.where((row) => row['source_active'] != 0 &&
+        row['duplicate_of_task_id'] == null).toList();
+    final matches = <OwnerLaborMatch>[];
+    for (final option in ownerLaborOptions(invoice)) {
+      final allocation = option.allocationId;
+      if (allocation == null ||
+          ownerLaborEstimates.containsKey((invoiceId, option.lineId))) {
+        continue;
+      }
+      final linked = active.where((r) => r['invoice_id'] == invoice['id'] &&
+          _laborSourceLine(r)?.toString() == option.lineId).toList();
+      final ownerRows = linked.where((r) => r['employee_id'] == profile.employeeId);
+      if (ownerRows.length != 1 || ownerRows.single['allocation_id'] != allocation ||
+          ownerRows.single['completed'] != 1 ||
+          active.any((row) => row['invoice_id'] == null &&
+              row['employee_id'] == profile.employeeId)) {
+        continue;
+      }
+      var minutes = reportInt(ownerRows.single['actual_minutes']);
+      if (minutes <= 0 && linked.length == 1) {
+        final lines = (invoice['lines'] as List).whereType<Map>();
+        final line = lines.firstWhere((line) => line['id']?.toString() == option.lineId);
+        final billedMinutes = reportNumber(line['quantity']) * 60;
+        if (billedMinutes.isFinite && billedMinutes > 0 && billedMinutes <= 0x7fffffff) {
+          minutes = billedMinutes.round();
+        }
+      }
+      if (minutes > 0 && minutes <= 0x7fffffff) {
+        matches.add((invoice: invoice, lineId: option.lineId,
+          estimate: (allocationId: allocation, minutes: minutes)));
+      }
+    }
+    return matches;
+  }
+
+  late final ({List<OwnerLaborMatch> ready, List<ReportRow> review})
+      historicalOwnerLabor = () {
+    final profile = ownerLaborProfile;
+    final ready = <OwnerLaborMatch>[];
+    final review = <ReportRow>[];
+    if (profile == null) return (ready: ready, review: review);
+    for (final invoice in invoices) {
+      final date = dateOf(invoice['document_date']);
+      final credits = _laborByJob[invoice['job_id']] ?? const [];
+      final outstanding = credits.where((row) {
+        final line = _laborSourceLine(row)?.toString();
+        return row['employee_id'] == profile.employeeId &&
+            row['source_active'] != 0 && row['duplicate_of_task_id'] == null &&
+            row['owner_prior_paid'] != 1 && row['paid_operation_id'] == null &&
+            reportInt(row['paid_minutes']) == 0 && reportInt(row['paid_cents']) == 0 &&
+            (row['invoice_id'] == invoice['id'] || row['invoice_id'] == null) &&
+            !ownerLaborEstimates.containsKey((invoice['id'].toString(), line));
+      }).toList();
+      if (outstanding.isEmpty) continue;
+
+      final matches = date == null ? <OwnerLaborMatch>[] : _matchedOwnerLabor(invoice);
+      if (date != null && !_isNewOwnerLaborInvoice(invoice, profile)) {
+        ready.addAll(matches);
+      }
+      if (outstanding.any((row) => !matches.any(
+          (match) => match.estimate.allocationId == row['allocation_id']))) {
+        review.add(invoice);
+      }
+    }
+    return (ready: ready, review: review);
+  }();
 
   static bool _scope(ReportRow r, String b) =>
       r['business_id'] == null || r['business_id'] == b;
@@ -620,14 +719,21 @@ class OwnerReportData {
     final credits = _laborByJob[id] ?? const [];
     final ownerByAllocation = <String, int>{};
     final ownerByLine = <(Object?, String), int>{};
-    if (estimateHistoricalLabor && !projected && ownerLaborEstimates.isNotEmpty) {
+    if (estimateHistoricalLabor && !projected &&
+        (ownerLaborEstimates.isNotEmpty || ownerLaborProfile != null)) {
       for (final doc in docs) {
         final invoiceId = doc['id'].toString();
+        final profile = ownerLaborProfile;
+        final auto = profile != null && _isNewOwnerLaborInvoice(doc, profile)
+            ? {for (final match in _matchedOwnerLabor(doc)) match.lineId: match.estimate}
+            : const <String, OwnerLaborEstimate>{};
         for (final option in ownerLaborOptions(doc)) {
-          final estimate = ownerLaborEstimates[(invoiceId, option.lineId)];
+          final estimate = ownerLaborEstimates[(invoiceId, option.lineId)] ?? auto[option.lineId];
           if (estimate == null || estimate.minutes <= 0 ||
-              estimate.allocationId != option.allocationId) continue;
-          final cost = (estimate.minutes * ownerLaborEstimateRateCents / 60).round();
+              estimate.allocationId != option.allocationId) {
+            continue;
+          }
+          final cost = (estimate.minutes * ownerLaborRateCents / 60).round();
           final allocation = option.allocationId;
           if (allocation == null) {
             ownerByLine[(doc['id'], option.lineId)] = cost;
