@@ -97,6 +97,9 @@ void main() {
             businessId: 'shop',
             roleCode: 'owner',
             jobsCount: 4,
+            appointmentsCount: 3,
+            estimatesOpenCount: 261,
+            invoicesOpenCount: 2,
             estimatesNavigationBar: const SizedBox(height: 64),
             onCustomersTap: () {},
             onAppointmentsTap: () {},
@@ -115,6 +118,14 @@ void main() {
     );
     expect(find.text('Menu'), findsNothing);
     await tester.pumpAndSettle();
+    expect(find.text('Open estimates'), findsNothing);
+    for (final (label, count) in [
+      ('Active jobs', '4'), ('Appointments today', '3'), ('Open invoices', '2'),
+    ]) {
+      final tile = find.widgetWithText(ListTile, label);
+      final number = find.descendant(of: tile, matching: find.text(count));
+      expect(tester.widget<Text>(number).style?.fontSize, 18);
+    }
     final reviewLabel = find.text('Review Missing Expenses');
     // The unauthenticated fixture can show a startup recurring-expense notice.
     // Dismiss it before exercising the actual dashboard tap below it.

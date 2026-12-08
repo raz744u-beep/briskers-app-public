@@ -1415,7 +1415,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         title: Text(title, style: const TextStyle(fontWeight: FontWeight.w700)),
         trailing: count == null
             ? Icon(Icons.chevron_right, color: color)
-            : Text('$count', style: TextStyle(color: color, fontWeight: FontWeight.w800)),
+            : Text('$count', style: TextStyle(
+                color: color,
+                fontSize: 18,
+                fontWeight: FontWeight.w800,
+              )),
         onTap: onTap,
       );
     }
@@ -1443,8 +1447,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               widget.onJobsTap, count: widget.jobsCount),
             dashboardRow(ShopNavigationSection.schedule, 'Appointments today',
               widget.onAppointmentsTap, count: widget.appointmentsCount),
-            dashboardRow(ShopNavigationSection.estimates, 'Open estimates',
-              _viewEstimates, count: widget.estimatesOpenCount),
             dashboardRow(ShopNavigationSection.invoices, 'Open invoices',
               widget.onInvoicesTap, count: widget.invoicesOpenCount),
             dashboardRow(ShopNavigationSection.reports, 'Reconcile payments',
