@@ -479,8 +479,8 @@ class BriskersBackupBridge(private val activity: Activity, messenger: BinaryMess
 
     private fun exportFolder(source: File, tree: Uri, name: String): String {
         val manifestName = MANIFEST
-        val manifest = File(source, manifestName).readBytes()
-        val info = JSONObject(String(manifest, Charsets.UTF_8))
+        val originalManifest = File(source, manifestName).readBytes()
+        val info = JSONObject(String(originalManifest, Charsets.UTF_8))
         val increments = info.optJSONObject("stored_files")
         val allPayload = payload(info)
         val payload = allPayload.filterNot {
@@ -527,6 +527,7 @@ class BriskersBackupBridge(private val activity: Activity, messenger: BinaryMess
         require(children(backups).none { it.name == name }) { "Backup already exists" }
         val destination = create(backups, DC.Document.MIME_TYPE_DIR, name)
         val folders = mutableMapOf<String, Uri>()
+        val alternateNames = mutableMapOf<String, String>()
         var currentFile: Uri? = null
         var readRaw = false
         BriskersBackupTransfer(SystemClock::elapsedRealtime) { update ->
@@ -535,8 +536,29 @@ class BriskersBackupBridge(private val activity: Activity, messenger: BinaryMess
             source,
             payload,
             copyToDestination = { path, retry, copy ->
+                val area = path.substringBefore('/')
+                val parent = folders.getOrPut(area) {
+                    create(destination, DC.Document.MIME_TYPE_DIR, area)
+                }
+                val filename = path.substringAfter('/')
+                val extension = filename.substringAfterLast('.', "").lowercase(Locale.ROOT)
+                val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension)
+                    ?: "application/octet-stream"
                 if (retry) {
-                    val uri = checkNotNull(currentFile)
+                    var uri = checkNotNull(currentFile)
+                    val alternate = if (increments != null) {
+                        BriskersBackupTransfer.incrementalImageRetryName(filename, mime)
+                    } else null
+                    if (alternate != null) {
+                        // Retry verified app-owned bytes in a fresh, non-media document.
+                        // The restore index retains the original filename and digest.
+                        if (!DC.deleteDocument(resolver, uri)) {
+                            throw IOException("Android could not replace the unverified copy of $path.")
+                        }
+                        uri = create(parent, "application/octet-stream", alternate)
+                        currentFile = uri
+                        alternateNames[path] = alternate
+                    }
                     readRaw = true
                     val descriptor = rawBackupFile(uri, "rwt")
                     val canSync = descriptor.statSize >= 0L
@@ -545,14 +567,6 @@ class BriskersBackupBridge(private val activity: Activity, messenger: BinaryMess
                         if (canSync) output.fd.sync()
                     }
                 } else {
-                    val area = path.substringBefore('/')
-                    val parent = folders.getOrPut(area) {
-                        create(destination, DC.Document.MIME_TYPE_DIR, area)
-                    }
-                    val filename = path.substringAfter('/')
-                    val extension = filename.substringAfterLast('.', "").lowercase(Locale.ROOT)
-                    val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension)
-                        ?: "application/octet-stream"
                     val uri = create(parent, mime, filename)
                     currentFile = uri
                     readRaw = false
@@ -575,11 +589,20 @@ class BriskersBackupBridge(private val activity: Activity, messenger: BinaryMess
         }
         for ((area, entries) in layout) {
             val actual = children(folders.getValue(area)).filterNot { it.directory }.map { it.name }.sorted()
-            require(actual == entries.map { it.path.substringAfter('/') }.sorted()) {
+            require(actual == entries.map { alternateNames[it.path] ?: it.path.substringAfter('/') }.sorted()) {
                 "Android changed one or more backup filenames in $area."
             }
         }
 
+        val manifest = if (alternateNames.isEmpty()) {
+            originalManifest
+        } else {
+            val savedLocations = checkNotNull(increments)
+            for ((path, filename) in alternateNames) {
+                savedLocations.put(path, "$name/${path.substringBefore('/')}/$filename")
+            }
+            info.toString().toByteArray(Charsets.UTF_8)
+        }
         val staged = create(destination, "application/json", "backup-info-pending.json")
         write(staged).use { it.write(manifest) }
         val sha = MessageDigest.getInstance("SHA-256").digest(manifest)
