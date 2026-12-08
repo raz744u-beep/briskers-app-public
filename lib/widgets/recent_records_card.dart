@@ -144,7 +144,7 @@ class _RecentRecordsCardState extends State<RecentRecordsCard> {
         onPressed: widget.onClear,
         style: TextButton.styleFrom(
           foregroundColor: widget.neutralHeader
-              ? BriskersColors.customerSave : Colors.white,
+              ? BriskersColors.ownerDashboardLink : Colors.white,
           minimumSize: const Size(0, 40),
           padding: const EdgeInsets.symmetric(horizontal: 6,vertical: 4),
           textStyle: const TextStyle(fontSize: 12,fontWeight: FontWeight.w600)),

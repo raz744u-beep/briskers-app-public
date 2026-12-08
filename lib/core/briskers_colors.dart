@@ -21,8 +21,9 @@ class BriskersColors {
     colors: [Color(0xFFDAF2E3), Color(0xFFB5E1C9)],
   );
   static const ownerRecentHeader = LinearGradient(
-    colors: [Color(0xFFF1F4FA), Color(0xFFECF0F8)],
+    colors: [Color(0xFFF3F5FA), Color(0xFFD6DFEF)],
   );
+  static const ownerDashboardLink = Color(0xFF374151);
   static const surface = Color(0xFFFFFFFF);
   static const text = Color(0xFF17202A);
   static const secondaryText = Color(0xFF667085);

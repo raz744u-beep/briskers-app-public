@@ -161,6 +161,43 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     });
   }
+  testWidgets('Owner history uses the gradient and dark gray clear link', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    var cleared = false;
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: RecentRecordsCard(
+          records: entries,
+          onOpen: (_) {},
+          onClear: () => cleared = true,
+          neutralHeader: true,
+        ),
+      ),
+    ));
+
+    final header = tester.widget<Ink>(
+      find.descendant(
+        of: find.byType(BriskersSectionCard),
+        matching: find.byType(Ink),
+      ),
+    );
+    final gradient = (header.decoration as BoxDecoration).gradient;
+    expect(gradient, BriskersColors.ownerRecentHeader);
+    final clear = find.widgetWithText(TextButton, 'Clear History');
+    final color = tester.widget<TextButton>(clear).style?.foregroundColor;
+    expect(color?.resolve({}), BriskersColors.ownerDashboardLink);
+    expect(tester.getRect(clear).right, lessThan(360));
+    await tester.tap(clear);
+    expect(cleared, isTrue);
+    expect(find.byIcon(Icons.expand_more), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('empty history has branded empty state; malformed old labels never expose internal IDs',(tester) async {
     Widget page(List<RecentRecord> records)=>MaterialApp(home:Scaffold(body:RecentRecordsCard(
       records:records,onOpen:(_){},onClear:(){fail('Empty history cannot be cleared');},

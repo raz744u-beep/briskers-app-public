@@ -1549,7 +1549,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           title: 'Financial Review',
           action: TextButton(
             style: TextButton.styleFrom(
-              foregroundColor: BriskersColors.secondaryText,
+              foregroundColor: BriskersColors.ownerDashboardLink,
+              textStyle: const TextStyle(fontWeight: FontWeight.w700),
               minimumSize: const Size(0, 40),
               tapTargetSize: MaterialTapTargetSize.shrinkWrap,
             ),

@@ -176,10 +176,10 @@ void main() {
     final quickView = find.widgetWithText(TextButton, 'Quick View');
     await tester.ensureVisible(quickView);
     await tester.pumpAndSettle();
-    expect(
-      tester.widget<TextButton>(quickView).style?.foregroundColor?.resolve({}),
-      BriskersColors.secondaryText,
-    );
+    final quickViewStyle = tester.widget<TextButton>(quickView).style!;
+    expect(quickViewStyle.foregroundColor?.resolve({}),
+      BriskersColors.ownerDashboardLink);
+    expect(quickViewStyle.textStyle?.resolve({})?.fontWeight, FontWeight.w700);
     await tester.tap(quickView);
     await _waitFor(tester, find.text('Invoiced Total'));
     await tester.pumpAndSettle();
