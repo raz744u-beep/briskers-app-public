@@ -61,8 +61,12 @@ void main() {
     expect(tester.getTopLeft(find.byKey(const ValueKey('report-date-range'))).dy,greaterThanOrEqualTo(120));
   }
   testWidgets('payment reconciliation ties the difference to payment and invoice rows', (tester) async {
-    await tester.binding.setSurfaceSize(const Size(360, 850));
-    addTearDown(() => tester.binding.setSurfaceSize(null));
+    tester.view.physicalSize = const Size(360, 850);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.runAsync(loadHandoffFonts);
+    final boundary = GlobalKey();
     final data = OwnerReportData(business: 'shop', invoices: [
       {'id': 'older', 'kind': 'invoice', 'document_number': '6100', 'customer_name': 'Earlier customer',
        'document_date': '2025-12-20', 'total_amount': 100, 'paid_amount': 100},
@@ -76,21 +80,60 @@ void main() {
        'transaction_date': '2025-12-10', 'counterparty': 'Historical payment',
        '_report_payment_review': true, '_report_payment_issue': 'duplicate_ledger_reference'},
     ], jobs: [], expenses: [], labor: []);
-    await tester.pumpWidget(MaterialApp(home: OwnerReportTransactionsScreen(
+    await tester.pumpWidget(RepaintBoundary(key: boundary, child: MaterialApp(
+      debugShowCheckedModeBanner: false, theme: ThemeData(fontFamily: 'Roboto'),
+      home: OwnerReportTransactionsScreen(
       businessId: 'shop', isOwner: true, data: data,
       period: ReportPeriod(DateTime(2026), DateTime(2026, 2)),
       initialBasis: ReportTransactionBasis.payments, showReconciliation: true,
-    )));
+    ))));
     await tester.pumpAndSettle();
     expect(find.text(r'$210.00'), findsOneWidget);
     expect(find.text(r'$110.00'), findsOneWidget);
     expect(find.text(r'-$10.00'), findsOneWidget);
-    await tester.tap(find.text('Payments on earlier invoices'));
+    final gradient = find.byWidgetPredicate((widget) => widget is DecoratedBox &&
+      widget.decoration is BoxDecoration &&
+      (widget.decoration as BoxDecoration).gradient == BriskersColors.blueHeader);
+    for (final title in [
+      'Compare payment and invoice totals', 'Payment checks',
+      'Differences on invoices in this period', 'Payments on earlier invoices',
+      'Payments on later invoices', 'Income without a dated invoice link',
+    ]) {
+      expect(find.ancestor(of: find.text(title), matching: gradient), findsOneWidget);
+      expect(tester.widget<Text>(find.text(title)).style!.color, Colors.white);
+    }
+    expect(tester.widget<Icon>(find.byIcon(Icons.check_circle_outline)).color,
+        BriskersColors.tabGreen);
+    expect(find.ancestor(of: find.text('Payments on later invoices'),
+      matching: find.byType(ExpansionTile)), findsNothing);
+    expect(tester.widget<Text>(find.text('Difference')).style!.color,
+        BriskersColors.tabPurple);
+    final differences = find.text('Differences on invoices in this period');
+    final earlier = find.text('Payments on earlier invoices');
+    expect(tester.getTopLeft(differences).dy, lessThan(tester.getTopLeft(earlier).dy));
+    await tester.tap(differences);
+    await tester.pumpAndSettle();
+    expect(find.text('#6200 · Current customer'), findsOneWidget);
+    await tester.runAsync(() async {
+      final render = boundary.currentContext!.findRenderObject()! as RenderRepaintBoundary;
+      final image = await render.toImage(pixelRatio: 2);
+      final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
+      image.dispose();
+      final file = File('build/payroll-qa/owner-reports-payment-reconciliation.png');
+      await file.parent.create(recursive: true);
+      await file.writeAsBytes(bytes!.buffer.asUint8List());
+    });
+    await tester.tap(differences);
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(earlier);
+    await tester.tap(earlier);
     await tester.pumpAndSettle();
     expect(find.text('#6100 · Earlier customer'), findsOneWidget);
     expect(tester.widget<ListTile>(find.ancestor(of: find.text('#6100 · Earlier customer'),
         matching: find.byType(ListTile)).first).onTap, isNotNull);
-    await tester.tap(find.text('Payment checks'));
+    final checks = find.text('Payment checks');
+    await tester.ensureVisible(checks);
+    await tester.tap(checks);
     await tester.pumpAndSettle();
     expect(find.text('No payments need review.'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('register-period-picker')));
