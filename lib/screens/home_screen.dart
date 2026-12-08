@@ -21,6 +21,8 @@ import '../services/friday_closeout_preferences.dart';
 import '../services/local_job_repository.dart';
 import '../services/local_owner_reports.dart';
 import '../services/local_document_repository.dart';
+import '../services/local_document_detail_cache.dart';
+import '../services/missing_invoice_expense_items.dart';
 import '../services/offline_document_draft_service.dart';
 import '../services/weather_service.dart';
 import 'appointments/appointment_manage_screen.dart';
@@ -103,6 +105,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   int _closeoutPreferencesRequest = 0;
   String? _closeoutFriday;
   String? _regularFriday;
+  int _dashboardReviewRequest = 0;
+  int? _paymentsToReview;
+  int? _invoicesMissingExpenses;
 
   Future<void> _loadCloseoutPreferences() async {
     final request = ++_closeoutPreferencesRequest;
@@ -268,6 +273,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     if (state == AppLifecycleState.resumed) {
       unawaited(_catchUpRecurring());
       if (widget.roleCode == 'owner') _updateCloseoutWindow();
+      unawaited(_loadDashboardReviewCounts());
     }
   }
 
@@ -322,6 +328,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       unawaited(_loadAttention());
     });
     _loadAttention();
+    unawaited(_loadDashboardReviewCounts());
     _loadWeather();
     BriskersConnectionModeController.instance.addListener(_onConnectionMode);
   }
@@ -361,6 +368,17 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       // Never reuse another shop's or permission group's attention data.
       _attention = const {};
       _attentionServerVerified = false;
+    }
+    if (oldWidget.businessId != widget.businessId ||
+        oldWidget.roleCode != widget.roleCode) {
+      _paymentsToReview = null;
+      _invoicesMissingExpenses = null;
+    }
+    if (oldWidget.businessId != widget.businessId ||
+        oldWidget.roleCode != widget.roleCode ||
+        oldWidget.invoicesOpenCount != widget.invoicesOpenCount ||
+        oldWidget.attentionRefreshToken != widget.attentionRefreshToken) {
+      unawaited(_loadDashboardReviewCounts());
     }
     if (oldWidget.businessId != widget.businessId ||
         oldWidget.roleCode != widget.roleCode ||
@@ -1350,6 +1368,69 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
   }
 
+  Future<void> _loadDashboardReviewCounts() async {
+    final request = ++_dashboardReviewRequest;
+    final business = widget.businessId;
+    if (widget.roleCode != 'owner' || business.isEmpty) return;
+
+    Future<int?> payments() async {
+      try {
+        final data = await _closeoutReports.load(business, isOwner: true);
+        if (data.readIssues.contains('Saved financial records could not be read.')) {
+          return null;
+        }
+        return OwnerReportPeriod(
+          data,
+          ReportPeriod.preset('thisYear', DateTime.now()),
+          ReportTransactionBasis.payments,
+          includeBalances: false,
+        ).paymentsNeedingReview.length;
+      } catch (_) {
+        return null;
+      }
+    }
+
+    Future<int?> expenses() async {
+      try {
+        final database = _localDocuments.database;
+        final rows = await _localDocuments.listByKind(business, kind: 'invoice');
+        final index = await LocalFinancialCache(database: database)
+            .savedInvoiceExpenseIndex(business);
+        final review = await SavedMissingExpenseReview(
+          LocalDocumentDetailCache(database: database),
+        ).load(business, rows, index, SavedMissingExpenseReview.defaultRange);
+        return review.items.values.where((items) => items.isNotEmpty).length;
+      } catch (_) {
+        return null;
+      }
+    }
+
+    final counts = await Future.wait([payments(), expenses()]);
+    if (!mounted || request != _dashboardReviewRequest) return;
+    setState(() {
+      _paymentsToReview = counts[0];
+      _invoicesMissingExpenses = counts[1];
+    });
+  }
+
+  Future<void> _openMissingExpenseReview() async {
+    await Navigator.push<void>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => DocumentsScreen(
+          businessId: widget.businessId,
+          kind: 'invoice',
+          roleCode: widget.roleCode,
+          isOwner: true,
+          canManageExpenses: _canManage,
+          withoutExpenses: true,
+          sharedBottomNavigationBar: widget.estimatesNavigationBar,
+        ),
+      ),
+    );
+    if (mounted) unawaited(_loadDashboardReviewCounts());
+  }
+
   Future<void> _openPaymentReconciliation() async {
     final business = widget.businessId;
     final period = ReportPeriod.preset('thisYear', DateTime.now());
@@ -1398,12 +1479,19 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       );
     }
     final headingColor = BriskersPageAccent.of(context) ?? BriskersColors.today;
+    final theme = Theme.of(context);
+    final rowStyle = theme.textTheme.titleMedium?.copyWith(
+      color: theme.colorScheme.onSurface,
+      fontWeight: FontWeight.w700,
+    );
     Widget dashboardRow(
       ShopNavigationSection section,
       String title,
       VoidCallback onTap, {
-      int? count,
+      required int? count,
       IconData? icon,
+      Color? countColor,
+      String? subtitle,
     }) {
       final color = widget.navigationColors[section] ?? section.color;
       return ListTile(
@@ -1412,14 +1500,33 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           foregroundColor: color,
           child: Icon(icon ?? section.icon, size: 21),
         ),
-        title: Text(title, style: const TextStyle(fontWeight: FontWeight.w700)),
-        trailing: count == null
-            ? Icon(Icons.chevron_right, color: color)
-            : Text('$count', style: TextStyle(
-                color: color,
-                fontSize: 18,
-                fontWeight: FontWeight.w800,
-              )),
+        title: Text(title, style: rowStyle),
+        subtitle: subtitle == null ? null : Text(subtitle),
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              constraints: const BoxConstraints(minWidth: 38),
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+              decoration: BoxDecoration(
+                color: (countColor ?? color).withValues(alpha: 0.18),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Text(count?.toString() ?? '—',
+                textAlign: TextAlign.center,
+                style: rowStyle,
+                semanticsLabel: count == null ? 'Count unavailable' : null,
+              ),
+            ),
+            const SizedBox(width: 6),
+            SizedBox(
+              width: 18,
+              child: subtitle == null
+                  ? null
+                  : Icon(Icons.chevron_right, color: color, size: 18),
+            ),
+          ],
+        ),
         onTap: onTap,
       );
     }
@@ -1449,25 +1556,23 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               widget.onAppointmentsTap, count: widget.appointmentsCount),
             dashboardRow(ShopNavigationSection.invoices, 'Open invoices',
               widget.onInvoicesTap, count: widget.invoicesOpenCount),
-            dashboardRow(ShopNavigationSection.reports, 'Reconcile payments',
-              _openPaymentReconciliation, icon: Icons.receipt_long_outlined),
+            const Divider(indent: 16, endIndent: 16),
+            dashboardRow(
+              ShopNavigationSection.reports,
+              'Reconcile payments',
+              _openPaymentReconciliation,
+              count: _paymentsToReview,
+              countColor: BriskersColors.notes,
+              subtitle: 'Payments to review',
+              icon: Icons.receipt_long_outlined,
+            ),
             dashboardRow(
               ShopNavigationSection.expenses,
               'Review Missing Expenses',
-              () => Navigator.push<void>(
-                context,
-                MaterialPageRoute(
-                  builder: (_) => DocumentsScreen(
-                    businessId: widget.businessId,
-                    kind: 'invoice',
-                    roleCode: widget.roleCode,
-                    isOwner: true,
-                    canManageExpenses: _canManage,
-                    withoutExpenses: true,
-                    sharedBottomNavigationBar: widget.estimatesNavigationBar,
-                  ),
-                ),
-              ),
+              _openMissingExpenseReview,
+              count: _invoicesMissingExpenses,
+              countColor: BriskersColors.expenses,
+              subtitle: 'Invoices missing expenses',
               icon: Icons.playlist_add_check,
             ),
           ],

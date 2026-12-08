@@ -1,3 +1,10 @@
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../core/document_presentation.dart';
+import 'local_catalog_repository.dart';
+import 'local_document_detail_cache.dart';
+import 'local_financial_cache.dart';
+import 'local_job_work_date.dart';
 import '../core/repair_group.dart';
 import 'invoice_labor_work_summary.dart';
 
@@ -75,5 +82,68 @@ class MissingInvoiceExpenseItemRules {
       names.putIfAbsent(key, () => name);
     }
     return names.values.toList();
+  }
+}
+
+class SavedMissingExpenseReview {
+  const SavedMissingExpenseReview(this.details);
+
+  final LocalDocumentDetailCache details;
+  static const defaultRange = '30d';
+
+  static String dismissKey(String businessId) =>
+      'missing_invoice_expense_dismissed_v1:$businessId';
+
+  static bool needsExpense(
+    Map<String, dynamic> row,
+    SavedInvoiceExpenseIndex index,
+  ) =>
+      !DocumentPresentation(row).isVoid &&
+      !index.documentIds.contains(row['id']) &&
+      !index.jobIds.contains(row['job_id']);
+
+  static bool inRange(Map<String, dynamic> row, String range, DateTime today) {
+    if (range == 'all') return true;
+    final date = DateTime.tryParse(row['document_date']?.toString() ?? '');
+    if (date == null) return false;
+    final year = int.tryParse(range);
+    if (year != null) return date.year == year;
+    final days = switch (range) {
+      '60d' => 60,
+      '90d' => 90,
+      _ => 30,
+    };
+    final firstDay = DateTime(today.year, today.month, today.day + 1 - days);
+    final invoiceDay = DateTime(date.year, date.month, date.day);
+    return !invoiceDay.isBefore(firstDay) && !invoiceDay.isAfter(today);
+  }
+
+  Future<({Map<String, List<String>> items, Set<String> dismissed})> load(
+    String businessId,
+    Iterable<Map<String, dynamic>> rows,
+    SavedInvoiceExpenseIndex index,
+    String range,
+  ) async {
+    final today = LocalJobWorkDate.today();
+    final prefs = await SharedPreferences.getInstance();
+    final dismissed = (prefs.getStringList(dismissKey(businessId)) ?? [])
+        .toSet();
+    final previews = await details.documentPreviews(
+      businessId,
+      rows
+          .where(
+            (row) => needsExpense(row, index) && inRange(row, range, today),
+          )
+          .map((row) => row['id']?.toString() ?? '')
+          .where((id) => !dismissed.contains(id)),
+      kind: 'invoice',
+    );
+    final rules = MissingInvoiceExpenseItemRules(
+      await LocalCatalogRepository().items(businessId),
+    );
+    return (
+      items: previews.map((id, detail) => MapEntry(id, rules.itemsFor(detail))),
+      dismissed: dismissed,
+    );
   }
 }

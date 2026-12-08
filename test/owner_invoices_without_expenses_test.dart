@@ -119,13 +119,24 @@ void main() {
     expect(find.text('Menu'), findsNothing);
     await tester.pumpAndSettle();
     expect(find.text('Open estimates'), findsNothing);
+    final missingCount = find.descendant(of: entry, matching: find.text('1'));
+    await _waitFor(tester, missingCount);
     for (final (label, count) in [
       ('Active jobs', '4'), ('Appointments today', '3'), ('Open invoices', '2'),
+      ('Review Missing Expenses', '1'),
     ]) {
       final tile = find.widgetWithText(ListTile, label);
       final number = find.descendant(of: tile, matching: find.text(count));
-      expect(tester.widget<Text>(number).style?.fontSize, 18);
+      final labelStyle = tester.widget<Text>(find.text(label)).style;
+      expect(tester.widget<Text>(number).style, labelStyle);
+      expect(tester.getSize(number).height, greaterThan(0));
     }
+    final paymentTile = tester.widget<ListTile>(
+      find.widgetWithText(ListTile, 'Reconcile payments'),
+    );
+    final paymentPill = (paymentTile.trailing! as Row).children.first as Container;
+    expect((paymentPill.child! as Text).style, (paymentTile.title! as Text).style);
+    expect(tester.takeException(), isNull);
     final reviewLabel = find.text('Review Missing Expenses');
     // The unauthenticated fixture can show a startup recurring-expense notice.
     // Dismiss it before exercising the actual dashboard tap below it.
