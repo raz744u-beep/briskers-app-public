@@ -12,6 +12,7 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
     var opens = 0;
     var starts = 0;
+    var invoices = 0;
     await tester.pumpWidget(MaterialApp(home: Scaffold(body: JobListApprovedCard(
       job: const {'status': 'in_progress'},
       number: 'J-60', customer: 'Glenn Smith', invoiceNumber: '6380',
@@ -20,7 +21,7 @@ void main() {
       progress: const JobTaskProgress(0, 4),
       statusControl: const Text('In progress'),
       onOpen: () => opens++,
-      onOpenInvoice: () {},
+      onOpenInvoice: () => invoices++,
       taskAction: FilledButton(onPressed: () => starts++, child: const Text('Start')),
     ))));
     final name = tester.getCenter(find.text('J-60  Glenn Smith'));
@@ -36,6 +37,57 @@ void main() {
     await tester.tap(find.text('Start'));
     expect(starts, 1);
     expect(opens, 0);
+    await tester.tap(find.text('Invoice #6380'));
+    expect(invoices, 1);
+    expect(opens, 0);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('invoice card has a plain heading and a separate job link', (tester) async {
+    tester.view.physicalSize = const Size(320, 760);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    var invoices = 0, jobs = 0, options = 0;
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: JobListApprovedCard(
+          job: const {'status': 'closed'},
+          number: 'J-85',
+          customer: 'Sample Customer With A Long Name',
+          invoiceNumber: '6405',
+          vehicle: '2023 BMW X6',
+          description: 'Oil Change',
+          mechanic: '',
+          employee: '',
+          mechanicMinutes: null,
+          progress: null,
+          statusControl: const Text('Closed'),
+          financialSummary: const SizedBox.shrink(),
+          invoiceFirst: true,
+          onOpen: () => invoices++,
+          onOpenJob: () => jobs++,
+          onLongPress: () => options++,
+        ),
+      ),
+    ));
+    final number = find.text('#6405');
+    final name = find.text('Sample Customer With A Long Name');
+    final job = find.text('J-85');
+    final numberStyle = tester.widget<Text>(number).style;
+    expect(numberStyle, tester.widget<Text>(name).style);
+    expect(numberStyle?.decoration, isNull);
+    final jobStyle = tester.widget<Text>(job).style;
+    expect(jobStyle?.decoration, TextDecoration.underline);
+    expect(jobStyle?.fontSize, 16);
+    await tester.tap(number);
+    await tester.tap(find.text('Oil Change'));
+    expect(invoices, 2);
+    await tester.tap(job);
+    expect(jobs, 1);
+    expect(invoices, 2);
+    await tester.longPress(number);
+    expect(options, 1);
     expect(tester.takeException(), isNull);
   });
 

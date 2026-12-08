@@ -2504,7 +2504,7 @@ class _DocumentsScreenState extends State<DocumentsScreen>
           Text([for(final person in (_mechanicHours[row['job_id']]??const <String,int>{}).entries) '${person.key} · ${(person.value/60).toStringAsFixed(1)} hrs',documentDate,if(_hasFutureDateTag(row))'Future-dated'].where((s)=>s.isNotEmpty).join('  |  '),style:const TextStyle(color:Color(0xFF526171),fontSize:13,fontWeight:FontWeight.w700)),
           if(row['customer_problem_flag']==true)const Icon(Icons.flag,color:Colors.red,size:18),
         ]),
-        onOpen:()=>_open(row),onOpenInvoice:()=>_open(row),onLongPress:()=>_showDocumentActions(row),
+        onOpen:()=>_open(row),onLongPress:()=>_showDocumentActions(row),
         onOpenJob: jobId.isEmpty ? null : () => _openLinkedJob(jobId),
       );
     }

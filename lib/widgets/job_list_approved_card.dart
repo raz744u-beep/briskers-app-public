@@ -74,7 +74,7 @@ class JobListApprovedCard extends StatelessWidget {
       child: InkWell(
         onTap: onTap,
         child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 2),
+          padding: const EdgeInsets.symmetric(vertical: 3),
           child: text,
         ),
       ),
@@ -133,11 +133,7 @@ class JobListApprovedCard extends StatelessWidget {
                 Row(
                   children: [
                     if (invoiceFirst && invoice.isNotEmpty) ...[
-                      _referenceLink(
-                        '#$invoice',
-                        referenceStyle,
-                        onOpenInvoice,
-                      ),
+                      Text('#$invoice', style: titleStyle),
                       if (customer.isNotEmpty) const SizedBox(width: 8),
                     ],
                     Expanded(
@@ -173,7 +169,7 @@ class JobListApprovedCard extends StatelessWidget {
                       if (jobNumber.isNotEmpty)
                         _referenceLink(
                           'J-$jobNumber',
-                          referenceStyle.copyWith(fontSize: 15),
+                          referenceStyle,
                           onOpenJob,
                         ),
                     ] else if (invoiceNumber.isNotEmpty)
