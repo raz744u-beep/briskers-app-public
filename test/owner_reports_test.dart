@@ -33,9 +33,12 @@ ReportRow expense(String id, num amount, {String? allocation}) => {
 };
 OwnerReportData data({List<ReportRow>? docs, List<ReportRow>? credits,
   List<ReportRow>? spend, List<ReportRow>? transactions, List<ReportRow>? jobs,
-  List<String> issues = const []}) => OwnerReportData(business:'shop', invoices:docs ?? [invoice()],
+  List<String> issues = const [],
+  Map<(String, String), OwnerLaborEstimate> ownerEstimates = const {},
+}) => OwnerReportData(business:'shop', invoices:docs ?? [invoice()],
     labor:credits ?? [credit()], expenses:spend ?? [], transactions:transactions ?? [],
-    jobs:jobs ?? [{'id':'job','business_id':'shop','status':'in_progress'}], readIssues:issues);
+    jobs:jobs ?? [{'id':'job','business_id':'shop','status':'in_progress'}], readIssues:issues,
+    ownerLaborEstimates: ownerEstimates);
 final period = ReportPeriod(DateTime(2026,11,1), DateTime(2026,11,30));
 
 void main() {
@@ -241,6 +244,57 @@ void main() {
     expect(data(docs: [oldInvoice], credits: [
       credit(actual: 480, paidMinutes: 480, paid: 33000, done: true),
     ]).jobProfitability(year).estimatedJobs, 0);
+  });
+
+  test('owner costing uses saved or billed hours and retains actual mechanic pay', () {
+    final unassigned = data(credits: [], ownerEstimates: {
+      ('invoice', 'line'): (allocationId: null, minutes: 150),
+    });
+    expect(unassigned.ownerLaborOptions(unassigned.invoices.single).single.suggestedHours, 18);
+    expect(unassigned.jobProfitability(period).profit, 90000);
+    expect(unassigned.jobProfitability(period).estimatedJobs, 1);
+    expect(unassigned.jobFigure(unassigned.jobs.single, projected: false).labor, isNull);
+    expect(unassigned.invoicedLaborSales(period).cents,
+        data(credits: []).invoicedLaborSales(period).cents);
+
+    final owner = {...credit(id: 'owner', actual: 150, rate: 0, done: true),
+      'saved_employee_name': 'Owner'};
+    final mechanic = {...credit(id: 'mechanic', actual: 120, paid: 7000,
+      paidMinutes: 120, done: true), 'saved_employee_name': 'Mechanic'};
+    final estimates = {('invoice', 'line'): (allocationId: 'owner', minutes: 150)};
+    final mixed = data(credits: [owner, mechanic], ownerEstimates: estimates);
+    expect(mixed.ownerLaborOptions(mixed.invoices.single).single.suggestedHours, 2.5);
+    expect(mixed.jobProfitability(period).profit, 83000);
+    final laterPaid = data(credits: [
+      {...owner, 'paid_minutes': 150, 'paid_cents': 15000}, mechanic,
+    ], ownerEstimates: estimates);
+    expect(laterPaid.jobProfitability(period).profit, 78000);
+    expect(laterPaid.jobProfitability(period).estimatedJobs, 0);
+    expect(data(credits: [owner, mechanic],
+      ownerEstimates: {('invoice', 'line'): (allocationId: null, minutes: 150)},
+    ).jobProfitability(period).includedJobs, 0);
+  });
+
+  test('owner labor estimates save and remove separately from financial records', () async {
+    final db = BriskersLocalDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+    final reports = LocalOwnerReports(database: db);
+    const entry = (allocationId: 'owner', minutes: 150);
+    await expectLater(reports.saveOwnerLaborEstimate(
+      'shop', 'invoice', 'line', entry, isCurrentOwner: () => false,
+    ), throwsStateError);
+    await reports.saveOwnerLaborEstimate(
+      'shop', 'invoice', 'line', entry, isCurrentOwner: () => true,
+    );
+    final snapshot = await reports.load('shop', isOwner: true);
+    expect(snapshot.ownerLaborEstimates[('invoice', 'line')], entry);
+    expect(snapshot.labor, isEmpty);
+    expect(snapshot.transactions, isEmpty);
+    expect((await reports.load('other', isOwner: true)).ownerLaborEstimates, isEmpty);
+    await reports.saveOwnerLaborEstimate(
+      'shop', 'invoice', 'line', null, isCurrentOwner: () => true,
+    );
+    expect((await reports.load('shop', isOwner: true)).ownerLaborEstimates, isEmpty);
   });
 
   test('customer margin requires known profit and positive sales', () {

@@ -629,7 +629,7 @@ void main() {
     await open(tester);
     await tab(tester, 'Financial');
     expect(find.textContaining('1 of 2 linked jobs included'), findsOneWidget);
-    expect(find.textContaining(r'labor cost of $40 per billed hour'), findsOneWidget);
+    expect(find.textContaining('1 of the included jobs use estimated labor costs.'), findsOneWidget);
     await tester.ensureVisible(find.text('Review 1 excluded job'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Review 1 excluded job'));
@@ -637,6 +637,36 @@ void main() {
     expect(find.text('Jobs excluded from profit'), findsOneWidget);
     expect(find.text('The linked job record is unavailable.'), findsOneWidget);
     expect(find.text('Invoice #6380'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Owner can open an estimate with suggested labor hours at phone width', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(360, 820));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    reports.snapshot = OwnerReportData(
+      business: 'shop',
+      invoices: [
+        {...fixture().invoices.single, 'job_id': 'job', 'document_date': '2026-11-20',
+          'lines': [
+            {'id': 'labor', 'name': 'Labor', 'description': 'Owner repair',
+              'quantity': 2.5, 'unit_price': 150},
+          ]},
+      ],
+      transactions: [], jobs: [{'id': 'job'}], expenses: [], labor: [],
+    );
+    await open(tester);
+    await tab(tester, 'Financial');
+    final manage = find.text('Estimate my labor');
+    await tester.ensureVisible(manage);
+    await tester.pumpAndSettle();
+    await tester.tap(manage);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Invoice #6380'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Owner repair'));
+    await tester.pumpAndSettle();
+    expect(find.text('2.5'), findsOneWidget);
+    expect(find.text(r'Estimated cost $100.00'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

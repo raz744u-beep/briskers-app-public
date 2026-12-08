@@ -796,8 +796,190 @@ class _OwnerReportsScreenState extends State<OwnerReportsScreen>
       })]), actions: [OutlinedButton(style: BriskersDialog.cancelStyle, onPressed: () => Navigator.pop(context), child: const Text('Close'))]));
   }
 
-  Future<void> _showExcludedProfitJobs(ReportJobProfitability figures) async {
+  String _ownerLaborInvoiceLabel(ReportRow invoice) {
+    final number = invoice['document_number'];
+    return number == null ? 'Invoice' : 'Invoice #$number';
+  }
+
+  Future<void> _chooseOwnerLaborInvoice(OwnerReportData data) async {
+    final invoices = data.invoicesIn(_period)
+        .where((invoice) => data.ownerLaborOptions(invoice).isNotEmpty)
+        .toList()
+      ..sort((a, b) => b['document_date'].toString()
+          .compareTo(a['document_date'].toString()));
+    var query = '';
     final invoice = await showDialog<ReportRow>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setFilter) {
+          final matches = invoices.where((invoice) =>
+            '${_ownerLaborInvoiceLabel(invoice)} ${invoice['customer_name'] ?? ''}'
+                .toLowerCase().contains(query)).toList();
+          return BriskersDialog(
+            title: 'Owner Labor Estimates',
+            content: SizedBox(
+              height: MediaQuery.sizeOf(context).height * 0.48,
+              child: Column(
+                children: [
+                  TextField(
+                    decoration: const InputDecoration(
+                      labelText: 'Find invoice or customer',
+                      prefixIcon: Icon(Icons.search),
+                    ),
+                    onChanged: (value) => setFilter(() => query = value.trim().toLowerCase()),
+                  ),
+                  const SizedBox(height: 8),
+                  Expanded(
+                    child: matches.isEmpty
+                      ? const Center(child: Text('No eligible labor lines found.'))
+                      : ListView.builder(
+                          itemCount: matches.length,
+                          itemBuilder: (_, index) {
+                            final invoice = matches[index];
+                            return ListTile(
+                              title: Text(_ownerLaborInvoiceLabel(invoice)),
+                              subtitle: Text(invoice['customer_name']?.toString() ?? ''),
+                              onTap: () => Navigator.pop(dialogContext, invoice),
+                            );
+                          },
+                        ),
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              OutlinedButton(
+                style: BriskersDialog.cancelStyle,
+                onPressed: () => Navigator.pop(dialogContext),
+                child: const Text('Close'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+    if (mounted && invoice != null) await _chooseOwnerLaborLine(invoice);
+  }
+
+  Future<void> _chooseOwnerLaborLine(ReportRow invoice) async {
+    final data = _data;
+    if (data == null || !widget.isOwner) return;
+    final business = widget.businessId;
+    final invoiceId = invoice['id'].toString();
+    final options = data.ownerLaborOptions(invoice);
+    final selected = await showDialog<OwnerLaborOption>(
+      context: context,
+      builder: (context) => BriskersDialog(
+        title: _ownerLaborInvoiceLabel(invoice),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('Choose the work you personally performed.'),
+            if (options.isEmpty)
+              const Text('No eligible labor lines found.'),
+            for (final option in options)
+              ListTile(
+                title: Text(option.description),
+                subtitle: Text(option.assignee == null
+                    ? 'Unassigned labor · all work on this line was mine'
+                    : 'Use the assignment for ${option.assignee}'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => Navigator.pop(context, option),
+              ),
+          ],
+        ),
+        actions: [
+          OutlinedButton(
+            style: BriskersDialog.cancelStyle,
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancel'),
+          ),
+        ],
+      ),
+    );
+    bool isCurrentOwner() =>
+        mounted && widget.isOwner && widget.businessId == business;
+    if (selected == null || !isCurrentOwner()) return;
+    final existing = data.ownerLaborEstimates[(invoiceId, selected.lineId)];
+    final saved = existing?.allocationId == selected.allocationId ? existing : null;
+    final suggestedMinutes = selected.suggestedHours * 60;
+    var minutes = saved?.minutes ??
+        (suggestedMinutes.isFinite && suggestedMinutes <= 0x7fffffff
+            ? suggestedMinutes.round() : 0);
+    final hoursFormat = NumberFormat('0.##', 'en_US');
+    final initialHours = minutes > 0 ? hoursFormat.format(minutes / 60) : '';
+    final result = await showDialog<int>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setHours) => BriskersDialog(
+          title: 'Owner Labor Estimate',
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(selected.description),
+              const SizedBox(height: 8),
+              TextFormField(
+                initialValue: initialHours,
+                decoration: const InputDecoration(labelText: 'Your hours'),
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                onChanged: (value) => setHours(() {
+                  final parsed = double.tryParse(value.trim()) ?? 0;
+                  final enteredMinutes = parsed * 60;
+                  minutes = enteredMinutes.isFinite &&
+                      enteredMinutes > 0 && enteredMinutes <= 0x7fffffff
+                      ? enteredMinutes.round() : 0;
+                }),
+              ),
+              const SizedBox(height: 8),
+              Text('Job profitability only · ${_money(ownerLaborEstimateRateCents)}/hr'),
+              if (minutes > 0)
+                Text('Estimated cost ${_money((minutes * ownerLaborEstimateRateCents / 60).round())}'),
+            ],
+          ),
+          actions: [
+            if (existing != null)
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext, 0),
+                child: const Text('Remove estimate'),
+              ),
+            OutlinedButton(
+              style: BriskersDialog.cancelStyle,
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              style: BriskersDialog.confirmStyle(),
+              onPressed: minutes <= 0 || minutes > 0x7fffffff ? null :
+                  () => Navigator.pop(dialogContext, minutes),
+              child: const Text('Save estimate'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (result == null || !isCurrentOwner()) return;
+    try {
+      await _repository.saveOwnerLaborEstimate(
+        business,
+        invoiceId,
+        selected.lineId,
+        result == 0 ? null : (allocationId: selected.allocationId, minutes: result),
+        isCurrentOwner: isCurrentOwner,
+      );
+      if (isCurrentOwner()) {
+        await _load();
+        if (isCurrentOwner()) _notice(result == 0
+            ? 'Owner labor estimate removed.' : 'Owner labor estimate saved.');
+      }
+    } catch (_) {
+      if (isCurrentOwner()) _notice('Could not save the owner labor estimate.');
+    }
+  }
+
+  Future<void> _showExcludedProfitJobs(ReportJobProfitability figures) async {
+    final selection = await showDialog<(ReportRow, bool)>(
       context: context,
       builder: (dialogContext) => BriskersDialog(
         title: 'Jobs excluded from profit',
@@ -834,8 +1016,14 @@ class _OwnerReportsScreenState extends State<OwnerReportsScreen>
                       subtitle: excluded.invoiceIssues.containsKey(invoice['id'])
                           ? Text(excluded.invoiceIssues[invoice['id']]!.join('\n'))
                           : null,
-                      trailing: const Icon(Icons.chevron_right),
-                      onTap: () => Navigator.pop(dialogContext, invoice),
+                      trailing: _data?.ownerLaborOptions(invoice).isNotEmpty == true
+                          ? IconButton(
+                              tooltip: 'Estimate my labor',
+                              onPressed: () => Navigator.pop(dialogContext, (invoice, true)),
+                              icon: const Icon(Icons.calculate_outlined),
+                            )
+                          : const Icon(Icons.chevron_right),
+                      onTap: () => Navigator.pop(dialogContext, (invoice, false)),
                     ),
                 ],
               );
@@ -851,7 +1039,13 @@ class _OwnerReportsScreenState extends State<OwnerReportsScreen>
         ],
       ),
     );
-    if (mounted && invoice != null) await _invoice(invoice);
+    if (!mounted || selection == null) return;
+    final (invoice, estimate) = selection;
+    if (estimate) {
+      await _chooseOwnerLaborLine(invoice);
+    } else {
+      await _invoice(invoice);
+    }
   }
 
   Widget _jobProfitability(OwnerReportData data) {
@@ -886,11 +1080,16 @@ class _OwnerReportsScreenState extends State<OwnerReportsScreen>
           Padding(
             padding: const EdgeInsets.only(top: 4),
             child: Text(
-              '${figures.estimatedJobs} of the included jobs use estimated 2026 '
-              r'labor cost of $40 per billed hour where payroll cost is unavailable.',
+              '${figures.estimatedJobs} of the included jobs use estimated labor costs.',
               style: const TextStyle(fontSize: 12, color: BriskersColors.secondaryText),
             ),
           ),
+        TextButton.icon(
+          style: TextButton.styleFrom(foregroundColor: BriskersColors.tabGreen),
+          onPressed: () => _chooseOwnerLaborInvoice(data),
+          icon: const Icon(Icons.calculate_outlined),
+          label: const Text('Estimate my labor'),
+        ),
         if (figures.excludedJobs.isNotEmpty)
           TextButton.icon(
             style: TextButton.styleFrom(foregroundColor: BriskersColors.tabGreen),

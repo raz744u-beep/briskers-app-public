@@ -26,6 +26,48 @@ class LocalOwnerReports {
 
   Future<int> revision() async => (await db.customSelect('SELECT total_changes() AS revision').getSingle()).read<int>('revision');
 
+  Future<void> saveOwnerLaborEstimate(
+    String business,
+    String invoiceId,
+    String lineId,
+    OwnerLaborEstimate? estimate, {
+    required bool Function() isCurrentOwner,
+  }) async {
+    if (business.isEmpty || invoiceId.isEmpty || lineId.isEmpty ||
+        (estimate != null && (estimate.minutes <= 0 || estimate.minutes > 0x7fffffff))) {
+      throw ArgumentError('Enter valid owner labor hours.');
+    }
+    await db.transaction(() async {
+      if (!isCurrentOwner()) throw StateError('Owner access is required.');
+      await db.customStatement("""
+        CREATE TABLE IF NOT EXISTS owner_report_labor_estimates_v1 (
+          business_id TEXT NOT NULL,
+          invoice_id TEXT NOT NULL,
+          line_id TEXT NOT NULL,
+          allocation_id TEXT,
+          minutes INTEGER NOT NULL CHECK(minutes > 0),
+          PRIMARY KEY (business_id, invoice_id, line_id)
+        )
+      """);
+      if (!isCurrentOwner()) throw StateError('Owner access is required.');
+      if (estimate == null) {
+        await db.customStatement(
+          'DELETE FROM owner_report_labor_estimates_v1 '
+          'WHERE business_id=? AND invoice_id=? AND line_id=?',
+          [business, invoiceId, lineId],
+        );
+      } else {
+        await db.customStatement("""
+          INSERT INTO owner_report_labor_estimates_v1
+            (business_id, invoice_id, line_id, allocation_id, minutes)
+          VALUES (?, ?, ?, ?, ?)
+          ON CONFLICT(business_id, invoice_id, line_id) DO UPDATE SET
+            allocation_id=excluded.allocation_id, minutes=excluded.minutes
+        """, [business, invoiceId, lineId, estimate.allocationId, estimate.minutes]);
+      }
+    });
+  }
+
   Future<void> authorizePaymentMatch(
     String business,
     ReportPaymentMatch match, {
@@ -326,6 +368,7 @@ class LocalOwnerReports {
           '${estimated ? 'COALESCE(e.minutes,0)' : '0'} AS estimated_minutes,'
           '${meta ? 'COALESCE(m.active,1)' : '1'} AS assignment_active,'
           '${employeeRates ? 'staff.rate' : 'NULL'} AS saved_employee_rate_cents,'
+          '${employeeRates ? 'staff.name' : 'NULL'} AS saved_employee_name,'
           '${priorPaid ? 'EXISTS(SELECT 1 FROM regular_payroll_owner_prior_paid_v1 h WHERE h.business_id=c.business_id AND h.allocation_id=c.allocation_id)' : '0'} AS owner_prior_paid,'
           '${coverage == null ? '0' : '(SELECT COALESCE(SUM(w.amount),0) FROM $coverage w WHERE w.business_id=c.business_id AND w.credit_id=c.allocation_id$reversalFilter)'} AS paid_cents,'
           '${coverage == null ? '0' : '(SELECT COALESCE(SUM(w.minutes),0) FROM $coverage w WHERE w.business_id=c.business_id AND w.credit_id=c.allocation_id$reversalFilter)'} AS paid_minutes '
@@ -343,8 +386,22 @@ class LocalOwnerReports {
           });
         }
       }
+      final estimates = <(String, String), OwnerLaborEstimate>{};
+      if (names.contains('owner_report_labor_estimates_v1')) {
+        final rows = await db.customSelect(
+          'SELECT invoice_id, line_id, allocation_id, minutes '
+          'FROM owner_report_labor_estimates_v1 WHERE business_id=?',
+          variables: [Variable(business)],
+        ).get();
+        for (final row in rows) {
+          estimates[(row.read<String>('invoice_id'), row.read<String>('line_id'))] =
+              (allocationId: row.readNullable<String>('allocation_id'),
+                minutes: row.read<int>('minutes'));
+        }
+      }
       return OwnerReportData(business: business, invoices: invoices, transactions: financial,
-        jobs: jobs, expenses: expenses, labor: labor, readIssues: issues.toList());
+        jobs: jobs, expenses: expenses, labor: labor, readIssues: issues.toList(),
+        ownerLaborEstimates: estimates);
     });
   }
 }

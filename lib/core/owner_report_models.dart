@@ -210,6 +210,17 @@ class ReportJobFigure {
       : sales! - expenses! - labor!;
 }
 
+const ownerLaborEstimateRateCents = 4000;
+
+typedef OwnerLaborEstimate = ({String? allocationId, int minutes});
+typedef OwnerLaborOption = ({
+  String lineId,
+  String? allocationId,
+  String description,
+  String? assignee,
+  double suggestedHours,
+});
+
 typedef ReportJobProfitExclusion = ({
   ReportRow? job,
   List<ReportRow> invoices,
@@ -293,6 +304,7 @@ class OwnerReportData {
     required List<ReportRow> expenses,
     required List<ReportRow> labor,
     this.readIssues = const [],
+    this.ownerLaborEstimates = const {},
   }) : invoices = _unique(
          invoices.where(
            (r) =>
@@ -314,6 +326,71 @@ class OwnerReportData {
   final String business;
   final List<ReportRow> invoices, transactions, jobs, expenses, labor;
   final List<String> readIssues;
+  final Map<(String, String), OwnerLaborEstimate> ownerLaborEstimates;
+
+  late final Map<Object?, List<ReportRow>> _laborByJob = () {
+    final result = <Object?, List<ReportRow>>{};
+    for (final row in labor) {
+      (result[row['job_id']] ??= []).add(row);
+    }
+    return result;
+  }();
+
+  static Object? _laborSourceLine(ReportRow row) =>
+      row['source_line_id'] ?? row['labor_line_id'];
+
+  List<OwnerLaborOption> ownerLaborOptions(ReportRow invoice) {
+    final job = invoice['job_id'];
+    final invoiceId = invoice['id'];
+    final raw = invoice['lines'];
+    if (job == null || invoiceId == null || raw is! List) return const [];
+    final lines = raw.whereType<Map>().where(isInvoiceLaborLine).toList();
+    final lineIds = <String, int>{};
+    for (final line in lines) {
+      final id = line['id']?.toString() ?? '';
+      if (id.isNotEmpty) lineIds.update(id, (count) => count + 1, ifAbsent: () => 1);
+    }
+    final credits = _laborByJob[job] ?? const [];
+    final ambiguous = credits.any((row) =>
+        row['invoice_id'] == null ||
+        (row['invoice_id'] == invoiceId &&
+            !lineIds.containsKey(_laborSourceLine(row)?.toString())));
+    final options = <OwnerLaborOption>[];
+    for (final line in lines) {
+      final lineId = line['id']?.toString() ?? '';
+      if (lineIds[lineId] != 1) continue;
+      final detail = line['description']?.toString().trim() ?? '';
+      final description = detail.isEmpty
+          ? (line['name']?.toString() ?? 'Labor')
+          : detail;
+      final billed = reportNumber(line['quantity']);
+      final billedHours = billed.isFinite && billed > 0 ? billed : 0.0;
+      final linked = credits.where((row) => row['invoice_id'] == invoiceId &&
+          _laborSourceLine(row)?.toString() == lineId).toList();
+      if (linked.isEmpty && !ambiguous) {
+        options.add((lineId: lineId, allocationId: null, description: description,
+          assignee: null, suggestedHours: billedHours));
+      }
+      for (final row in linked) {
+        final allocation = row['allocation_id']?.toString();
+        final assignee = row['saved_employee_name']?.toString().trim();
+        if (allocation == null || allocation.isEmpty ||
+            assignee == null || assignee.isEmpty ||
+            row['source_active'] == 0 || row['duplicate_of_task_id'] != null ||
+            row['owner_prior_paid'] == 1 || row['paid_operation_id'] != null ||
+            reportInt(row['paid_minutes']) != 0 || reportInt(row['paid_cents']) != 0) {
+          continue;
+        }
+        final actual = reportInt(row['actual_minutes']);
+        final planned = reportInt(row['estimated_minutes']);
+        options.add((lineId: lineId, allocationId: allocation, description: description,
+          assignee: assignee, suggestedHours: actual > 0 ? actual / 60 :
+            planned > 0 ? planned / 60 : linked.length == 1 ? billedHours : 0.0));
+      }
+    }
+    return options;
+  }
+
   static bool _scope(ReportRow r, String b) =>
       r['business_id'] == null || r['business_id'] == b;
   static List<ReportRow> _unique(Iterable<ReportRow> rows) => {
@@ -540,11 +617,36 @@ class OwnerReportData {
       expenseReadable = false;
     }
     if (!expenseReadable) issues.add('Some job expenses are unreadable.');
-    final credits = labor.where((r) => r['job_id'] == id).toList();
+    final credits = _laborByJob[id] ?? const [];
+    final ownerByAllocation = <String, int>{};
+    final ownerByLine = <(Object?, String), int>{};
+    if (estimateHistoricalLabor && !projected && ownerLaborEstimates.isNotEmpty) {
+      for (final doc in docs) {
+        final invoiceId = doc['id'].toString();
+        for (final option in ownerLaborOptions(doc)) {
+          final estimate = ownerLaborEstimates[(invoiceId, option.lineId)];
+          if (estimate == null || estimate.minutes <= 0 ||
+              estimate.allocationId != option.allocationId) continue;
+          final cost = (estimate.minutes * ownerLaborEstimateRateCents / 60).round();
+          final allocation = option.allocationId;
+          if (allocation == null) {
+            ownerByLine[(doc['id'], option.lineId)] = cost;
+          } else {
+            ownerByAllocation[allocation] = cost;
+          }
+        }
+      }
+    }
     var laborTotal = 0, laborKnown = true, estimatedLabor = false;
     final seenCredits = <String>{};
     for (final r in credits) {
       if (!seenCredits.add((r['allocation_id'] ?? r['id']).toString())) {
+        continue;
+      }
+      final ownerCost = ownerByAllocation[r['allocation_id']?.toString()];
+      if (ownerCost != null) {
+        laborTotal += ownerCost;
+        estimatedLabor = true;
         continue;
       }
       final paid = reportInt(r['paid_cents']),
@@ -606,6 +708,12 @@ class OwnerReportData {
             (r['source_line_id'] ?? r['labor_line_id']) == line['id']);
         if (linked.any((r) => r['source_active'] != 0 &&
             r['duplicate_of_task_id'] == null)) {
+          continue;
+        }
+        final ownerCost = ownerByLine[(doc['id'], line['id'].toString())];
+        if (ownerCost != null) {
+          laborTotal += ownerCost;
+          estimatedLabor = true;
           continue;
         }
         final hours = reportNumber(line['quantity']);
