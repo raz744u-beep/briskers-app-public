@@ -8032,163 +8032,173 @@ class _JobDocumentScreenState extends State<JobDocumentScreen>
       showDragHandle: true,
       isScrollControlled: true,
       builder: (sheetContext) => SafeArea(
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if(widget.isOwner && !_estimate)
-                ListTile(leading:const Icon(Icons.numbers),title:const Text('Assign invoice number'),
-                  onTap:()=>Navigator.pop(sheetContext,'number')),
-              if (widget.isOwner && !_estimate &&
-                  (_detail?['job_id']?.toString().isNotEmpty ?? false))
-                ListTile(
-                  leading: const Icon(Icons.numbers),
-                  title: const Text('Edit job number'),
-                  onTap: () => Navigator.pop(sheetContext, 'job_number'),
-                ),
-              const _DocumentActionSectionLabel('Edit and copy'),
-              if (_canReviseIssuedEstimate)
-                ListTile(
-                  leading: const Icon(Icons.edit_outlined),
-                  title: const Text('Revise issued estimate'),
-                  subtitle: const Text('Keep the existing estimate number'),
-                  onTap: () => Navigator.pop(sheetContext, 'revise_estimate'),
-                )
-              else if (_estimate && _readOnly)
-                ListTile(
-                  leading: const Icon(Icons.lock_outline),
-                  title: const Text('Estimate editing is locked'),
-                  subtitle: Text(_converted
-                      ? 'This estimate was converted to an invoice.'
-                      : _editLockUnverified
-                          ? tr('documentLockNeedsRefresh')
-                          : 'This estimate is saved as read-only.'),
-                ),
-              if (!_readOnly)
-                ListTile(
-                  leading: Icon(
-                    Icons.edit_outlined,
-                    color: _estimate
-                        ? BriskersColors.estimates
-                        : BriskersColors.invoices,
-                  ),
-                  title: Text(
-                    _estimate ? tr('editEstimate') : tr('editInvoice'),
-                  ),
-                  onTap: () => Navigator.pop(sheetContext, 'edit'),
-                ),
-              if (_canForceReopen)
-                ListTile(
-                  leading: const Icon(Icons.lock_open_outlined),
-                  title: Text(tr('forceReopenInvoice')),
-                  onTap: () => Navigator.pop(sheetContext, 'force_reopen'),
-                ),
-              ListTile(
-                leading: Icon(Icons.copy_outlined,
-                  color: _estimate ? BriskersColors.estimates
-                      : BriskersColors.invoices),
-                title: Text(_estimate ? 'Copy Estimate' : tr('copyInvoice')),
-                onTap: () => Navigator.pop(sheetContext, 'copy'),
-              ),
-              if (canAddPayment) ...[
-                const Divider(height: 1),
-                const _DocumentActionSectionLabel('Payment'),
-                ListTile(
-                  leading: const Icon(Icons.credit_card_outlined),
-                  title: Text(tr('addPayment')),
-                  onTap: () => Navigator.pop(sheetContext, 'payment'),
-                ),
-              ],
-              if (!_estimate) ...[
-                const Divider(height: 1),
-                const _DocumentActionSectionLabel('Repair'),
-                if (OwnerPayrollScreen.enabled && widget.isOwner &&
-                    _detail?['job_id'] is String)
+        child: ListTileTheme(
+          data: ListTileThemeData(
+            minTileHeight: 48,
+            minVerticalPadding: 4,
+            minLeadingWidth: 22,
+            horizontalTitleGap: 10,
+            contentPadding: const EdgeInsets.symmetric(horizontal: 16),
+            iconColor: _documentActionColor,
+            titleTextStyle: Theme.of(sheetContext).textTheme.bodyMedium?.copyWith(
+              fontSize: 15,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (widget.isOwner && !_estimate)
                   ListTile(
-                    leading: const Icon(Icons.assignment_outlined),
-                    title: const Text('Job labor tasks'),
-                    onTap: () => Navigator.pop(sheetContext, 'labor_tasks'),
+                    leading: const Icon(Icons.numbers),
+                    title: const Text('Assign invoice number'),
+                    onTap: () => Navigator.pop(sheetContext, 'number'),
                   ),
-                ListTile(
-                  leading: const Icon(Icons.car_repair_outlined),
-                  title: Text(tr('vehicleFindings')),
-                  onTap: () => Navigator.pop(sheetContext, 'findings'),
-                ),
-              ],
-              if (!_estimate && _canManageInvoiceExpenses) ...[
-                const Divider(height: 1),
-                const _DocumentActionSectionLabel('Expenses'),
-              ],
-              if (!_estimate && _canManageInvoiceExpenses)
-                ListTile(
-                  leading: const Icon(Icons.payments_outlined),
-                  title: Text(tr('viewExpenses')),
-                  onTap: () => Navigator.pop(sheetContext, 'expenses'),
-                ),
-              if (!_estimate && _canManageInvoiceExpenses)
-                ListTile(
-                  leading: const Icon(Icons.add_card_outlined),
-                  title: Text(tr('addExpense')),
-                  onTap: () => Navigator.pop(sheetContext, 'add_expense'),
-                ),
-              if (_estimate && !_converted) ...[
-                ListTile(
-                  leading: const Icon(
-                    Icons.receipt_long_outlined,
-                    color: BriskersColors.invoices,
+                if (widget.isOwner && !_estimate &&
+                    (_detail?['job_id']?.toString().isNotEmpty ?? false))
+                  ListTile(
+                    leading: const Icon(Icons.numbers, color: BriskersColors.jobs),
+                    title: const Text('Edit job number'),
+                    onTap: () => Navigator.pop(sheetContext, 'job_number'),
                   ),
-                  title: const Text('Convert to New Invoice'),
-                  onTap: () => Navigator.pop(sheetContext, 'convert_new'),
-                ),
-                ListTile(
-                  leading: const Icon(
-                    Icons.post_add_outlined,
-                    color: BriskersColors.invoices,
+                _DocumentActionSectionLabel('Edit and copy', _documentActionColor),
+                if (_canReviseIssuedEstimate)
+                  ListTile(
+                    leading: const Icon(Icons.edit_outlined),
+                    title: const Text('Revise issued estimate'),
+                    subtitle: const Text('Keep the existing estimate number'),
+                    onTap: () => Navigator.pop(sheetContext, 'revise_estimate'),
+                  )
+                else if (_estimate && _readOnly)
+                  ListTile(
+                    leading: const Icon(Icons.lock_outline),
+                    title: const Text('Estimate editing is locked'),
+                    subtitle: Text(_converted
+                        ? 'This estimate was converted to an invoice.'
+                        : _editLockUnverified
+                            ? tr('documentLockNeedsRefresh')
+                            : 'This estimate is saved as read-only.'),
                   ),
-                  title: const Text('Add to Existing Invoice'),
-                  onTap: () => Navigator.pop(sheetContext, 'add_to_invoice'),
-                ),
-              ],
-              if (!_estimate) ...[
-                const Divider(height: 1),
-                const _DocumentActionSectionLabel('Output'),
-                ListTile(
-                  leading: const Icon(Icons.visibility_outlined),
-                  title: Text(tr('preview')),
-                  onTap: () => Navigator.pop(sheetContext, 'preview'),
-                ),
-                ListTile(
-                  leading: const Icon(Icons.outbox_outlined),
-                  title: Text(tr('send')),
-                  onTap: () => Navigator.pop(sheetContext, 'send'),
-                ),
-              ],
-              if (_canUndoAuditedConversion)
-                ListTile(
-                  leading: const Icon(Icons.undo),
-                  title: const Text('Undo offline conversion'),
-                  onTap: () => Navigator.pop(sheetContext, 'undo_audited_conversion'),
-                )
-              else if (widget.isOwner && (!_estimate || !_converted)) ...[
-                const Divider(height: 1),
-                const _DocumentActionSectionLabel('Delete'),
-                ListTile(
-                  leading: Icon(
-                    Icons.delete_outline,
-                    color: Theme.of(context).colorScheme.error,
-                  ),
-                  title: Text(
-                    _estimate ? tr('deleteEstimate') : tr('deleteInvoice'),
-                    style: TextStyle(
-                      color: Theme.of(context).colorScheme.error,
-                      fontWeight: FontWeight.w700,
+                if (!_readOnly)
+                  ListTile(
+                    leading: const Icon(Icons.edit_outlined),
+                    title: Text(
+                      _estimate ? tr('editEstimate') : tr('editInvoice'),
                     ),
+                    onTap: () => Navigator.pop(sheetContext, 'edit'),
                   ),
-                  onTap: () => Navigator.pop(sheetContext, 'delete'),
+                if (_canForceReopen)
+                  ListTile(
+                    leading: const Icon(Icons.lock_open_outlined),
+                    title: Text(tr('forceReopenInvoice')),
+                    onTap: () => Navigator.pop(sheetContext, 'force_reopen'),
+                  ),
+                ListTile(
+                  leading: const Icon(Icons.copy_outlined),
+                  title: Text(_estimate ? 'Copy Estimate' : tr('copyInvoice')),
+                  onTap: () => Navigator.pop(sheetContext, 'copy'),
                 ),
+                if (canAddPayment) ...[
+                  const Divider(height: 1),
+                  const _DocumentActionSectionLabel('Payment', BriskersColors.invoices),
+                  ListTile(
+                    leading: const Icon(Icons.credit_card_outlined),
+                    title: Text(tr('addPayment')),
+                    onTap: () => Navigator.pop(sheetContext, 'payment'),
+                  ),
+                ],
+                if (!_estimate) ...[
+                  const Divider(height: 1),
+                  const _DocumentActionSectionLabel('Repair', BriskersColors.jobs),
+                  if (OwnerPayrollScreen.enabled && widget.isOwner &&
+                      _detail?['job_id'] is String)
+                    ListTile(
+                      leading: const Icon(Icons.assignment_outlined, color: BriskersColors.jobs),
+                      title: const Text('Job labor tasks'),
+                      onTap: () => Navigator.pop(sheetContext, 'labor_tasks'),
+                    ),
+                  ListTile(
+                    leading: const Icon(Icons.car_repair_outlined, color: BriskersColors.vehicles),
+                    title: Text(tr('vehicleFindings')),
+                    onTap: () => Navigator.pop(sheetContext, 'findings'),
+                  ),
+                ],
+                if (!_estimate && _canManageInvoiceExpenses) ...[
+                  const Divider(height: 1),
+                  const _DocumentActionSectionLabel('Expenses', BriskersColors.expenses),
+                ],
+                if (!_estimate && _canManageInvoiceExpenses)
+                  ListTile(
+                    leading: const Icon(Icons.payments_outlined, color: BriskersColors.expenses),
+                    title: Text(tr('viewExpenses')),
+                    onTap: () => Navigator.pop(sheetContext, 'expenses'),
+                  ),
+                if (!_estimate && _canManageInvoiceExpenses)
+                  ListTile(
+                    leading: const Icon(Icons.add_card_outlined, color: BriskersColors.expenses),
+                    title: Text(tr('addExpense')),
+                    onTap: () => Navigator.pop(sheetContext, 'add_expense'),
+                  ),
+                if (_estimate && !_converted) ...[
+                  ListTile(
+                    leading: const Icon(
+                      Icons.receipt_long_outlined,
+                      color: BriskersColors.invoices,
+                    ),
+                    title: const Text('Convert to New Invoice'),
+                    onTap: () => Navigator.pop(sheetContext, 'convert_new'),
+                  ),
+                  ListTile(
+                    leading: const Icon(
+                      Icons.post_add_outlined,
+                      color: BriskersColors.invoices,
+                    ),
+                    title: const Text('Add to Existing Invoice'),
+                    onTap: () => Navigator.pop(sheetContext, 'add_to_invoice'),
+                  ),
+                ],
+                if (!_estimate) ...[
+                  const Divider(height: 1),
+                  _DocumentActionSectionLabel('Output', _documentActionColor),
+                  ListTile(
+                    leading: const Icon(Icons.visibility_outlined),
+                    title: Text(tr('preview')),
+                    onTap: () => Navigator.pop(sheetContext, 'preview'),
+                  ),
+                  ListTile(
+                    leading: const Icon(Icons.outbox_outlined),
+                    title: Text(tr('send')),
+                    onTap: () => Navigator.pop(sheetContext, 'send'),
+                  ),
+                ],
+                if (_canUndoAuditedConversion)
+                  ListTile(
+                    leading: const Icon(Icons.undo),
+                    title: const Text('Undo offline conversion'),
+                    onTap: () => Navigator.pop(sheetContext, 'undo_audited_conversion'),
+                  )
+                else if (widget.isOwner && (!_estimate || !_converted)) ...[
+                  const Divider(height: 1),
+                  const _DocumentActionSectionLabel('Delete', BriskersColors.destructive),
+                  ListTile(
+                    leading: const Icon(
+                      Icons.delete_outline,
+                      color: BriskersColors.destructive,
+                    ),
+                    title: Text(
+                      _estimate ? tr('deleteEstimate') : tr('deleteInvoice'),
+                      style: const TextStyle(
+                        color: BriskersColors.destructive,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    onTap: () => Navigator.pop(sheetContext, 'delete'),
+                  ),
+                ],
+                const SizedBox(height: 8),
               ],
-              const SizedBox(height: 8),
-            ],
+            ),
           ),
         ),
       ),
@@ -9918,14 +9928,27 @@ class _PaymentEntryDialogState extends State<_PaymentEntryDialog> {
 
 
 class _DocumentActionSectionLabel extends StatelessWidget {
-  const _DocumentActionSectionLabel(this.label);
+  const _DocumentActionSectionLabel(this.label, this.accent);
+
   final String label;
+  final Color accent;
+
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
-    child: Align(alignment: Alignment.centerLeft,
-      child: Text(label.toUpperCase(), style: Theme.of(context).textTheme.labelSmall?.copyWith(
-        color: Theme.of(context).colorScheme.onSurfaceVariant,
-        letterSpacing: 0.8, fontWeight: FontWeight.w700))),
+  Widget build(BuildContext context) => ColoredBox(
+    color: accent.withValues(alpha: 0.08),
+    child: Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 5),
+      child: Align(
+        alignment: AlignmentDirectional.centerStart,
+        child: Text(
+          label.toUpperCase(),
+          style: Theme.of(context).textTheme.labelSmall?.copyWith(
+            color: Theme.of(context).colorScheme.onSurface,
+            letterSpacing: 0.55,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+      ),
+    ),
   );
 }

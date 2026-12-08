@@ -374,7 +374,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final visible = TickerMode.of(context) &&
+    final visible = TickerMode.valuesOf(context).enabled &&
         ModalRoute.isCurrentOf(context) != false;
     if (_dashboardVisible == visible) return;
     _dashboardVisible = visible;

@@ -4,6 +4,7 @@ import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:briskers_app/core/briskers_colors.dart';
 import 'package:briskers_app/core/connection_mode.dart';
 import 'package:briskers_app/core/briskers_i18n.dart';
 import 'package:briskers_app/core/estimate_list_description.dart';
@@ -82,6 +83,53 @@ void main() {
     expect(estimateListDescription({'kind':'invoice','title':'Replace thermostat','description':'Replace thermostat'}),'Replace thermostat');
     expect(estimateListDescription({'title':'Invoice #6372'},detail:{'lines':[{'name':'Labor','description':'Replace thermostat'}]}),'Replace thermostat');
     expect(estimateListDescription({'title':'Invoice #6372'}),'');
+  });
+  testWidgets('invoice actions use compact rows and approved colors on a phone', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(360, 780);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final saved = {
+      ...fixture('6405', [175.60]),
+      'legacy_read_only': false,
+    };
+    await LocalDocumentDetailCache(database: db).save('shop', '6405', saved);
+    await tester.pumpWidget(const MaterialApp(home: JobDocumentScreen(
+      businessId: 'shop', documentId: '6405', isOwner: true, roleCode: 'owner',
+    )));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip(tr('invoiceActions')));
+    await tester.pumpAndSettle();
+
+    final sheet = find.byType(BottomSheet);
+    Finder row(String label) => find.descendant(
+      of: sheet, matching: find.widgetWithText(ListTile, label),
+    );
+    final edit = row(tr('editInvoice'));
+    final expenses = row(tr('addExpense'));
+    final findings = row(tr('vehicleFindings'));
+    final delete = row(tr('deleteInvoice'));
+    final rows = [edit, expenses, findings, delete];
+    for (final finder in rows) {
+      expect(finder, findsOneWidget);
+      expect(tester.getSize(finder).height, inInclusiveRange(48, 51));
+      expect(finder.hitTestable(), findsOneWidget);
+    }
+    Color? iconColor(Finder finder) {
+      final tile = tester.widget<ListTile>(finder);
+      return (tile.leading as Icon).color ??
+          ListTileTheme.of(tester.element(finder)).iconColor;
+    }
+    expect(iconColor(edit), BriskersColors.invoices);
+    expect(iconColor(expenses), BriskersColors.expenses);
+    expect(iconColor(findings), BriskersColors.vehicles);
+    expect(iconColor(delete), BriskersColors.destructive);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(sheet, findsNothing);
+    expect(tester.takeException(), isNull);
   });
   testWidgets('closed Miles Out offers the owner reopen confirmation', (tester) async {
     tester.view.physicalSize = const Size(390, 844);
