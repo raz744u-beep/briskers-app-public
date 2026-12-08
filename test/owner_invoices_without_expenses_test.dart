@@ -184,6 +184,10 @@ void main() {
     await _waitFor(tester, find.text('Invoiced Total'));
     await tester.pumpAndSettle();
     final overlay = find.byType(Dialog);
+    final loadingSpinner = find.descendant(
+      of: overlay, matching: find.byType(CircularProgressIndicator),
+    );
+    expect(loadingSpinner, findsNothing);
     expect(find.descendant(of: overlay, matching: find.byType(GridView)),
         findsOneWidget);
     for (final label in ['Invoiced Total', 'Total Expenses', 'Net Profit', 'Open Jobs']) {
@@ -194,6 +198,15 @@ void main() {
     await tester.tap(find.byTooltip('Close Quick View'));
     await tester.pumpAndSettle();
     expect(overlay, findsNothing);
+    // A second tap paints the saved tiles on the first frame.
+    await tester.tap(quickView);
+    await tester.pump();
+    expect(find.descendant(of: overlay, matching: find.text('Invoiced Total')),
+      findsOneWidget);
+    expect(loadingSpinner, findsNothing);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Close Quick View'));
+    await tester.pumpAndSettle();
     final reviewLabel = find.text('Review Missing Expenses');
     // The unauthenticated fixture can show a startup recurring-expense notice.
     // Dismiss it before exercising the actual dashboard tap below it.

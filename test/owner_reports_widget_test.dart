@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'dart:io';
 import 'dart:convert';
 import 'dart:ui' as ui;
@@ -36,6 +38,41 @@ OwnerReportData fixture() => OwnerReportData(business:'shop', invoices:[
 ],jobs:[],expenses:[],labor:[]);
 
 void main() {
+  testWidgets('Quick View opens immediately with four placeholders on a cold start', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final report = Completer<OwnerQuickViewSnapshot?>();
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: Builder(
+          builder: (context) => TextButton(
+            onPressed: () => OwnerReportsScreen.showQuickView(
+              context,
+              snapshot: report.future,
+              cached: null,
+            ),
+            child: const Text('Open'),
+          ),
+        ),
+      ),
+    ));
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+    final overlay = find.byType(Dialog);
+    expect(find.descendant(of: overlay, matching: find.text('—')),
+      findsNWidgets(4));
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    await tester.tap(find.byTooltip('Close Quick View'));
+    await tester.pumpAndSettle();
+    expect(overlay, findsNothing);
+    report.complete(null);
+  });
+
+
   TestWidgetsFlutterBinding.ensureInitialized();
   late BriskersLocalDatabase db;
   late SavedReports reports;

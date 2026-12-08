@@ -21,6 +21,7 @@ import '../core/owner_report_models.dart';
 import '../services/friday_closeout_preferences.dart';
 import '../services/local_job_repository.dart';
 import '../services/local_owner_reports.dart';
+import '../services/owner_report_preferences.dart';
 import '../services/local_document_repository.dart';
 import '../services/local_document_detail_cache.dart';
 import '../services/missing_invoice_expense_items.dart';
@@ -106,6 +107,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   int _closeoutPreferencesRequest = 0;
   String? _closeoutFriday;
   String? _regularFriday;
+  StreamSubscription<String>? _overviewPreferencesChanges;
+  Future<OwnerQuickViewSnapshot?>? _quickViewRefresh;
+  OwnerQuickViewSnapshot? _quickViewCached;
   int _dashboardReviewRequest = 0;
   int? _paymentsToReview;
   int? _invoicesMissingExpenses;
@@ -312,6 +316,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     _closeoutPreferencesChanges = FridayCloseoutPreferences.changes.listen((business) {
       if (business == widget.businessId) unawaited(_loadCloseoutPreferences());
     });
+    _overviewPreferencesChanges =
+        OwnerReportPreferences.overviewChanges.listen((business) {
+      if (business == widget.businessId) {
+        unawaited(_loadDashboardReviewCounts());
+      }
+    });
     unawaited(_loadCloseoutPreferences());
     _recentSubscription = LocalRecentRecords.changes.listen((scope) {
       if (scope == (widget.businessId, LocalJobAccessHistory.currentUserId)) {
@@ -343,6 +353,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   void dispose() {
     _closeoutTimer?.cancel();
     unawaited(_closeoutPreferencesChanges?.cancel());
+    unawaited(_overviewPreferencesChanges?.cancel());
     unawaited(_recentSubscription?.cancel());
     unawaited(_invoiceClosures?.cancel());
     WidgetsBinding.instance.removeObserver(this);
@@ -373,6 +384,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
     if (oldWidget.businessId != widget.businessId ||
         oldWidget.roleCode != widget.roleCode) {
+      _quickViewCached = null;
+      _quickViewRefresh = null;
       _paymentsToReview = null;
       _invoicesMissingExpenses = null;
     }
@@ -1375,9 +1388,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     final business = widget.businessId;
     if (widget.roleCode != 'owner' || business.isEmpty) return;
 
+    final report = _closeoutReports.load(business, isOwner: true);
+    _quickViewRefresh = _prepareDashboardQuickView(report, business, request);
+
     Future<int?> payments() async {
       try {
-        final data = await _closeoutReports.load(business, isOwner: true);
+        final data = await report;
         if (data.readIssues.contains('Saved financial records could not be read.')) {
           return null;
         }
@@ -1413,6 +1429,55 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       _paymentsToReview = counts[0];
       _invoicesMissingExpenses = counts[1];
     });
+  }
+
+  Future<OwnerQuickViewSnapshot?> _prepareDashboardQuickView(
+    Future<OwnerReportData> report,
+    String business,
+    int request,
+  ) async {
+    final preferences = OwnerReportPreferences(business);
+    bool sameOwnerScope() => mounted &&
+        widget.roleCode == 'owner' &&
+        widget.businessId == business;
+    try {
+      final (data, metrics, period) = await (
+        report,
+        preferences.tiles(),
+        preferences.period(DateTime.now()),
+      ).wait;
+      if (!sameOwnerScope()) return null;
+      if (request != _dashboardReviewRequest) return _quickViewRefresh;
+      if (data.readIssues.contains('Saved financial records could not be read.')) {
+        return _quickViewCached;
+      }
+      return _quickViewCached = OwnerReportsScreen.prepareQuickView(
+        data, metrics, period,
+      );
+    } catch (_) {
+      if (!sameOwnerScope()) return null;
+      if (request != _dashboardReviewRequest) return _quickViewRefresh;
+      return _quickViewCached;
+    }
+  }
+
+  Future<void> _openFinancialQuickView() async {
+    if (widget.roleCode != 'owner' || widget.businessId.isEmpty) return;
+    if (_quickViewRefresh == null) {
+      unawaited(_loadDashboardReviewCounts());
+    }
+    final refresh = _quickViewRefresh;
+    if (refresh == null) return;
+    await OwnerReportsScreen.showQuickView(
+      context,
+      snapshot: refresh,
+      cached: _quickViewCached,
+    );
+    if (mounted && _quickViewCached == null &&
+        identical(refresh, _quickViewRefresh)) {
+      // A failed first read can be retried the next time Quick View is opened.
+      _quickViewRefresh = null;
+    }
   }
 
   Future<void> _openMissingExpenseReview() async {
@@ -1465,6 +1530,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         );
       }),
     ));
+    if (mounted) unawaited(_loadDashboardReviewCounts());
   }
 
   Widget _ownerDashboard() {
@@ -1554,11 +1620,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               minimumSize: const Size(0, 40),
               tapTargetSize: MaterialTapTargetSize.shrinkWrap,
             ),
-            onPressed: () => OwnerReportsScreen.showQuickView(
-              context,
-              businessId: widget.businessId,
-              repository: _closeoutReports,
-            ),
+            onPressed: _openFinancialQuickView,
             child: const Text('Quick View'),
           ),
           headerGradient: BriskersColors.ownerFinanceHeader,

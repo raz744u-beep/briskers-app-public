@@ -21,6 +21,11 @@ import '../jobs/job_document_screen.dart';
 import '../payroll/approved_tasks_ui.dart';
 import '../payroll/owner_payroll_screen.dart';
 
+typedef OwnerQuickViewSnapshot = ({
+  ReportPeriod period,
+  List<({OwnerReportMetric metric, String title, String value})> tiles,
+});
+
 class OwnerReportsScreen extends StatefulWidget {
   const OwnerReportsScreen({super.key, required this.businessId, required this.isOwner,
     this.sharedBottomNavigationBar, this.repository});
@@ -30,15 +35,9 @@ class OwnerReportsScreen extends StatefulWidget {
   final LocalOwnerReports? repository;
   static Future<void> showQuickView(
     BuildContext context, {
-    required String businessId,
-    required LocalOwnerReports repository,
+    required Future<OwnerQuickViewSnapshot?> snapshot,
+    required OwnerQuickViewSnapshot? cached,
   }) {
-    final preferences = OwnerReportPreferences(businessId);
-    final snapshot = (
-      repository.load(businessId, isOwner: true),
-      preferences.tiles(),
-      preferences.period(DateTime.now()),
-    ).wait;
     final theme = moduleModalTheme(
       Theme.of(context),
       BriskersColors.tabGreen,
@@ -55,8 +54,9 @@ class OwnerReportsScreen extends StatefulWidget {
               padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
               child: FutureBuilder(
                 future: snapshot,
+                initialData: cached,
                 builder: (context, state) {
-                  final report = state.data;
+                  final report = state.data ?? cached;
                   return Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
@@ -64,7 +64,7 @@ class OwnerReportsScreen extends StatefulWidget {
                         children: [
                           Expanded(
                             child: Text(
-                              report == null ? 'Quick View' : _quickViewDates(report.$3),
+                              report == null ? 'Quick View' : _quickViewDates(report.period),
                               style: Theme.of(context).textTheme.titleSmall,
                             ),
                           ),
@@ -75,17 +75,13 @@ class OwnerReportsScreen extends StatefulWidget {
                           ),
                         ],
                       ),
-                      if (report != null)
-                        _quickViewTiles(context, report)
-                      else if (state.hasError)
-                        const Padding(
-                          padding: EdgeInsets.all(12),
-                          child: Text('Saved reports could not be read.'),
-                        )
-                      else
-                        const Padding(
-                          padding: EdgeInsets.all(12),
-                          child: CircularProgressIndicator(),
+                      _quickViewTiles(context, report),
+                      if (report == null)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 8),
+                          child: Text(state.connectionState == ConnectionState.done
+                              ? 'Saved reports could not be read.'
+                              : 'Preparing saved figures…'),
                         ),
                     ],
                   );
@@ -103,19 +99,40 @@ class OwnerReportsScreen extends StatefulWidget {
     return '${date.format(period.start)} – ${date.format(period.end)}';
   }
 
-  static Widget _quickViewTiles(
-    BuildContext context,
-    (OwnerReportData, List<OwnerReportMetric>, ReportPeriod) report,
+  static OwnerQuickViewSnapshot prepareQuickView(
+    OwnerReportData data,
+    List<OwnerReportMetric> tiles,
+    ReportPeriod period,
   ) {
-    final (data, tiles, period) = report;
     final summary = data.summary(period);
-    final forecast = data.openJobForecast;
     final payments = OwnerReportPeriod(
       data,
       period,
       ReportTransactionBasis.payments,
       includeBalances: false,
     );
+    return (
+      period: period,
+      tiles: tiles.map((metric) {
+        final (title, value) = _OwnerReportsScreenState._overviewFigure(
+          metric,
+          summary,
+          payments,
+          data.openJobForecast.subtotal,
+        );
+        return (metric: metric, title: title, value: value);
+      }).toList(growable: false),
+    );
+  }
+
+  static Widget _quickViewTiles(
+    BuildContext context,
+    OwnerQuickViewSnapshot? report,
+  ) {
+    final tiles = report?.tiles ?? [
+      for (final metric in OwnerReportMetric.defaults)
+        (metric: metric, title: metric.label, value: '—'),
+    ];
     return GridView.count(
       shrinkWrap: true,
       physics: const NeverScrollableScrollPhysics(),
@@ -124,26 +141,21 @@ class OwnerReportsScreen extends StatefulWidget {
       mainAxisSpacing: 8,
       mainAxisExtent: 64 + MediaQuery.textScalerOf(context).scale(52),
       children: [
-        for (final metric in tiles)
-          Builder(
-            builder: (context) {
-              final (title, value) = _OwnerReportsScreenState._overviewFigure(
-                metric,
-                summary,
-                payments,
-                forecast.subtotal,
-              );
-              final style = _OwnerReportsScreenState._style(metric);
-              return _OwnerReportsScreenState._tile(
-                context,
-                title,
-                value,
-                style.icon,
-                style.color,
-              );
-            },
-          ),
+        for (final tile in tiles)
+          _quickViewTile(context, tile.metric, tile.title, tile.value),
       ],
+    );
+  }
+
+  static Widget _quickViewTile(
+    BuildContext context,
+    OwnerReportMetric metric,
+    String title,
+    String value,
+  ) {
+    final style = _OwnerReportsScreenState._style(metric);
+    return _OwnerReportsScreenState._tile(
+      context, title, value, style.icon, style.color,
     );
   }
 

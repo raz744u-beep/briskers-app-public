@@ -8,6 +8,9 @@ class OwnerReportPreferences {
   final String business;
   String get _key => 'owner_reports_overview_v1:$business';
   static final Map<String, Future<void>> _writes = {};
+  static final _overviewChanges = StreamController<String>.broadcast();
+  static Stream<String> get overviewChanges => _overviewChanges.stream;
+
   Future<Map<String, dynamic>> _read({bool awaitWrites = true}) async {
     if (awaitWrites) await _writes[_key];
     final raw = (await SharedPreferences.getInstance()).getString(_key);
@@ -23,6 +26,7 @@ class OwnerReportPreferences {
   Future<void> saveTiles(List<OwnerReportMetric> tiles) async {
     if (tiles.length != 4) throw ArgumentError('Choose four tiles.');
     await _patch({'tiles': tiles.map((v) => v.name).toList()});
+    _overviewChanges.add(business);
   }
   Future<ReportPeriod> period(DateTime now) async {
     final data = await _read();
@@ -33,8 +37,14 @@ class OwnerReportPreferences {
     return start == null || end == null || start.isAfter(end)
         ? ReportPeriod.preset('thisMonth', now) : ReportPeriod(start, end);
   }
-  Future<void> savePeriod(ReportPeriod period) async => _patch({
-    'preset': period.preset, 'start': period.start.toIso8601String(), 'end': period.end.toIso8601String()});
+  Future<void> savePeriod(ReportPeriod period) async {
+    await _patch({
+      'preset': period.preset,
+      'start': period.start.toIso8601String(),
+      'end': period.end.toIso8601String(),
+    });
+    _overviewChanges.add(business);
+  }
 
   Future<({
     ReportTransactionBasis? view,
