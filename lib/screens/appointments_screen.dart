@@ -393,7 +393,9 @@ class _AppointmentsScreenState extends State<AppointmentsScreen> {
         try {
           final dashboard = await _api.dashboard(
             businessId,
-            DateFormat('yyyy-MM-dd').format(DateTime.now()),
+            DateFormat('yyyy-MM-dd').format(
+              appointmentShopTime(DateTime.now()),
+            ),
           );
           if (!mounted || !visibility.isCurrent(generation)) return;
           setState(() {
@@ -1012,7 +1014,9 @@ class _AppointmentsScreenState extends State<AppointmentsScreen> {
               subtitle: Text(
                 <String>[
                   if (DateTime.tryParse(item['starts_at']?.toString() ?? '') case final start?)
-                    DateFormat.MMMd().add_jm().format(start.toLocal()),
+                    DateFormat.MMMd().add_jm().format(
+                      appointmentShopTime(start),
+                    ),
                   item['title']?.toString() ?? '',
                   item['vehicle']?.toString() ?? '',
                 ].where((value) => value.isNotEmpty).join(' • '),
@@ -1488,8 +1492,9 @@ class _AppointmentsScreenState extends State<AppointmentsScreen> {
                 else
                   ...visible.map((item) {
                     final timestamp = DateTime.tryParse(item['starts_at']?.toString() ?? '');
-                    final start = timestamp == null ? null : _scheduleDay == null
-                        ? timestamp.toLocal() : appointmentShopTime(timestamp);
+                    final start = timestamp == null
+                        ? null
+                        : appointmentShopTime(timestamp);
                     final make = item['vehicle_make']?.toString() ?? '';
                     final year = item['vehicle_year']?.toString() ?? '';
                     final model = item['vehicle_model']?.toString() ?? '';

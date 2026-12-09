@@ -5,10 +5,13 @@ import 'package:briskers_app/local/briskers_local_database.dart';
 import 'package:briskers_app/services/local_appointment_repository.dart';
 
 void main() {
-  test('the booked day uses Central Time boundaries across a clock change', () async {
+  test('schedule tabs and counts use Central Time across a clock change', () async {
     final database = BriskersLocalDatabase(NativeDatabase.memory());
     addTearDown(database.close);
-    final repository = LocalAppointmentRepository(database: database);
+    final repository = LocalAppointmentRepository(
+      database: database,
+      now: () => DateTime.utc(2026, 11, 2, 1, 54),
+    );
     for (final (id, at) in [
       ('previous', DateTime.utc(2026, 11, 1, 4, 59)),
       ('opening', DateTime.utc(2026, 11, 1, 5)),
@@ -28,6 +31,19 @@ void main() {
       ['opening', 'last']);
     expect((await repository.appointmentsOnShopDay('shop', day, search: 'last')).single['id'],
       'last');
+
+    // At 7:54 PM CST on Nov 1, UTC has already advanced to Nov 2.
+    for (final (filter, ids) in [
+      ('today', ['opening', 'last']),
+      ('confirmed_today', ['opening', 'last']),
+      ('upcoming', ['next']),
+      ('past', ['previous']),
+    ]) {
+      final rows = await repository.appointments('shop', filter: filter);
+      expect(rows.map((row) => row['id']), ids, reason: filter);
+    }
+    expect(await repository.confirmedTodayCount('shop'), 2);
+    expect(await repository.watchConfirmedTodayCount('shop').first, 2);
   });
 
   test('local appointment repository rebuilds schedule row', () async {

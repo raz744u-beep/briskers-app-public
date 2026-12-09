@@ -7,9 +7,15 @@ import '../local/local_database_provider.dart';
 class LocalAppointmentRepository {
   LocalAppointmentRepository({
     BriskersLocalDatabase? database,
-  }) : _database = database ?? localDatabase;
+    DateTime Function() now = DateTime.now,
+  }) : _database = database ?? localDatabase,
+       _now = now;
 
   final BriskersLocalDatabase _database;
+  final DateTime Function() _now;
+
+  (DateTime, DateTime) get _todayRange =>
+      appointmentShopDayRange(appointmentShopTime(_now()));
 
   Future<bool> hasBootstrap(String businessId) async {
     final rows = await _database.customSelect(
@@ -48,11 +54,11 @@ class LocalAppointmentRepository {
     String businessId,
     DateTime day, {
     String? search,
-  }) {
-    final start = appointmentShopDayStart(day);
-    final end = appointmentShopDayStart(DateTime(day.year, day.month, day.day + 1));
-    return _appointments(businessId, search: search, dayRange: (start, end));
-  }
+  }) => _appointments(
+    businessId,
+    search: search,
+    dayRange: appointmentShopDayRange(day),
+  );
 
   Future<List<Map<String, dynamic>>> _appointments(
     String businessId, {
@@ -61,17 +67,11 @@ class LocalAppointmentRepository {
     int pastLimit = 30,
     (DateTime, DateTime)? dayRange,
   }) async {
-    final now = DateTime.now().toUtc();
-    final today = DateTime.utc(now.year, now.month, now.day);
-    final tomorrow = today.add(const Duration(days: 1));
+    final (today, tomorrow) = dayRange ?? _todayRange;
     final where = <String>["a.business_id = ?", "a.sync_state <> 'pending_delete'"];
     final variables = <Variable<Object>>[Variable<String>(businessId)];
 
-    if (dayRange case (final start, final end)) {
-      where.add('a.starts_at >= ? AND a.starts_at < ?');
-      variables.add(Variable<DateTime>(start.toUtc()));
-      variables.add(Variable<DateTime>(end.toUtc()));
-    } else if (filter == 'today' || filter == 'confirmed_today') {
+    if (dayRange != null || filter == 'today' || filter == 'confirmed_today') {
       if (filter == 'confirmed_today') where.add("a.status = 'confirmed'");
       where.add('a.starts_at >= ? AND a.starts_at < ?');
       variables.add(Variable<DateTime>(today));
@@ -123,11 +123,9 @@ class LocalAppointmentRepository {
     return rows.map(_mapRow).toList();
   }
 
-  Future<int> confirmedTodayCount(String businessId) async {
-    final now = DateTime.now();
-    final startLocal = DateTime(now.year, now.month, now.day);
-    final endLocal = startLocal.add(const Duration(days: 1));
-    final row = await _database.customSelect(
+  Selectable<QueryRow> _confirmedTodayCountQuery(String businessId) {
+    final (start, end) = _todayRange;
+    return _database.customSelect(
       '''
       SELECT COUNT(*) AS count
       FROM local_appointments
@@ -139,38 +137,22 @@ class LocalAppointmentRepository {
       ''',
       variables: [
         Variable<String>(businessId),
-        Variable<DateTime>(startLocal.toUtc()),
-        Variable<DateTime>(endLocal.toUtc()),
+        Variable<DateTime>(start),
+        Variable<DateTime>(end),
       ],
-    ).getSingle();
+      readsFrom: {_database.localAppointments},
+    );
+  }
+
+  Future<int> confirmedTodayCount(String businessId) async {
+    final row = await _confirmedTodayCountQuery(businessId).getSingle();
     return row.read<int>('count');
   }
 
-  Stream<int> watchConfirmedTodayCount(String businessId) {
-    final now = DateTime.now();
-    final startLocal = DateTime(now.year, now.month, now.day);
-    final endLocal = startLocal.add(const Duration(days: 1));
-    return _database
-        .customSelect(
-          '''
-          SELECT COUNT(*) AS count
-          FROM local_appointments
-          WHERE business_id = ?
-            AND status = 'confirmed'
-            AND sync_state <> 'pending_delete'
-            AND starts_at >= ?
-            AND starts_at < ?
-          ''',
-          variables: [
-            Variable<String>(businessId),
-            Variable<DateTime>(startLocal.toUtc()),
-            Variable<DateTime>(endLocal.toUtc()),
-          ],
-          readsFrom: {_database.localAppointments},
-        )
-        .watchSingle()
-        .map((row) => row.read<int>('count'));
-  }
+  Stream<int> watchConfirmedTodayCount(String businessId) =>
+      _confirmedTodayCountQuery(businessId)
+          .watchSingle()
+          .map((row) => row.read<int>('count'));
 
   Future<List<Map<String, dynamic>>> appointmentsForPhone(
     String businessId,
