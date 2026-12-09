@@ -135,6 +135,7 @@ class _ShellScreenState extends State<ShellScreen> with WidgetsBindingObserver {
   DateTime? _bookedScheduleDay;
   int _expensesDockReset = 0;
   int _homeAttentionRefreshToken = 0;
+  int _homeEntryToken = 0;
   Map<String, dynamic> _navCounts = const {
     'customers': 0,
     'appointments': 0,
@@ -721,13 +722,8 @@ class _ShellScreenState extends State<ShellScreen> with WidgetsBindingObserver {
         _scheduleDockReset++;
       }
       if (index == 6) _expensesDockReset++;
-      if (index == 0) _homeAttentionRefreshToken++;
+      if (index == 0) _homeEntryToken++;
     });
-    if (index == 0) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && _index == 0) unawaited(_refreshHomeInvoicesCount());
-      });
-    }
   }
 
   String get _roleLabel => roleLabel(widget.roleCode);
@@ -860,6 +856,8 @@ class _ShellScreenState extends State<ShellScreen> with WidgetsBindingObserver {
           estimatesOpenCount: _homeEstimatesOpenCount,
           invoicesOpenCount: _homeInvoicesOpenCount,
           attentionRefreshToken: _homeAttentionRefreshToken,
+          homeEntryToken: _homeEntryToken,
+          refreshInvoiceCount: _refreshHomeInvoicesCount,
         );
       }
       if (index == 1) {

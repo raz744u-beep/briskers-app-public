@@ -85,6 +85,59 @@ void main() {
   });
 
 
+  testWidgets('returning Home defers the invoice recount while scrolling', (tester) async {
+    final (db, _) = await _offlineShop(tester);
+    final reports = _CountingDashboardReports(db);
+    final page = ValueNotifier((visible: true, entry: 0));
+    addTearDown(page.dispose);
+    var recounts = 0;
+    tester.view.physicalSize = const Size(360, 720);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: ValueListenableBuilder(
+          valueListenable: page,
+          builder: (context, current, _) => TickerMode(
+            enabled: current.visible,
+            child: HomeScreen(
+              businessId: 'shop',
+              roleCode: 'owner',
+              jobsCount: 0,
+              homeEntryToken: current.entry,
+              refreshInvoiceCount: () async { recounts++; },
+              dashboardReports: reports,
+              onCustomersTap: () {},
+              onAppointmentsTap: () {},
+              onJobsTap: () {},
+              onInvoicesTap: () {},
+              onMoreTap: () {},
+            ),
+          ),
+        ),
+      ),
+    ));
+    await tester.pump(const Duration(milliseconds: 351));
+    expect(reports.reads, 1);
+    page.value = (visible: false, entry: 0);
+    await tester.pump();
+    page.value = (visible: true, entry: 1);
+    await tester.pump();
+
+    final scrollable = tester.state<ScrollableState>(find.byType(Scrollable).first);
+    final context = scrollable.context;
+    final position = scrollable.position;
+    ScrollStartNotification(metrics: position, context: context).dispatch(context);
+    await tester.pump(const Duration(seconds: 1));
+    expect(recounts, 0);
+
+    ScrollEndNotification(metrics: position, context: context).dispatch(context);
+    await tester.pump(const Duration(milliseconds: 351));
+    expect(recounts, 1);
+    expect(reports.reads, 1);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('Owner opens Items and Expenses separately from the review card', (
     tester,
   ) async {

@@ -68,6 +68,8 @@ class HomeScreen extends StatefulWidget {
     this.estimatesOpenCount = 0,
     this.invoicesOpenCount = 0,
     this.attentionRefreshToken = 0,
+    this.homeEntryToken = 0,
+    this.refreshInvoiceCount,
     this.estimatesNavigationBar,
     this.onOpenOwnerSection,
     this.dashboardReports,
@@ -89,6 +91,8 @@ class HomeScreen extends StatefulWidget {
   final int estimatesOpenCount;
   final int invoicesOpenCount;
   final int attentionRefreshToken;
+  final int homeEntryToken;
+  final Future<void> Function()? refreshInvoiceCount;
   final Widget? estimatesNavigationBar;
   final ValueChanged<ShopNavigationSection>? onOpenOwnerSection;
   final LocalOwnerReports? dashboardReports;
@@ -111,9 +115,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   String? _closeoutFriday;
   String? _regularFriday;
   StreamSubscription<String>? _overviewPreferencesChanges;
+  StreamSubscription<void>? _dashboardDataChanges;
   Future<OwnerQuickViewSnapshot?>? _quickViewRefresh;
   OwnerQuickViewSnapshot? _quickViewCached;
-  Timer? _dashboardReviewTimer;
+  Timer? _homeRefreshTimer;
+  bool _invoiceCountPending = false;
+  bool _invoiceCountRunning = false;
   Future<void>? _dashboardReviewWork;
   bool _dashboardReviewPending = false;
   bool _dashboardVisible = false;
@@ -312,6 +319,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   bool _attentionServerVerified = false;
   BriskersWeatherSnapshot? _weather;
   bool _weatherLoading = false;
+  bool _weatherRefreshQueued = false;
 
   final Map<String, GlobalKey> _drawerKeys = {
     'customers': GlobalKey(),
@@ -336,6 +344,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       }
     });
     unawaited(_loadCloseoutPreferences());
+    _watchDashboardData();
     _recentSubscription = LocalRecentRecords.changes.listen((scope) {
       if (scope == (widget.businessId, LocalJobAccessHistory.currentUserId)) {
         unawaited(_loadRecent());
@@ -350,24 +359,32 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       if (!mounted || event.businessId != widget.businessId) return;
       ++_attentionLifecycleEpoch;
       _publishAttention(withoutClosedAttentionInvoices(_attention, {event.invoiceId}));
-      unawaited(_loadAttention());
+      _queueAttentionRefresh();
     });
-    _loadAttention();
+    _queueAttentionRefresh();
     _scheduleDashboardReview();
     _loadWeather();
     BriskersConnectionModeController.instance.addListener(_onConnectionMode);
   }
 
+  void _watchDashboardData() {
+    unawaited(_dashboardDataChanges?.cancel());
+    _dashboardDataChanges = widget.roleCode == 'owner'
+        ? _closeoutReports.changes().listen((_) => _scheduleDashboardReview())
+        : null;
+  }
+
   void _onConnectionMode() {
-    if (mounted) _loadAttention();
+    if (mounted) _queueAttentionRefresh();
   }
 
   @override
   void dispose() {
     _closeoutTimer?.cancel();
-    _dashboardReviewTimer?.cancel();
+    _homeRefreshTimer?.cancel();
     unawaited(_closeoutPreferencesChanges?.cancel());
     unawaited(_overviewPreferencesChanges?.cancel());
+    unawaited(_dashboardDataChanges?.cancel());
     unawaited(_recentSubscription?.cancel());
     unawaited(_invoiceClosures?.cancel());
     WidgetsBinding.instance.removeObserver(this);
@@ -384,19 +401,28 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     _dashboardVisible = visible;
     if (!visible) {
       _dashboardScrolling = false;
-      _dashboardReviewTimer?.cancel();
+      _homeRefreshTimer?.cancel();
     } else {
-      if (_attentionRefreshQueued) unawaited(_loadAttention());
-      if (_dashboardReviewPending) _scheduleDashboardReview();
+      _scheduleHomeRefresh();
     }
   }
 
   @override
   void didUpdateWidget(covariant HomeScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.businessId != widget.businessId ||
-        oldWidget.attentionRefreshToken != widget.attentionRefreshToken) {
+    final enteredHome = oldWidget.homeEntryToken != widget.homeEntryToken;
+    if (enteredHome && widget.refreshInvoiceCount != null) {
+      _invoiceCountPending = true;
+    }
+    if (enteredHome && !_weatherLoading &&
+        !BriskersConnectionModeController.instance.forceOffline) {
+      final fetchedAt = _weather?.fetchedAt;
+      _weatherRefreshQueued = fetchedAt == null ||
+          DateTime.now().difference(fetchedAt) >= BriskersWeatherService.cacheLifetime;
+    }
+    if (oldWidget.businessId != widget.businessId) {
       unawaited(_loadRecent());
+      unawaited(_loadWeather());
     }
     if (oldWidget.businessId != widget.businessId || oldWidget.roleCode != widget.roleCode) {
       unawaited(_catchUpRecurring());
@@ -408,6 +434,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
     if (oldWidget.businessId != widget.businessId ||
         oldWidget.roleCode != widget.roleCode) {
+      _watchDashboardData();
       // Never reuse another shop's or permission group's attention data.
       _attention = const {};
       _attentionServerVerified = false;
@@ -416,7 +443,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         oldWidget.roleCode != widget.roleCode) {
       _dashboardReviewRequest++;
       _dashboardReviewPending = false;
-      _dashboardReviewTimer?.cancel();
+      _homeRefreshTimer?.cancel();
       _quickViewCached = null;
       _quickViewRefresh = null;
       _paymentsToReview = null;
@@ -428,17 +455,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         oldWidget.attentionRefreshToken != widget.attentionRefreshToken) {
       _scheduleDashboardReview();
     }
-    if (oldWidget.businessId != widget.businessId ||
+    if (enteredHome ||
+        oldWidget.businessId != widget.businessId ||
         oldWidget.roleCode != widget.roleCode ||
         oldWidget.jobsCount != widget.jobsCount ||
         oldWidget.appointmentsCount != widget.appointmentsCount ||
         oldWidget.invoicesOpenCount != widget.invoicesOpenCount ||
         oldWidget.attentionRefreshToken != widget.attentionRefreshToken) {
-      _loadAttention();
-      if (oldWidget.businessId != widget.businessId ||
-          oldWidget.attentionRefreshToken != widget.attentionRefreshToken) {
-        _loadWeather();
-      }
+      _queueAttentionRefresh();
     }
   }
 
@@ -520,6 +544,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         .toList();
   }
 
+  void _queueAttentionRefresh() {
+    _attentionRefreshQueued = true;
+    _scheduleHomeRefresh();
+  }
+
   Future<void> _loadAttention() async {
     if (_attentionLoading || !_dashboardVisible || _dashboardScrolling) {
       _attentionRefreshQueued = true;
@@ -581,10 +610,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       }
     } finally {
       _attentionLoading = false;
-      if (_attentionRefreshQueued && mounted && _dashboardVisible &&
-          !_dashboardScrolling) {
-        unawaited(_loadAttention());
-      }
+      if (_attentionRefreshQueued) _scheduleHomeRefresh();
     }
   }
 
@@ -632,7 +658,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         ),
       ),
     );
-    await _loadAttention();
+    if (mounted) _queueAttentionRefresh();
   }
 
   Future<void> _showAttentionCategory(String key) async {
@@ -1029,7 +1055,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         ),
       ),
     );
-    await _loadAttention();
+    if (mounted) _queueAttentionRefresh();
   }
 
   Future<void> _createEstimate() async {
@@ -1376,26 +1402,57 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       return;
     }
     _dashboardReviewPending = true;
-    _dashboardReviewTimer?.cancel();
-    if (!_dashboardVisible || _dashboardScrolling || _dashboardReviewWork != null) {
-      return;
-    }
-    // Home receives overlapping invalidations when the dock and local
-    // subscriptions update together. Let the current interaction settle.
-    _dashboardReviewTimer = Timer(const Duration(milliseconds: 350), () {
-      unawaited(_startDashboardReview());
+    _scheduleHomeRefresh();
+  }
+
+  void _scheduleHomeRefresh() {
+    _homeRefreshTimer?.cancel();
+    if (!mounted || !_dashboardVisible || _dashboardScrolling) return;
+    final attentionReady = _attentionRefreshQueued && !_attentionLoading;
+    final financialReady = !_invoiceCountRunning && _dashboardReviewWork == null &&
+        (_invoiceCountPending || _dashboardReviewPending);
+    if (!attentionReady && !financialReady && !_weatherRefreshQueued) return;
+    // Returning Home can queue several database reads together. Give the
+    // restored list time to respond before running any of those reads.
+    _homeRefreshTimer = Timer(const Duration(milliseconds: 350), () {
+      if (!_dashboardVisible || _dashboardScrolling) return;
+      if (_attentionRefreshQueued && !_attentionLoading) {
+        unawaited(_loadAttention());
+      }
+      if (_weatherRefreshQueued) {
+        _weatherRefreshQueued = false;
+        unawaited(_loadWeather());
+      }
+      if (_invoiceCountRunning || _dashboardReviewWork != null) return;
+      if (_invoiceCountPending) {
+        unawaited(_loadHomeInvoiceCount());
+      } else if (_dashboardReviewPending) {
+        unawaited(_startDashboardReview());
+      }
     });
+  }
+
+  Future<void> _loadHomeInvoiceCount() async {
+    _invoiceCountPending = false;
+    _invoiceCountRunning = true;
+    try {
+      await widget.refreshInvoiceCount?.call();
+    } catch (_) {
+      // Keep the last count if this background refresh fails.
+    } finally {
+      _invoiceCountRunning = false;
+      _scheduleHomeRefresh();
+    }
   }
 
   bool _onDashboardScroll(ScrollNotification notification) {
     if (notification.depth != 0) return false;
     if (notification is ScrollStartNotification) {
       _dashboardScrolling = true;
-      _dashboardReviewTimer?.cancel();
+      _homeRefreshTimer?.cancel();
     } else if (notification is ScrollEndNotification) {
       _dashboardScrolling = false;
-      if (_attentionRefreshQueued) unawaited(_loadAttention());
-      if (_dashboardReviewPending) _scheduleDashboardReview();
+      _scheduleHomeRefresh();
     }
     return false;
   }
@@ -1404,10 +1461,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     final active = _dashboardReviewWork;
     if (active != null) return active;
     _dashboardReviewPending = false;
-    _dashboardReviewTimer?.cancel();
     final work = _loadDashboardReviewCounts().whenComplete(() {
       _dashboardReviewWork = null;
-      if (_dashboardReviewPending) _scheduleDashboardReview();
+      _scheduleHomeRefresh();
     });
     _dashboardReviewWork = work;
     return work;
