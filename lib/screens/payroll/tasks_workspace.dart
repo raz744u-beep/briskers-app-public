@@ -859,7 +859,7 @@ class _TasksWorkspaceState extends State<TasksWorkspace> {
                   ],
                 ),
               ),
-              const SizedBox(height: 14),
+              const SizedBox(height: 10),
               Row(
                 children: [
                   Expanded(
