@@ -10,7 +10,9 @@ void main() {
     expect(code, contains('final localSnapshot = Map<String, dynamic>.from(_attention)'));
     expect(code, contains('_attentionServerVerified = true;'));
     expect(code, contains('projectPendingCloseAttention(businessId, data)'));
-    expect(code, contains('setState(() => _attention = projected);'));
+    expect(code, contains('_publishAttention(projected);'));
+    expect(code, contains('_attention = snapshot;'));
+    expect(code, contains('if (changed) setState(() {});'));
     expect(code, contains('lifecycleEpoch == _attentionLifecycleEpoch'));
     expect(code, contains('withoutClosedAttentionInvoices(_attention, {event.invoiceId})'));
     expect(code, contains('if (!sameScope() || connection.forceOffline) return;'));

@@ -7,9 +7,12 @@ void main() {
   test('appointment filters and email search preserve pending work and tombstones', () async {
     final db = BriskersLocalDatabase(NativeDatabase.memory());
     addTearDown(db.close);
-    final repository = LocalAppointmentRepository(database: db);
-    final now = DateTime.now().toUtc();
-    final today = DateTime.utc(now.year, now.month, now.day, 12);
+    // 7:54 PM on December 8 at the shop, past midnight in UTC.
+    final repository = LocalAppointmentRepository(
+      database: db,
+      now: () => DateTime.utc(2026, 12, 9, 1, 54),
+    );
+    final today = DateTime.utc(2026, 12, 8, 12);
     final tomorrow = today.add(const Duration(days: 1));
     final yesterday = today.subtract(const Duration(days: 1));
     await db.customStatement(
@@ -69,6 +72,10 @@ void main() {
         if (filter == 'today' || filter == 'confirmed_today') {
           expect(rows.single['id'], 'pending-checkin');
           expect(rows.single['sync_state'], 'pending');
+        } else if (filter == 'upcoming') {
+          expect(rows.single['id'], 'future');
+        } else if (filter == 'past') {
+          expect(rows.single['id'], 'past');
         }
         final emailMatches = await repository.appointments(
           'shop',
