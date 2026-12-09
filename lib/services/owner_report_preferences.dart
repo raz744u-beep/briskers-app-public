@@ -19,12 +19,25 @@ class OwnerReportPreferences {
   }
   Future<List<OwnerReportMetric>> tiles() async {
     final saved = (await _read())['tiles'];
-    if (saved is! List || saved.length != 4) return [...OwnerReportMetric.defaults];
-    return [for (var i = 0; i < 4; i++)
-      OwnerReportMetric.values.where((v) => v.name == saved[i]).firstOrNull ?? OwnerReportMetric.defaults[i]];
+    const defaults = OwnerReportMetric.overviewDefaults;
+    if (saved is! List ||
+        (saved.length != OwnerReportMetric.defaults.length &&
+            saved.length != defaults.length)) {
+      return [...defaults];
+    }
+    return [
+      for (var i = 0; i < defaults.length; i++)
+        if (i < saved.length)
+          OwnerReportMetric.values.where((metric) => metric.name == saved[i])
+              .firstOrNull ?? defaults[i]
+        else
+          defaults[i],
+    ];
   }
   Future<void> saveTiles(List<OwnerReportMetric> tiles) async {
-    if (tiles.length != 4) throw ArgumentError('Choose four tiles.');
+    if (tiles.length != OwnerReportMetric.overviewDefaults.length) {
+      throw ArgumentError('Choose six tiles.');
+    }
     await _patch({'tiles': tiles.map((v) => v.name).toList()});
     _overviewChanges.add(business);
   }

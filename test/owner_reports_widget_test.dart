@@ -353,7 +353,7 @@ void main() {
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
   });
-  testWidgets('overview has six compact tiles with four configurable slots and the existing dock', (tester) async {
+  testWidgets('overview has six configurable compact tiles and the existing dock', (tester) async {
     await tester.binding.setSurfaceSize(const Size(390, 844));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     reports.snapshot.invoices.single['job_id'] = 'known';
@@ -384,7 +384,7 @@ void main() {
         ),
       ), findsOneWidget);
     }
-    expect(find.byTooltip('Change report'), findsNWidgets(4));
+    expect(find.byTooltip('Change report'), findsNWidgets(6));
     expect(find.text('Filters'),findsNothing); expect(find.text('Export'),findsNothing);
     await tester.tap(find.byKey(const ValueKey('edit-overview-report-tile-0')));
     await tester.pumpAndSettle();
@@ -428,6 +428,23 @@ void main() {
     expect(find.text('Invoices with balance due'), findsOneWidget);
     await tester.pageBack();
     await tester.pumpAndSettle();
+    for (final (slot, metric) in [
+      (4, OwnerReportMetric.jobProfitMargin),
+      (5, OwnerReportMetric.averageJobProfit),
+    ]) {
+      final edit = find.byKey(ValueKey('edit-overview-report-tile-$slot'));
+      await tester.ensureVisible(edit);
+      await tester.tap(edit);
+      await tester.pumpAndSettle();
+      final report = find.byKey(ValueKey('choose-report-${metric.name}'));
+      await tester.ensureVisible(report);
+      await tester.tap(report);
+      await tester.pumpAndSettle();
+      expect(find.descendant(
+        of: find.byKey(ValueKey('overview-report-tile-$slot')),
+        matching: find.text(metric.label),
+      ), findsOneWidget);
+    }
     // Fixed customer/item summaries never acquire Overview's metric or edit control.
     await tab(tester,'Customers');
     expect(find.text('Total\nCustomers'),findsOneWidget);
@@ -625,6 +642,22 @@ void main() {
     await tester.pumpAndSettle();
 
     await tab(tester, 'Overview');
+    final quickView = OwnerReportsScreen.prepareQuickView(
+      reports.snapshot,
+      const [
+        OwnerReportMetric.averageJobProfit,
+        OwnerReportMetric.jobProfitMargin,
+        OwnerReportMetric.net,
+        OwnerReportMetric.sales,
+        OwnerReportMetric.income,
+        OwnerReportMetric.expenses,
+      ],
+      ReportPeriod(DateTime(2026, 11), DateTime(2026, 11, 30)),
+    );
+    expect(quickView.tiles, hasLength(4));
+    expect(quickView.tiles[0].value, r'$60.00');
+    expect(quickView.tiles[1].value, '60.0%');
+
     final averageProfit = find.byKey(const ValueKey('overview-report-tile-4'));
     final jobMargin = find.byKey(const ValueKey('overview-report-tile-5'));
     expect(find.descendant(of: averageProfit, matching: find.text(r'$60.00')),

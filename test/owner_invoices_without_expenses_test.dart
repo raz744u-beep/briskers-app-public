@@ -296,6 +296,8 @@ void main() {
         OwnerReportMetric.expenses,
         OwnerReportMetric.net,
         OwnerReportMetric.openJobs,
+        OwnerReportMetric.averageJobProfit,
+        OwnerReportMetric.jobProfitMargin,
       ]);
       await preferences.savePeriod(
         ReportPeriod(DateTime(2026, 1, 1), DateTime(2026, 12, 7)),
@@ -321,6 +323,8 @@ void main() {
     for (final label in ['Invoiced Total', 'Total Expenses', 'Net Profit', 'Open Jobs']) {
       expect(find.descendant(of: overlay, matching: find.text(label)), findsOneWidget);
     }
+    expect(find.descendant(of: overlay, matching: find.text('Average Profit per Job')), findsNothing);
+    expect(find.descendant(of: overlay, matching: find.text('Job Profit Margin')), findsNothing);
     expect(find.text('Jan 1, 2026 – Dec 7, 2026'), findsOneWidget);
     expect(tester.takeException(), isNull);
     await tester.tap(find.byTooltip('Close Quick View'));

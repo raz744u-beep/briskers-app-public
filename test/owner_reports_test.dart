@@ -562,21 +562,33 @@ void main() {
     expect(ReportPeriod.preset('30days',DateTime(2026,11,20)).start,DateTime(2026,10,22));
     expect(feb.shift(1).end,DateTime(2024,3,31));
   });
-  test('four identical Overview tiles and custom dates survive a new preference instance', () async {
+  test('six Overview selections and custom dates survive a new preference instance', () async {
     const prefs=OwnerReportPreferences('tiles-shop');
     final custom=ReportPeriod(DateTime(2026,1,2),DateTime(2026,2,3));
-    await Future.wait([prefs.saveTiles(List.filled(4,OwnerReportMetric.projected)),prefs.savePeriod(custom)]);
+    final tiles = [
+      ...List.filled(4, OwnerReportMetric.projected),
+      OwnerReportMetric.jobProfitMargin,
+      OwnerReportMetric.averageJobProfit,
+    ];
+    await Future.wait([prefs.saveTiles(tiles),prefs.savePeriod(custom)]);
     const reopened=OwnerReportPreferences('tiles-shop');
-    expect(await reopened.tiles(),List.filled(4,OwnerReportMetric.projected));
+    expect(await reopened.tiles(),tiles);
     expect((await reopened.period(DateTime(2027))).end,DateTime(2026,2,3));
-    expect(await const OwnerReportPreferences('other-shop').tiles(),OwnerReportMetric.defaults);
+    expect(await const OwnerReportPreferences('other-shop').tiles(),OwnerReportMetric.overviewDefaults);
     expect(data().customers(period).single.name,'Jennifer');
   });
-  test('bad saved metric only falls back in its own slot; invalid tile counts fail', () async {
+  test('legacy tiles keep their selections and gain both default job reports', () async {
     SharedPreferences.setMockInitialValues({'owner_reports_overview_v1:bad':jsonEncode({
       'tiles':['projected','unknown','projected','income']})});
     const prefs=OwnerReportPreferences('bad');
-    expect(await prefs.tiles(),[OwnerReportMetric.projected,OwnerReportMetric.expenses,OwnerReportMetric.projected,OwnerReportMetric.income]);
+    expect(await prefs.tiles(), [
+      OwnerReportMetric.projected,
+      OwnerReportMetric.expenses,
+      OwnerReportMetric.projected,
+      OwnerReportMetric.income,
+      OwnerReportMetric.averageJobProfit,
+      OwnerReportMetric.jobProfitMargin,
+    ]);
     expect(()=>prefs.saveTiles([]),throwsArgumentError);
   });
   test('local repository denies unauthorized access before database reads', () async {

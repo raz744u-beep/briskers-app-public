@@ -58,12 +58,22 @@ enum OwnerReportMetric {
   balanceDue(
     'Balance Due',
     'Verified outstanding balances on invoices dated in the selected period.',
+  ),
+  averageJobProfit(
+    'Average Profit per Job',
+    'Average profit on included invoiced jobs in the selected period, before shop overhead.',
+  ),
+  jobProfitMargin(
+    'Job Profit Margin',
+    'Profit as a percentage of sales on included invoiced jobs, before shop overhead.',
   );
 
   const OwnerReportMetric(this.label, this.description);
   final String label, description;
   bool get isCount => this == openJobs;
+  bool get isJobProfitability => this == averageJobProfit || this == jobProfitMargin;
   static const defaults = [income, expenses, net, sales];
+  static const overviewDefaults = [...defaults, averageJobProfit, jobProfitMargin];
 }
 
 enum ReportGrouping { monthly, quarterly, yearly }

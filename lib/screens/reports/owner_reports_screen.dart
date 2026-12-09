@@ -111,14 +111,19 @@ class OwnerReportsScreen extends StatefulWidget {
       ReportTransactionBasis.payments,
       includeBalances: false,
     );
+    final visibleTiles = tiles.take(OwnerReportMetric.defaults.length);
+    final jobFigures = visibleTiles.any((metric) => metric.isJobProfitability)
+        ? data.jobProfitability(period)
+        : null;
     return (
       period: period,
-      tiles: tiles.map((metric) {
+      tiles: visibleTiles.map((metric) {
         final (title, value) = _OwnerReportsScreenState._overviewFigure(
           metric,
           summary,
           payments,
           data.openJobForecast.subtotal,
+          jobFigures: jobFigures,
         );
         return (metric: metric, title: title, value: value);
       }).toList(growable: false),
@@ -170,7 +175,7 @@ class _OwnerReportsScreenState extends State<OwnerReportsScreen>
   late OwnerReportPreferences _preferences;
   OwnerReportData? _data;
   late ReportPeriod _period;
-  List<OwnerReportMetric> _tiles = [...OwnerReportMetric.defaults];
+  List<OwnerReportMetric> _tiles = [...OwnerReportMetric.overviewDefaults];
   StreamSubscription<void>? _reportChanges;
   final _scrolling = <BuildContext>{};
   bool _visible = false;
@@ -191,7 +196,7 @@ class _OwnerReportsScreenState extends State<OwnerReportsScreen>
   static final _currency = NumberFormat.simpleCurrency(locale: 'en_US');
   static final _itemQuantity = NumberFormat('#,##0.##');
   static String _money(int? cents) => cents == null ? 'Not recorded' : _currency.format(cents / 100);
-  String _percent(double? value) => value == null ? 'Not recorded' : '${value.toStringAsFixed(1)}%';
+  static String _percent(double? value) => value == null ? 'Not recorded' : '${value.toStringAsFixed(1)}%';
 
   @override
   void initState() {
@@ -404,6 +409,8 @@ class _OwnerReportsScreenState extends State<OwnerReportsScreen>
     OwnerReportMetric.billedTax => (icon:Icons.calculate_outlined,color:BriskersColors.tabGray),
     OwnerReportMetric.billedGross => (icon:Icons.receipt_long_outlined,color:BriskersColors.invoices),
     OwnerReportMetric.balanceDue => (icon: Icons.pending_actions_outlined, color: const Color(0xFF8B4A12)),
+    OwnerReportMetric.averageJobProfit => (icon: Icons.payments_outlined, color: BriskersColors.tabGreen),
+    OwnerReportMetric.jobProfitMargin => (icon: Icons.percent, color: BriskersColors.tabGreen),
   };
 
   Future<void> _chooseTile(int slot) async {
@@ -525,8 +532,15 @@ class _OwnerReportsScreenState extends State<OwnerReportsScreen>
     OwnerReportMetric metric,
     OwnerReportSummary summary,
     OwnerReportPeriod payments,
-    int? projectedSubtotal,
-  ) {
+    int? projectedSubtotal, {
+    required ReportJobProfitability? jobFigures,
+  }) {
+    if (metric == OwnerReportMetric.averageJobProfit) {
+      return (metric.label, _money(jobFigures?.averageProfit));
+    }
+    if (metric == OwnerReportMetric.jobProfitMargin) {
+      return (metric.label, _percent(jobFigures?.margin));
+    }
     final partialIncome = metric == OwnerReportMetric.income &&
         summary.values[metric] == null && payments.verifiedIncome != null;
     final value = switch (metric) {
@@ -564,36 +578,25 @@ class _OwnerReportsScreenState extends State<OwnerReportsScreen>
     final forecast = data.openJobForecast;
     final textScale = MediaQuery.textScalerOf(context);
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      GridView.builder(shrinkWrap: true, physics: const NeverScrollableScrollPhysics(), itemCount: _tiles.length + 2,
+      GridView.builder(shrinkWrap: true, physics: const NeverScrollableScrollPhysics(), itemCount: _tiles.length,
         gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: 2,
           mainAxisExtent: 44 + textScale.scale(17) + textScale.scale(28) + textScale.scale(11),
           crossAxisSpacing: 10, mainAxisSpacing: 8),
         itemBuilder: (context, index) {
-          if (index >= _tiles.length) {
-            final average = index == _tiles.length;
-            final figures = _jobFiguresFor(data);
-            return _tile(
-              context,
-              average ? 'Average Profit per Job' : 'Job Profit Margin',
-              average ? _money(figures.averageProfit) : _percent(figures.margin),
-              average ? Icons.payments_outlined : Icons.percent,
-              BriskersColors.tabGreen,
-              key: ValueKey('overview-report-tile-$index'),
-              compact: true,
-              subtitle: figures.estimatedJobs > 0
-                  ? 'Estimated · Before shop overhead'
-                  : 'Before shop overhead',
-              onTap: () => _tabs.animateTo(1),
-            );
-          }
           final metric = _tiles[index];
-          final (title, value) =
-              _overviewFigure(metric, summary, payments, forecast.subtotal);
+          final jobFigures = metric.isJobProfitability ? _jobFiguresFor(data) : null;
+          final (title, value) = _overviewFigure(
+            metric, summary, payments, forecast.subtotal, jobFigures: jobFigures,
+          );
           final style = _style(metric);
           return _tile(context, title, value, style.icon, style.color,
             key: ValueKey('overview-report-tile-$index'),
             compact: true,
-            subtitle: metric == OwnerReportMetric.projected
+            subtitle: jobFigures != null
+              ? (jobFigures.estimatedJobs > 0
+                ? 'Estimated · Before shop overhead'
+                : 'Before shop overhead')
+              : metric == OwnerReportMetric.projected
               ? (forecast.included == forecast.total
                 ? 'Open jobs · known costs'
                 : forecast.included == 0
@@ -662,6 +665,10 @@ class _OwnerReportsScreenState extends State<OwnerReportsScreen>
   }
 
   Future<void> _metricDetails(OwnerReportMetric metric) async {
+    if (metric.isJobProfitability) {
+      _tabs.animateTo(1);
+      return;
+    }
     if(metric==OwnerReportMetric.income) {await _periodTransactions(ReportTransactionBasis.payments);return;}
     if (metric == OwnerReportMetric.balanceDue) {
       await _periodTransactions(ReportTransactionBasis.balanceDue);
