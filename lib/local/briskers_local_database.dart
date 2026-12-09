@@ -473,6 +473,48 @@ class BriskersLocalDatabase extends _$BriskersLocalDatabase {
   );
 
   static const _rawTaskUpdate = TableUpdate('saved_task_status');
+  static const _reportDataTables = {
+    'local_customers',
+    'local_jobs',
+    'local_documents',
+    'local_document_details',
+    'local_document_detail_deleted',
+    'local_document_identity_aliases',
+    'local_financial_cache',
+    'local_financial_voids',
+    'local_financial_deletions',
+    'sync_outbox',
+    'local_invoice_closures',
+    'local_invoice_closed_receipts',
+    'local_invoice_number_corrections',
+    'local_pending_invoice_payment_deletions_v1',
+    'local_job_retirement_entities',
+    'local_offline_job_purge_entities',
+    'recovery_commits',
+    'recovery_document_cache',
+    'local_mechanic_work_credits_v1',
+    'regular_payroll_task_sources',
+    'regular_payroll_estimates',
+    'regular_payroll_assignment_meta',
+    'regular_payroll_employees',
+    'regular_payroll_owner_prior_paid_v1',
+    'regular_payroll_work_coverage',
+    'regular_payroll_reversals_v1',
+    'owner_report_payment_matches_v1',
+    'owner_report_labor_estimates_v1',
+    'owner_report_labor_profile_v1',
+  };
+
+  static const _rawReportUpdate = TableUpdate('saved_owner_report_data');
+
+  Stream<Set<TableUpdate>> ownerReportDataUpdates() => tableUpdates(
+    TableUpdateQuery.allOf([
+      const TableUpdateQuery.onTableName('saved_owner_report_data'),
+      for (final table in _reportDataTables)
+        TableUpdateQuery.onTableName(table),
+    ]),
+  );
+
 
   Stream<Set<TableUpdate>> taskStatusUpdates() => tableUpdates(
     const TableUpdateQuery.allOf([
@@ -486,10 +528,13 @@ class BriskersLocalDatabase extends _$BriskersLocalDatabase {
   Future<void> customStatement(String statement, [List<dynamic>? args]) {
     final table = _writtenTable.firstMatch(statement)?.group(1)?.toLowerCase();
     final write = super.customStatement(statement, args);
-    if (!_taskStatusTables.contains(table)) return write;
-    // Raw task tables are outside Drift's generated schema. Report their
-    // writes through Drift so observers see commits and never see rollbacks.
-    return write.then((_) => notifyUpdates({_rawTaskUpdate}));
+    final updates = {
+      if (_taskStatusTables.contains(table)) _rawTaskUpdate,
+      if (_reportDataTables.contains(table)) _rawReportUpdate,
+    };
+    if (updates.isEmpty) return write;
+    // Report raw writes through Drift alongside generated table invalidations.
+    return write.then((_) => notifyUpdates(updates));
   }
 
   @override

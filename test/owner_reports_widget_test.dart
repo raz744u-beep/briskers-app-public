@@ -21,11 +21,20 @@ import 'package:shared_preferences/shared_preferences.dart';
 class SavedReports extends LocalOwnerReports {
   SavedReports(BriskersLocalDatabase database, this.snapshot) : super(database: database);
   OwnerReportData snapshot;
-  int reads = 0, changes = 0;
+  int reads = 0;
+  final updates = StreamController<void>.broadcast();
+  Completer<OwnerReportData>? nextRead;
+
   @override
-  Future<int> revision() async => changes;
+  Stream<void> changes() => updates.stream;
+
   @override
-  Future<OwnerReportData> load(String business, {required bool isOwner}) async { reads++; return snapshot; }
+  Future<OwnerReportData> load(String business, {required bool isOwner}) async {
+    reads++;
+    final delayed = nextRead;
+    nextRead = null;
+    return delayed == null ? snapshot : await delayed.future;
+  }
 }
 
 OwnerReportData fixture() => OwnerReportData(business:'shop', invoices:[
@@ -82,7 +91,10 @@ void main() {
     db=BriskersLocalDatabase(NativeDatabase.memory());
     reports=SavedReports(db,fixture());
   });
-  tearDown(() async => db.close());
+  tearDown(() async {
+    await reports.updates.close();
+    await db.close();
+  });
   Future<void> open(WidgetTester tester, {bool owner=true}) async {
     await tester.pumpWidget(MaterialApp(home:OwnerReportsScreen(businessId:'shop',isOwner:owner,
       repository:reports,sharedBottomNavigationBar:const SizedBox(key:ValueKey('installed-dock'),height:70,child:Text('Existing navigation')))));
@@ -989,14 +1001,61 @@ void main() {
     expect(tester.takeException(),isNull);
     await tester.pumpWidget(const SizedBox());
   });
-  testWidgets('local revisions refresh results and disposal stops polling', (tester) async {
-    await open(tester);final initial=reports.reads;
-    reports.changes++;
-    await tester.pump(const Duration(seconds:2));await tester.pumpAndSettle();
-    expect(reports.reads,initial+1);
+  testWidgets('manual and saved-data refreshes wait for scrolling and merge', (tester) async {
+    await open(tester);
+    final initial = reports.reads;
+    await tester.pump(const Duration(seconds: 12));
+    expect(reports.reads, initial);
+
+    final scrollable = tester.state<ScrollableState>(find.byType(Scrollable).last);
+    final position = scrollable.position;
+    final context = scrollable.context;
+    ScrollStartNotification(metrics: position, context: context).dispatch(context);
+    reports.updates.add(null);
+    reports.updates.add(null);
+    await tester.tap(find.byTooltip('Refresh local reports'));
+    await tester.pump(const Duration(seconds: 3));
+    expect(reports.reads, initial);
+
+    ScrollEndNotification(metrics: position, context: context).dispatch(context);
+    await tester.pumpAndSettle();
+    expect(reports.reads, initial + 1);
+    await tester.pump(const Duration(seconds: 6));
+    expect(reports.reads, initial + 1);
+
+    reports.updates.add(null);
+    await tester.pumpAndSettle();
+    expect(reports.reads, initial + 2);
     await tester.pumpWidget(const SizedBox());
-    reports.changes++;
-    await tester.pump(const Duration(seconds:3));
-    expect(reports.reads,initial+1);
+    reports.updates.add(null);
+    await tester.pump();
+    expect(reports.reads, initial + 2);
+  });
+
+  testWidgets('a refresh that finishes during scrolling keeps the old results', (tester) async {
+    await open(tester);
+    await tab(tester, 'Customers');
+    expect(find.text('Jennifer'), findsOneWidget);
+    final next = Completer<OwnerReportData>();
+    reports.nextRead = next;
+    await tester.tap(find.byTooltip('Refresh local reports'));
+    await tester.pump();
+    expect(reports.nextRead, isNull);
+
+    final scrollable = tester.state<ScrollableState>(find.byType(Scrollable).last);
+    final position = scrollable.position;
+    final context = scrollable.context;
+    ScrollStartNotification(metrics: position, context: context).dispatch(context);
+    final newer = fixture();
+    newer.invoices.single['customer_name'] = 'Updated customer';
+    next.complete(newer);
+    await tester.pumpAndSettle();
+    expect(find.text('Jennifer'), findsOneWidget);
+    expect(find.text('Updated customer'), findsNothing);
+
+    ScrollEndNotification(metrics: position, context: context).dispatch(context);
+    await tester.pumpAndSettle();
+    expect(find.text('Updated customer'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
   });
 }

@@ -171,9 +171,17 @@ class _OwnerReportsScreenState extends State<OwnerReportsScreen>
   OwnerReportData? _data;
   late ReportPeriod _period;
   List<OwnerReportMetric> _tiles = [...OwnerReportMetric.defaults];
-  Timer? _timer;
-  int _revision = -1, _generation = 0, _periodEdits = 0;
-  bool _loading = false, _again = false;
+  StreamSubscription<void>? _reportChanges;
+  final _scrolling = <BuildContext>{};
+  bool _visible = false;
+  bool _foreground = true;
+  bool _loading = false;
+  bool _refreshScheduled = false;
+  bool _loadPreferences = false;
+  Completer<void>? _pendingRefresh;
+  VoidCallback? _pendingUpdate;
+  int _generation = 0, _periodEdits = 0;
+  int _tabIndex = 0;
   String? _error;
   String _customerQuery = '', _itemQuery = '', _customerRank = 'Sales', _itemRank = 'Revenue', _itemFilter = 'All Items';
   bool _allCustomers = false, _allItems = false;
@@ -194,63 +202,164 @@ class _OwnerReportsScreenState extends State<OwnerReportsScreen>
     _scope();
   }
   void _scope() {
-    _generation++;
+    final generation = ++_generation;
     _customerQuery = _itemQuery = '';
-    _customerSearch.clear(); _itemSearch.clear();
+    _customerSearch.clear();
+    _itemSearch.clear();
     _repository = widget.repository ?? LocalOwnerReports();
     _preferences = OwnerReportPreferences(widget.businessId);
-    _timer?.cancel();
+    unawaited(_reportChanges?.cancel());
+    _reportChanges = null;
+    _pendingRefresh?.complete();
+    _pendingRefresh = null;
+    _pendingUpdate = null;
+    _loadPreferences = false;
     if (!widget.isOwner) return;
+    _reportChanges = _repository.changes().listen((_) {
+      if (mounted && generation == _generation) unawaited(_load());
+    });
     unawaited(_load(preferences: true));
-    _timer = Timer.periodic(const Duration(seconds: 2), (_) => unawaited(_checkRevision()));
   }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _visible = ModalRoute.isCurrentOf(context) != false;
+    if (_visible) {
+      _scheduleRefresh();
+    } else {
+      _scrolling.clear();
+    }
+  }
+
   @override
   void didUpdateWidget(covariant OwnerReportsScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.businessId != widget.businessId || oldWidget.isOwner != widget.isOwner || oldWidget.repository != widget.repository) {
-      _data = null; _revision = -1; _scope();
+    if (oldWidget.businessId != widget.businessId ||
+        oldWidget.isOwner != widget.isOwner ||
+        oldWidget.repository != widget.repository) {
+      _data = null;
+      _error = null;
+      _scope();
     }
   }
-  void _tabChanged() { if (mounted) setState(() {}); }
+
+  void _tabChanged() {
+    if (!mounted || _tabIndex == _tabs.index) return;
+    _tabIndex = _tabs.index;
+    _scrolling.clear();
+    setState(() {});
+    _scheduleRefresh();
+  }
+
+  bool _onScroll(ScrollNotification notification) {
+    final source = notification.context;
+    if (source == null) return false;
+    if (notification is ScrollStartNotification) {
+      _scrolling.add(source);
+    } else if (notification is ScrollEndNotification) {
+      _scrolling.remove(source);
+      _scheduleRefresh();
+    }
+    return false;
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) unawaited(_load());
-  }
-  @override
-  void dispose() {
-    _generation++; _timer?.cancel(); _tabs.dispose();
-    _customerSearch.dispose(); _itemSearch.dispose();
-    WidgetsBinding.instance.removeObserver(this); super.dispose();
-  }
-  Future<void> _checkRevision() async {
-    if (!mounted || !widget.isOwner || _loading || ModalRoute.of(context)?.isCurrent == false) return;
-    try { if (await _repository.revision() != _revision) await _load(); }
-    catch (_) { /* Retain the last consistent snapshot until Refresh succeeds. */ }
-  }
-  Future<void> _load({bool preferences = false}) async {
-    if (!widget.isOwner || !mounted) return;
-    if (_loading) { _again = true; return; }
-    _loading = true;
-    final generation = _generation, business = widget.businessId, periodEdits = _periodEdits;
-    try {
-      final before = await _repository.revision();
-      final data = await _repository.load(business, isOwner: widget.isOwner);
-      final tiles = preferences ? await _preferences.tiles() : _tiles;
-      final period = preferences ? await _preferences.period(DateTime.now()) : _period;
-      if (mounted && generation == _generation && business == widget.businessId && widget.isOwner) {
-        setState(() { _data = data; _tiles = tiles; if (periodEdits == _periodEdits) _period = period; _error = null; _revision = before; });
-      }
-    } catch (_) {
-      if (mounted && generation == _generation) setState(() => _error = 'Saved reports could not be read. Please refresh.');
-    } finally {
-      _loading = false;
-      if (_again && mounted) { _again = false; unawaited(_load(preferences: generation != _generation)); }
+    _foreground = state == AppLifecycleState.resumed;
+    if (_foreground) {
+      _scheduleRefresh();
+    } else {
+      _scrolling.clear();
     }
   }
-  Future<void> _open(Widget page) async {
-    await Navigator.push<void>(context, MaterialPageRoute(builder: (_) => page));
-    if (mounted) await _load();
+
+  @override
+  void dispose() {
+    _generation++;
+    unawaited(_reportChanges?.cancel());
+    _pendingRefresh?.complete();
+    _tabs.dispose();
+    _customerSearch.dispose();
+    _itemSearch.dispose();
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
   }
+
+  Future<void> _load({bool preferences = false}) {
+    if (!widget.isOwner || !mounted) return Future<void>.value();
+    _loadPreferences |= preferences;
+    final pending = _pendingRefresh ??= Completer<void>();
+    _scheduleRefresh();
+    return pending.future;
+  }
+
+  bool get _canRefresh => mounted && widget.isOwner && _visible &&
+      _foreground && _scrolling.isEmpty;
+
+  void _scheduleRefresh() {
+    if (!_canRefresh || _refreshScheduled ||
+        (_pendingUpdate == null && (_pendingRefresh == null || _loading))) {
+      return;
+    }
+    _refreshScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _refreshScheduled = false;
+      if (!_canRefresh) return;
+      final update = _pendingUpdate;
+      _pendingUpdate = null;
+      update?.call();
+      final pending = _pendingRefresh;
+      if (pending != null && !_loading) {
+        _pendingRefresh = null;
+        final preferences = _loadPreferences;
+        _loadPreferences = false;
+        unawaited(_readReport(pending, preferences: preferences));
+      }
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  Future<void> _readReport(
+    Completer<void> pending, {
+    required bool preferences,
+  }) async {
+    _loading = true;
+    final generation = _generation;
+    final business = widget.businessId;
+    final periodEdits = _periodEdits;
+    final settings = _preferences;
+    bool current() => mounted && generation == _generation && widget.isOwner;
+    try {
+      final data = await _repository.load(business, isOwner: true);
+      final tiles = preferences ? await settings.tiles() : null;
+      final period = preferences ? await settings.period(DateTime.now()) : null;
+      if (current()) {
+        // A read already in progress can finish during a drag. Keep the
+        // displayed figures in place until that scroll has settled.
+        _pendingUpdate = () => setState(() {
+          _data = data;
+          if (tiles != null) _tiles = tiles;
+          if (period != null && periodEdits == _periodEdits) _period = period;
+          _error = null;
+        });
+      }
+    } catch (_) {
+      if (current()) {
+        _pendingUpdate = () => setState(() {
+          _error = 'Saved reports could not be read. Please refresh.';
+        });
+      }
+    } finally {
+      _loading = false;
+      pending.complete();
+      _scheduleRefresh();
+    }
+  }
+
+  Future<void> _open(Widget page) =>
+      Navigator.push<void>(context, MaterialPageRoute(builder: (_) => page));
+
   Future<void> _setPeriod(ReportPeriod period) async {
     if (!mounted) return;
     _periodEdits++;
@@ -1230,7 +1339,9 @@ class _OwnerReportsScreenState extends State<OwnerReportsScreen>
         onPressed: () => _tabs.index == 3 ? _employeeReports.currentState?.refresh() : _load(),
         icon: const Icon(Icons.refresh, color: Colors.white))]),
       bottomNavigationBar: widget.sharedBottomNavigationBar,
-      body: Column(children: [
+      body: NotificationListener<ScrollNotification>(
+        onNotification: _onScroll,
+        child: Column(children: [
         TextButton.icon(
           onPressed: () => _open(ShopCloseoutScreen(
             businessId: widget.businessId, isOwner: widget.isOwner,
@@ -1278,6 +1389,8 @@ class _OwnerReportsScreenState extends State<OwnerReportsScreen>
               style: TextStyle(fontSize: 11, color: BriskersColors.secondaryText)),
           ],
         ]))),
-      ]));
+        ]),
+      ),
+    );
   }
 }

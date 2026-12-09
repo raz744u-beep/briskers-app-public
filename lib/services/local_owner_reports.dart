@@ -24,7 +24,11 @@ class LocalOwnerReports {
   LocalOwnerReports({BriskersLocalDatabase? database}) : db = database ?? localDatabase;
   final BriskersLocalDatabase db;
 
-  Future<int> revision() async => (await db.customSelect('SELECT total_changes() AS revision').getSingle()).read<int>('revision');
+  Stream<void> changes() => db.ownerReportDataUpdates().map((_) {});
+
+  Future<int> revision() async =>
+      (await db.customSelect('SELECT total_changes() AS revision').getSingle())
+          .read<int>('revision');
 
   Future<OwnerLaborProfile?> ownerLaborProfile(String business) async {
     final table = await db.customSelect(
@@ -153,6 +157,9 @@ class LocalOwnerReports {
         """, variables: [Variable(business), Variable(invoiceId),
           Variable(match.lineId), Variable(match.estimate.allocationId!),
           Variable(match.estimate.minutes)]);
+      }
+      if (saved > 0) {
+        db.notifyUpdates({const TableUpdate('owner_report_labor_estimates_v1')});
       }
       return saved;
     });

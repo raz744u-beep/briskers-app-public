@@ -46,6 +46,31 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
+  test('report invalidation follows report tables and waits for transactions', () async {
+    final db = BriskersLocalDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+    final reports = LocalOwnerReports(database: db);
+    await db.customSelect('SELECT 1').get();
+    final events = <int>[];
+    final subscription = reports.changes().listen((_) => events.add(1));
+    addTearDown(subscription.cancel);
+
+    await db.customStatement("CREATE TABLE unrelated_report_test (value INTEGER)");
+    await db.customStatement("INSERT INTO unrelated_report_test VALUES (1)");
+    await Future<void>.delayed(Duration.zero);
+    expect(events, isEmpty);
+
+    await db.transaction(() async {
+      await db.customStatement(
+        "INSERT INTO local_customers (business_id,id,display_name) "
+        "VALUES ('shop','committed','Saved customer')",
+      );
+      expect(events, isEmpty);
+    });
+    await Future<void>.delayed(Duration.zero);
+    expect(events, hasLength(1));
+  });
+
   test('Owner can reconcile an unlinked duplicate and retain the closed invoice payment', () {
     final docs = [{...invoice(total: 2173.52), 'status':'closed',
       'customer_name':'Synthetic Customer', 'document_number':'6300'}];
