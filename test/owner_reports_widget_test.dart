@@ -701,7 +701,7 @@ void main() {
     ]);
     await open(tester);
     await tab(tester, 'Financial');
-    expect(find.text('Monthly cash flow'), findsOneWidget);
+    expect(find.text('Cash Flow'), findsOneWidget);
     expect(find.text('Nov 2026'), findsOneWidget);
     expect(find.text('Oct 2026'), findsOneWidget);
     expect(find.text(r'$150.00'), findsOneWidget);
@@ -726,7 +726,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Nov 2026'), findsNothing);
     expect(find.text(r'$150.00'), findsNothing);
-    expect(find.text('Monthly cash flow'), findsOneWidget);
+    expect(find.text('Cash Flow'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

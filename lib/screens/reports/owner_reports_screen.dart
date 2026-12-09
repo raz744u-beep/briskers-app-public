@@ -1368,7 +1368,7 @@ class _OwnerReportsScreenState extends State<OwnerReportsScreen>
         child: const Row(children: [
           Icon(Icons.payments_outlined, color: BriskersColors.tabGreen, size: 20),
           SizedBox(width: 8),
-          Expanded(child: Text('Monthly cash flow',
+          Expanded(child: Text('Cash Flow',
             style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800))),
         ]),
       ),
