@@ -392,7 +392,7 @@ class _OwnerReportsScreenState extends State<OwnerReportsScreen>
 
   static ({IconData icon, Color color}) _style(OwnerReportMetric metric) => switch (metric) {
     OwnerReportMetric.income => (icon: Icons.account_balance_wallet_outlined, color: const Color(0xFF159D2A)),
-    OwnerReportMetric.expenses => (icon: Icons.receipt_long_outlined, color: const Color(0xFFF28B0B)),
+    OwnerReportMetric.expenses => (icon: Icons.receipt_long_outlined, color: BriskersColors.expenses),
     OwnerReportMetric.net => (icon: Icons.bar_chart, color: const Color(0xFF1674E9)),
     OwnerReportMetric.sales => (icon: Icons.sell_outlined, color: const Color(0xFF8435C8)),
     OwnerReportMetric.projected => (icon: Icons.auto_graph, color: BriskersColors.confirm),
