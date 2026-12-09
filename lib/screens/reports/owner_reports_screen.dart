@@ -424,13 +424,17 @@ class _OwnerReportsScreenState extends State<OwnerReportsScreen>
   }
 
   static Widget _tile(BuildContext context, String title, String value, IconData icon, Color color, {String? subtitle, VoidCallback? onTap,
-    VoidCallback? onEdit, Key? key}) => Material(key: key, color: Colors.white,
+    VoidCallback? onEdit, Key? key, bool compact = false}) => Material(key: key, color: Colors.white,
       borderRadius: BorderRadius.circular(18), elevation: 1,
       child: InkWell(borderRadius: BorderRadius.circular(18), onTap: onTap, onLongPress: onEdit,
-        child: Container(padding: const EdgeInsets.all(10), decoration: BoxDecoration(
+        child: Container(
+          padding: compact
+              ? const EdgeInsets.symmetric(horizontal: 10, vertical: 4)
+              : const EdgeInsets.all(10),
+          decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(18), border: Border.all(color: const Color(0xFFE1E8F4), width: 2),
           gradient: LinearGradient(colors: [Colors.white, color.withValues(alpha: .18)])),
-          child: onEdit == null ? Column(
+          child: onEdit == null && !compact ? Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
             CircleAvatar(radius: 15, backgroundColor: color.withValues(alpha: .12),
@@ -447,9 +451,10 @@ class _OwnerReportsScreenState extends State<OwnerReportsScreen>
               style: const TextStyle(fontSize: 25, height: 1.1, fontWeight: FontWeight.w800, color: Color(0xFF111A31)))),
           ]) : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             Stack(alignment: Alignment.center, children: [
+              if (compact) const SizedBox(height: 48),
               CircleAvatar(radius: 14, backgroundColor: color.withValues(alpha: .12),
                 child: Icon(icon, color: color, size: 20)),
-              Align(
+              if (onEdit != null) Align(
                 alignment: AlignmentDirectional.centerEnd,
                 child: IconButton(
                   key: ValueKey('edit-${key is ValueKey ? key.value : title}'),
@@ -533,24 +538,57 @@ class _OwnerReportsScreenState extends State<OwnerReportsScreen>
     return (title, metric.isCount ? '${value ?? '—'}' : _money(value));
   }
 
+  ({OwnerReportData data, ReportPeriod period, ReportJobProfitability figures})?
+      _jobFigures;
+
+  ReportJobProfitability _jobFiguresFor(OwnerReportData data) {
+    final cached = _jobFigures;
+    if (cached != null && identical(cached.data, data) &&
+        identical(cached.period, _period)) {
+      return cached.figures;
+    }
+    final figures = data.jobProfitability(_period);
+    _jobFigures = (data: data, period: _period, figures: figures);
+    return figures;
+  }
+
   Widget _overview(OwnerReportData data) {
     final summary = data.summary(_period);
     final payments = OwnerReportPeriod(data, _period, ReportTransactionBasis.payments,
       includeBalances: false);
     final reviewCount = payments.paymentsNeedingReview.length;
     final forecast = data.openJobForecast;
+    final textScale = MediaQuery.textScalerOf(context);
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      GridView.builder(shrinkWrap: true, physics: const NeverScrollableScrollPhysics(), itemCount: 4,
+      GridView.builder(shrinkWrap: true, physics: const NeverScrollableScrollPhysics(), itemCount: _tiles.length + 2,
         gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: 2,
-          mainAxisExtent: MediaQuery.textScalerOf(context).scale(136),
+          mainAxisExtent: 66 + textScale.scale(17) + textScale.scale(30) + textScale.scale(11),
           crossAxisSpacing: 10, mainAxisSpacing: 10),
         itemBuilder: (context, index) {
+          if (index >= _tiles.length) {
+            final average = index == _tiles.length;
+            final figures = _jobFiguresFor(data);
+            return _tile(
+              context,
+              average ? 'Average Profit per Job' : 'Job Profit Margin',
+              average ? _money(figures.averageProfit) : _percent(figures.margin),
+              average ? Icons.payments_outlined : Icons.percent,
+              BriskersColors.tabGreen,
+              key: ValueKey('overview-report-tile-$index'),
+              compact: true,
+              subtitle: figures.estimatedJobs > 0
+                  ? 'Estimated · Before shop overhead'
+                  : 'Before shop overhead',
+              onTap: () => _tabs.animateTo(1),
+            );
+          }
           final metric = _tiles[index];
           final (title, value) =
               _overviewFigure(metric, summary, payments, forecast.subtotal);
           final style = _style(metric);
           return _tile(context, title, value, style.icon, style.color,
             key: ValueKey('overview-report-tile-$index'),
+            compact: true,
             subtitle: metric == OwnerReportMetric.projected
               ? (forecast.included == forecast.total
                 ? 'Open jobs · known costs'
@@ -1247,27 +1285,13 @@ class _OwnerReportsScreenState extends State<OwnerReportsScreen>
   }
 
   Widget _jobProfitability(OwnerReportData data) {
-    final figures = data.jobProfitability(_period);
+    final figures = _jobFiguresFor(data);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         const SizedBox(height: 16),
-        _summaries([
-          (
-            title: figures.estimatedJobs == 0
-                ? 'Average profit\nper job' : 'Avg. estimated\nprofit per job',
-            value: _money(figures.averageProfit),
-            icon: Icons.payments_outlined,
-            color: BriskersColors.tabGreen,
-          ),
-          (
-            title: figures.estimatedJobs == 0
-                ? 'Job profit\nmargin' : 'Estimated job\nprofit margin',
-            value: _percent(figures.margin),
-            icon: Icons.percent,
-            color: BriskersColors.tabGreen,
-          ),
-        ]),
+        const Text('Job Profitability',
+          style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
         const SizedBox(height: 8),
         Text(
           '${figures.includedJobs} of ${figures.invoicedJobs} linked jobs included. '

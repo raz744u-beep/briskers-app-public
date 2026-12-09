@@ -353,7 +353,7 @@ void main() {
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
   });
-  testWidgets('overview has four configurable slots and preserves the installed dock', (tester) async {
+  testWidgets('overview has six compact tiles with four configurable slots and the existing dock', (tester) async {
     await tester.binding.setSurfaceSize(const Size(390, 844));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     reports.snapshot.invoices.single['job_id'] = 'known';
@@ -371,7 +371,20 @@ void main() {
     expect(find.byType(BriskersCurvedTabs),findsOneWidget);
     expect(find.text('Income Received'),findsOneWidget);
     expect(find.text('Sales Excl. Tax'),findsNWidgets(2));
-    for(var i=0;i<4;i++) { expect(find.byKey(ValueKey('overview-report-tile-$i')),findsOneWidget); }
+    for (var i = 0; i < 6; i++) {
+      final tile = find.byKey(ValueKey('overview-report-tile-$i'));
+      expect(tile, findsOneWidget);
+      expect(tester.getSize(tile).height, lessThan(136));
+      expect(find.descendant(
+        of: tile,
+        matching: find.byWidgetPredicate(
+          (widget) => widget is Container &&
+              widget.decoration is BoxDecoration &&
+              (widget.decoration as BoxDecoration).gradient is LinearGradient,
+        ),
+      ), findsOneWidget);
+    }
+    expect(find.byTooltip('Change report'), findsNWidgets(4));
     expect(find.text('Filters'),findsNothing); expect(find.text('Export'),findsNothing);
     await tester.tap(find.byKey(const ValueKey('edit-overview-report-tile-0')));
     await tester.pumpAndSettle();
@@ -611,15 +624,25 @@ void main() {
     await tester.tap(find.text('Close'));
     await tester.pumpAndSettle();
 
-    await tab(tester, 'Financial');
-    expect(find.text('Average profit\nper job'), findsOneWidget);
-    expect(find.text(r'$60.00'), findsOneWidget);
-    expect(find.text('60.0%'), findsOneWidget);
+    await tab(tester, 'Overview');
+    final averageProfit = find.byKey(const ValueKey('overview-report-tile-4'));
+    final jobMargin = find.byKey(const ValueKey('overview-report-tile-5'));
+    expect(find.descendant(of: averageProfit, matching: find.text(r'$60.00')),
+      findsOneWidget);
+    expect(find.descendant(of: jobMargin, matching: find.text('60.0%')),
+      findsOneWidget);
+    await tester.ensureVisible(averageProfit);
+    await tester.tap(averageProfit);
+    await tester.pumpAndSettle();
     expect(find.textContaining('1 of 1 linked jobs included'), findsOneWidget);
     await tester.tap(find.byTooltip('Previous period'));
     await tester.pumpAndSettle();
     expect(find.textContaining('0 of 0 linked jobs included'), findsOneWidget);
-    expect(find.text('Not recorded'), findsNWidgets(2));
+    await tab(tester, 'Overview');
+    for (final tile in [averageProfit, jobMargin]) {
+      expect(find.descendant(of: tile, matching: find.text('Not recorded')),
+        findsOneWidget);
+    }
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
   });
@@ -968,11 +991,15 @@ void main() {
         image.dispose();
       });
     }
-    final chart = tester.getRect(find.byKey(const ValueKey('owner-report-chart')));
-    final viewport = tester.getRect(find.byWidgetPredicate(
+    await capture('overview');
+    final chartViewport = find.byWidgetPredicate(
       (widget) => widget is SingleChildScrollView &&
           widget.scrollDirection == Axis.horizontal && widget.reverse,
-    ));
+    );
+    await tester.ensureVisible(chartViewport);
+    await tester.pumpAndSettle();
+    final chart = tester.getRect(find.byKey(const ValueKey('owner-report-chart')));
+    final viewport = tester.getRect(chartViewport);
     // The plot contains a year of history, with the latest six months visible.
     expect(chart.width, closeTo(viewport.width * 2, 0.01));
     expect(chart.right, closeTo(viewport.right, 0.01));
@@ -980,7 +1007,7 @@ void main() {
     await tester.tapAt(Offset(chart.right - lastMonthWidth / 4, chart.top + 20));
     await tester.pumpAndSettle();
     expect(find.text(r'Nov 26 · Net Profit: $30.00'),findsOneWidget);
-    await capture('overview');await tab(tester,'Customers');await capture('customers');
+    await tab(tester,'Customers');await capture('customers');
     await tab(tester,'Items');await capture('items');
     await tab(tester,'Overview');
     final transactions = find.byKey(const ValueKey('view-period-transactions'));
