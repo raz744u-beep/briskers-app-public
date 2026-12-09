@@ -76,6 +76,14 @@ enum OwnerReportMetric {
   static const overviewDefaults = [...defaults, averageJobProfit, jobProfitMargin];
 }
 
+typedef ReportCashTotals = ({int? income, int? expenses, int? net});
+typedef ReportCashMonth = ({DateTime month, ReportCashTotals totals});
+typedef ReportCashBreakdown = ({
+  List<ReportCashMonth> months,
+  ReportCashTotals totals,
+  int days,
+});
+
 enum ReportGrouping { monthly, quarterly, yearly }
 
 class ReportPeriod {
@@ -554,40 +562,77 @@ class OwnerReportData {
     '${p.start.toIso8601String()}:${p.end.toIso8601String()}',
     () => _summary(p),
   );
+  late final _undatedIncome = transactions.any(
+    (row) => row['direction'] == 'income' && dateOf(row['transaction_date']) == null,
+  );
+  late final _undatedExpense = transactions.any(
+    (row) => row['direction'] == 'expense' && dateOf(row['transaction_date']) == null,
+  );
+
+  ReportCashTotals _cashTotals(List<ReportRow> rows) {
+    int? amount(ReportRow row) => reportCents(
+      row['direction'] == 'income' &&
+              row['reporting_status'] == 'verified' &&
+              row['reporting_amount'] != null
+          ? row['reporting_amount']
+          : row['amount'],
+    );
+    final unavailable = readIssues.contains('Saved financial records could not be read.');
+    final income = unavailable || _undatedIncome ||
+            rows.any((row) => row['_report_payment_review'] == true)
+        ? null
+        : _sum(rows.where((row) => row['direction'] == 'income').map(amount));
+    final expenses = unavailable || _undatedExpense
+        ? null
+        : _sum(rows.where((row) => row['direction'] == 'expense').map(amount));
+    return (
+      income: income,
+      expenses: expenses,
+      net: income == null || expenses == null ? null : income - expenses,
+    );
+  }
+
+  final _cashBreakdowns = <(DateTime, DateTime), ReportCashBreakdown>{};
+
+  ReportCashBreakdown cashBreakdown(ReportPeriod period) => _cashBreakdowns.putIfAbsent(
+    (period.start, period.end),
+    () {
+      final byMonth = <(int, int), List<ReportRow>>{};
+      for (final row in transactions) {
+        final date = dateOf(row['transaction_date']);
+        if (date != null && period.containsDate(date)) {
+          (byMonth[(date.year, date.month)] ??= []).add(row);
+        }
+      }
+      final months = <ReportCashMonth>[];
+      final firstMonth = DateTime(period.start.year, period.start.month);
+      for (var month = DateTime(period.end.year, period.end.month);
+          !month.isBefore(firstMonth);
+          month = DateTime(month.year, month.month - 1)) {
+        months.add((
+          month: month,
+          totals: _cashTotals(byMonth[(month.year, month.month)] ?? const []),
+        ));
+      }
+      final start = DateTime.utc(period.start.year, period.start.month, period.start.day);
+      final end = DateTime.utc(period.end.year, period.end.month, period.end.day);
+      return (
+        months: List.unmodifiable(months),
+        days: end.difference(start).inDays + 1,
+        totals: (
+          income: _sum(months.map((month) => month.totals.income)),
+          expenses: _sum(months.map((month) => month.totals.expenses)),
+          net: _sum(months.map((month) => month.totals.net)),
+        ),
+      );
+    },
+  );
+
   OwnerReportSummary _summary(ReportPeriod p) {
     final selected = invoicesIn(p);
-    final financial = transactions
-        .where((r) => inPeriod(p, r['transaction_date']))
-        .toList();
-    int? amount(ReportRow r) => reportCents(
-      r['direction'] == 'income' &&
-              r['reporting_status'] == 'verified' &&
-              r['reporting_amount'] != null
-          ? r['reporting_amount']
-          : r['amount'],
-    );
-    final undatedIncome = transactions.any(
-      (r) =>
-          r['direction'] == 'income' && dateOf(r['transaction_date']) == null,
-    );
-    final undatedExpense = transactions.any(
-      (r) =>
-          r['direction'] == 'expense' && dateOf(r['transaction_date']) == null,
-    );
-    final ambiguousIncome = financial.any(
-      (r) => r['_report_payment_review'] == true,
-    );
-    final income =
-        undatedIncome ||
-            ambiguousIncome ||
-            readIssues.contains('Saved financial records could not be read.')
-        ? null
-        : _sum(financial.where((r) => r['direction'] == 'income').map(amount));
-    final spend =
-        undatedExpense ||
-            readIssues.contains('Saved financial records could not be read.')
-        ? null
-        : _sum(financial.where((r) => r['direction'] == 'expense').map(amount));
+    final financial = transactions.where((row) => inPeriod(p, row['transaction_date'])).toList();
+    final cash = _cashTotals(financial);
+    final ambiguousIncome = financial.any((row) => row['_report_payment_review'] == true);
     final undatedInvoices = invoices.any(
       (r) => dateOf(r['document_date']) == null,
     );
@@ -605,7 +650,7 @@ class OwnerReportData {
         'Some payment entries need review before income can be totaled. Open period transactions for details.',
       );
     }
-    if (undatedIncome || undatedExpense) {
+    if (_undatedIncome || _undatedExpense) {
       issues.add(
         'Some saved transactions have no date; period totals need review.',
       );
@@ -623,11 +668,9 @@ class OwnerReportData {
     }
     return OwnerReportSummary(
       {
-        OwnerReportMetric.income: income,
-        OwnerReportMetric.expenses: spend,
-        OwnerReportMetric.net: income == null || spend == null
-            ? null
-            : income - spend,
+        OwnerReportMetric.income: cash.income,
+        OwnerReportMetric.expenses: cash.expenses,
+        OwnerReportMetric.net: cash.net,
         OwnerReportMetric.sales: collected.net,
         OwnerReportMetric.grossSales: collected.gross,
         OwnerReportMetric.billedSales: billedSales,

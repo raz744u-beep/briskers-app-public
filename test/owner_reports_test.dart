@@ -46,6 +46,27 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
+  test('cash breakdown includes partial months and matches period totals', () {
+    final selected = ReportPeriod(DateTime(2026, 9, 16), DateTime(2026, 11, 15));
+    final report = data(transactions: [
+      {'id': 'before', 'direction': 'income', 'amount': 90, 'transaction_date': '2026-09-15'},
+      {'id': 'income', 'direction': 'income', 'amount': 150, 'transaction_date': '2026-09-16'},
+      {'id': 'expense', 'direction': 'expense', 'amount': 200, 'transaction_date': 'undated'},
+      {'id': 'after', 'direction': 'income', 'amount': 300, 'transaction_date': '2026-11-16'},
+    ]);
+    final breakdown = report.cashBreakdown(selected);
+    expect(breakdown.days, 61);
+    expect(breakdown.months.map((row) => row.month.month), [11, 10, 9]);
+    expect(breakdown.months.map((row) => row.totals.income), [0, 0, 15000]);
+    expect(breakdown.totals.income, 15000);
+    expect(breakdown.totals.expenses, isNull);
+    expect(breakdown.totals.net, isNull);
+    final summary = report.summary(selected).values;
+    expect(breakdown.totals.income, summary[OwnerReportMetric.income]);
+    expect(breakdown.totals.expenses, summary[OwnerReportMetric.expenses]);
+    expect(breakdown.totals.net, summary[OwnerReportMetric.net]);
+  });
+
   test('report invalidation follows report tables and waits for transactions', () async {
     final db = BriskersLocalDatabase(NativeDatabase.memory());
     addTearDown(db.close);

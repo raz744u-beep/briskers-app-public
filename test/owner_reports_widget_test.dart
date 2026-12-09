@@ -679,6 +679,28 @@ void main() {
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
   });
+  testWidgets('financial shows monthly cash totals and the daily net average on a narrow phone', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(320, 820));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    SharedPreferences.setMockInitialValues({'owner_reports_overview_v1:shop':
+      '{"preset":"custom","start":"2026-10-01","end":"2026-11-30"}'});
+    reports.snapshot.transactions.addAll([
+      {'id': 'oct-income', 'direction': 'income', 'amount': 100, 'transaction_date': '2026-10-15'},
+      {'id': 'oct-expense', 'direction': 'expense', 'amount': 8, 'transaction_date': '2026-10-15'},
+    ]);
+    await open(tester);
+    await tab(tester, 'Financial');
+    expect(find.text('Monthly cash flow'), findsOneWidget);
+    expect(find.text('Nov 2026'), findsOneWidget);
+    expect(find.text('Oct 2026'), findsOneWidget);
+    expect(find.text(r'$150.00'), findsOneWidget);
+    expect(find.text(r'$75.00'), findsOneWidget);
+    expect(find.text(r'$122.00'), findsOneWidget);
+    expect(find.text('Average daily net profit'), findsOneWidget);
+    expect(find.text(r'$2.00'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('financial report explains excluded jobs at phone width', (tester) async {
     await tester.binding.setSurfaceSize(const Size(360, 820));
     addTearDown(() => tester.binding.setSurfaceSize(null));

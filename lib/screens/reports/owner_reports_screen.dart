@@ -187,6 +187,7 @@ class _OwnerReportsScreenState extends State<OwnerReportsScreen>
   VoidCallback? _pendingUpdate;
   int _generation = 0, _periodEdits = 0;
   int _tabIndex = 0;
+  int _visibleCashMonths = 6;
   String? _error;
   String _customerQuery = '', _itemQuery = '', _customerRank = 'Sales', _itemRank = 'Revenue', _itemFilter = 'All Items';
   bool _allCustomers = false, _allItems = false;
@@ -368,7 +369,10 @@ class _OwnerReportsScreenState extends State<OwnerReportsScreen>
   Future<void> _setPeriod(ReportPeriod period) async {
     if (!mounted) return;
     _periodEdits++;
-    setState(() => _period = period);
+    setState(() {
+      _period = period;
+      _visibleCashMonths = 6;
+    });
     try {
       await _preferences.savePeriod(period);
     } catch (_) { if (mounted) _notice('The period changed, but could not be saved for next time.'); }
@@ -1295,6 +1299,105 @@ class _OwnerReportsScreenState extends State<OwnerReportsScreen>
     }
   }
 
+  Widget _monthlyFinancials(OwnerReportData data) {
+    final report = data.cashBreakdown(_period);
+    final totals = report.totals;
+    final monthCount = report.months.length;
+    int? average(int? cents, int count) =>
+        cents == null || count <= 0 ? null : (cents / count).round();
+    final monthly = (
+      income: average(totals.income, monthCount),
+      expenses: average(totals.expenses, monthCount),
+      net: average(totals.net, monthCount),
+    );
+    Widget cell(String label, {bool amount = false, bool bold = false, Color? color}) =>
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 3),
+          child: amount
+              ? FittedBox(
+                  alignment: Alignment.centerRight,
+                  fit: BoxFit.scaleDown,
+                  child: Text(label, semanticsLabel: label == '—' ? 'Unavailable' : null,
+                    style: TextStyle(fontSize: 12, color: color, fontWeight: bold ? FontWeight.w800 : FontWeight.w500)),
+                )
+              : Text(label, style: TextStyle(fontSize: 12, color: color,
+                  fontWeight: bold ? FontWeight.w800 : FontWeight.w500)),
+        );
+    TableRow cashRow(String label, ReportCashTotals amounts, {bool bold = false}) =>
+        TableRow(
+          decoration: bold ? const BoxDecoration(color: BriskersColors.ownerFinanceSurface) : null,
+          children: [
+            cell(label, bold: bold),
+            cell(amounts.income == null ? '—' : _money(amounts.income), amount: true, bold: bold),
+            cell(amounts.expenses == null ? '—' : _money(amounts.expenses), amount: true, bold: bold),
+            cell(amounts.net == null ? '—' : _money(amounts.net), amount: true, bold: true,
+              color: (amounts.net ?? 0) < 0 ? BriskersColors.destructive : BriskersColors.tabGreen),
+          ],
+        );
+    return _card(Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+        decoration: BoxDecoration(
+          gradient: BriskersColors.ownerFinanceHeader,
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: const Row(children: [
+          Icon(Icons.payments_outlined, color: BriskersColors.tabGreen, size: 20),
+          SizedBox(width: 8),
+          Expanded(child: Text('Monthly cash flow',
+            style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800))),
+        ]),
+      ),
+      const Padding(
+        padding: EdgeInsets.symmetric(vertical: 8),
+        child: Text('Cash basis · Income received less recorded expenses',
+          style: TextStyle(fontSize: 12, color: BriskersColors.secondaryText)),
+      ),
+      Table(
+        defaultVerticalAlignment: TableCellVerticalAlignment.middle,
+        border: const TableBorder(horizontalInside: BorderSide(color: BriskersColors.divider)),
+        children: [
+          TableRow(children: [
+            cell('Month', bold: true),
+            cell('Gross income', bold: true, amount: true),
+            cell('Expenses', bold: true, amount: true, color: BriskersColors.destructive),
+            cell('Net profit', bold: true, amount: true, color: BriskersColors.tabGreen),
+          ]),
+          for (final month in report.months.take(_visibleCashMonths))
+            cashRow(DateFormat('MMM yyyy').format(month.month), month.totals),
+          cashRow('Total', totals, bold: true),
+          cashRow('Avg. per month', monthly, bold: true),
+        ],
+      ),
+      if (monthCount > _visibleCashMonths)
+        TextButton.icon(
+          style: TextButton.styleFrom(foregroundColor: BriskersColors.tabGreen),
+          onPressed: () => setState(() => _visibleCashMonths += 6),
+          icon: const Icon(Icons.expand_more),
+          label: const Text('Show earlier months'),
+        ),
+      const SizedBox(height: 12),
+      Row(children: [
+        const Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('Average daily net profit', style: TextStyle(fontWeight: FontWeight.w800)),
+          Text('Per calendar day in this period',
+            style: TextStyle(fontSize: 12, color: BriskersColors.secondaryText)),
+        ])),
+        const SizedBox(width: 8),
+        Flexible(child: FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerRight,
+          child: Text(_money(average(totals.net, report.days)),
+            style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800,
+              color: (totals.net ?? 0) < 0 ? BriskersColors.destructive : BriskersColors.tabGreen)))),
+      ]),
+      if (totals.income == null || totals.expenses == null)
+        const Padding(
+          padding: EdgeInsets.only(top: 8),
+          child: Text('A dash marks a total that needs review. Check the saved payments or expenses for this period.',
+            style: TextStyle(fontSize: 12, color: BriskersColors.secondaryText)),
+        ),
+    ]));
+  }
+
   Widget _jobProfitability(OwnerReportData data) {
     final figures = _jobFiguresFor(data);
     return Column(
@@ -1343,11 +1446,13 @@ class _OwnerReportsScreenState extends State<OwnerReportsScreen>
   }
 
   Widget _otherTab(OwnerReportData data) => _card(Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-    Text(_tabs.index == 1 ? 'Financial reports' : 'Tax reports', style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
-    const SizedBox(height: 8), Text(_tabs.index == 1
-      ? 'Income, expenses and profit are available in Overview.'
-      : 'Choose Tax Billed in the Overview report selector to see invoice tax totals.'),
-    if (_tabs.index == 1) _jobProfitability(data),
+    if (_tabs.index == 1)
+      _jobProfitability(data)
+    else ...[
+      const Text('Tax reports', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
+      const SizedBox(height: 8),
+      const Text('Choose Tax Billed in the Overview report selector to see invoice tax totals.'),
+    ],
     TextButton.icon(
       style: TextButton.styleFrom(foregroundColor: _tabs.index == 1 ? BriskersColors.tabGreen : BriskersColors.tabGray),
       onPressed: () => _open(YearEndReportScreen(
@@ -1419,7 +1524,10 @@ class _OwnerReportsScreenState extends State<OwnerReportsScreen>
             if (_tabs.index == 0) _overview(_data!)
             else if (_tabs.index == 4) _customers(_data!)
             else if (_tabs.index == 5) _items(_data!)
-            else _otherTab(_data!),
+            else ...[
+              if (_tabs.index == 1) _monthlyFinancials(_data!),
+              _otherTab(_data!),
+            ],
             const Text('Calculated from records saved on this device.', textAlign: TextAlign.center,
               style: TextStyle(fontSize: 11, color: BriskersColors.secondaryText)),
           ],
