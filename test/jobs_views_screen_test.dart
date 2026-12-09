@@ -13,8 +13,16 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _Jobs extends LocalJobRepository {
+  Completer<void>? pendingRepair;
+  int repairCalls = 0;
+
   @override
-  Future<void> reconcileNov12OwnerCompletion(String business, {required bool isOwner}) async {}
+  Future<void> reconcileNov12OwnerCompletion(
+    String business, {required bool isOwner}
+  ) async {
+    repairCalls++;
+    await pendingRepair?.future;
+  }
 
   final calls =
       <
@@ -163,6 +171,20 @@ void main() {
       return visibility;
     },
   );
+
+  testWidgets('Owner can see saved Jobs while the status repair is pending', (tester) async {
+    final repair = Completer<void>();
+    final repository = _Jobs()..pendingRepair = repair;
+    await tester.pumpWidget(
+      MaterialApp(home: Scaffold(body: screen(repository, roleCode: 'owner'))),
+    );
+    await tester.pumpAndSettle();
+    expect(repository.repairCalls, 1);
+    expect(find.byType(JobCompactCard), findsWidgets);
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    repair.complete();
+    await tester.pumpAndSettle();
+  });
 
   testWidgets(
     'Jobs uses stable creation order with only the existing status filter',

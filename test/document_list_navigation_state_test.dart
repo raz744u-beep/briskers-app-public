@@ -45,6 +45,14 @@ class _Documents extends LocalDocumentRepository {
   }
 }
 
+class _HeldHistory extends _Documents {
+  _HeldHistory(super.database);
+  final stamp = Completer<DateTime?>();
+
+  @override
+  Future<DateTime?> invoiceHistoryCheckedAt(String businessId) => stamp.future;
+}
+
 class _Payments extends InvoicePaymentFeed {
   _Payments(BriskersLocalDatabase database) : super(database: database);
   List<Map<String, dynamic>> rows = [];
@@ -147,6 +155,46 @@ void main() {
     payments = _Payments(database);
   });
   tearDown(() => database.close());
+
+  testWidgets('a large saved invoice list opens while its download stamp is pending', (
+    tester,
+  ) async {
+    final held = _HeldHistory(database)
+      ..rows = [
+        for (var i = 1; i <= 300; i++)
+          {
+            'id': 'saved-$i',
+            'kind': 'invoice',
+            'document_number': '$i',
+            'customer_name': 'Saved customer $i',
+            'status': 'issued',
+            'total_amount': 25,
+            '_local_snapshot': true,
+          },
+      ];
+    await tester.pumpWidget(MaterialApp(
+      home: DocumentsScreen(
+        businessId: 'synthetic-shop',
+        kind: 'invoice',
+        roleCode: 'owner',
+        isOwner: true,
+        showAppBar: false,
+        localDocuments: held,
+        paymentFeed: payments,
+      ),
+    ));
+    for (var i = 0; i < 30 && find.text('Total 300').evaluate().isEmpty; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+      await tester.pump();
+    }
+    expect(find.text('Total 300'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('Saved customer 300'), 140,
+      scrollable: find.byType(Scrollable).first);
+    expect(find.text('Saved customer 300'), findsOneWidget);
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    held.stamp.complete(DateTime(2026, 12, 8));
+    await tester.pumpAndSettle();
+  });
 
   testWidgets(
     'first Auto invoice visit paints protected local row before reading '
@@ -401,7 +449,10 @@ void main() {
         ),
       );
       await tester.pumpWidget(screen(0));
-      await tester.pumpAndSettle();
+      for (var i = 0; i < 30 && find.text('E-499').evaluate().isEmpty; i++) {
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+        await tester.pump();
+      }
       expect(find.text('E-499'), findsOneWidget);
       expect(find.text('E-0'), findsNothing);
       expect(find.byType(Card).evaluate().length, lessThan(30));

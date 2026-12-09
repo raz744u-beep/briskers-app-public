@@ -9,6 +9,7 @@ import '../services/local_invoice_closure.dart';
 import 'jobs/owner_local_invoice_delete_action.dart';
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart' hide showDialog, showModalBottomSheet;
 
 import '../core/module_modal_theme.dart';
@@ -115,6 +116,18 @@ Map<String, dynamic> documentListIndexPresentation(Map<String, dynamic> row) {
     result.remove('pending_payment');
   }
   return result;
+}
+
+typedef _SavedDocumentIndex = ({
+  List<Map<String, dynamic>> rows,
+  List<Map<String, dynamic>> sorted,
+});
+
+_SavedDocumentIndex _prepareSavedDocumentIndex(
+  ({List<Map<String, dynamic>> rows, bool estimate}) input,
+) {
+  final rows = input.rows.map(documentListIndexPresentation).toList();
+  return (rows: rows, sorted: orderDocumentListRows(rows, estimate: input.estimate));
 }
 
 class DocumentsScreen extends StatefulWidget {
@@ -563,17 +576,28 @@ class _DocumentsScreenState extends State<DocumentsScreen>
   Future<void> _enrichEstimateDescriptions(
     int epoch, List<Map<String, dynamic>> snapshot,
   ) async {
+    await WidgetsBinding.instance.endOfFrame;
+    if (!mounted || epoch != _descriptionEpoch) return;
     final shown = _selectedStatus == null ? snapshot
-        : snapshot.where((row) => _matchesStatus(row, _selectedStatus!)).toList();
-    if(!_estimate) {
-      final projected=await _projectSavedInvoices(shown.take(75).toList());
-      if(!mounted || epoch!=_descriptionEpoch) return;
-      final byId={for(final row in projected) row['id']:row};
-      setState(() { _rows=[for(final row in _rows ?? <Map<String,dynamic>>[]) byId[row['id']] ?? row]; _orderedSource=null; });
+        : snapshot.where((row) => _matchesStatus(row, _selectedStatus!));
+    final previewRows = shown.take(75).toList();
+    if (!_estimate) {
+      final projected = await _projectSavedInvoices(previewRows);
+      if (!mounted || epoch != _descriptionEpoch ||
+          documentListDataEquals(previewRows, projected)) {
+        return;
+      }
+      final byId = {for (final row in projected) row['id']: row};
+      setState(() {
+        _rows = [
+          for (final row in _rows ?? const <Map<String, dynamic>>[])
+            byId[row['id']] ?? row,
+        ];
+        _orderedSource = null;
+      });
       return;
     }
     final summaries = <String, String>{};
-    final previewRows = shown.take(75).toList();
     final previews = await _localDetailCache.estimatePreviews(widget.businessId,
       previewRows.map((row) => row['id']?.toString() ?? ''))
       .catchError((Object _) => <String, Map<String, dynamic>>{});
@@ -651,6 +675,9 @@ class _DocumentsScreenState extends State<DocumentsScreen>
       firstLocalShown = await _loadLocalRows(
         epoch, businessId, kind, estimate: estimate,
       );
+      if (mounted && epoch == _loadEpoch && firstLocalShown) {
+        await WidgetsBinding.instance.endOfFrame;
+      }
     }
     if (!mounted || epoch != _loadEpoch) return;
     final receipts = _refreshReceiptTotals(
@@ -921,20 +948,26 @@ class _DocumentsScreenState extends State<DocumentsScreen>
     final authoritativeAtStart = _serverRows;
     try {
       final local = await _localDocuments.listByKind(businessId, kind: kind);
-      final checked = estimate ? null
-          : await _localDocuments.invoiceHistoryCheckedAt(businessId);
-      if (!mounted || epoch != _loadEpoch ||
-          !identical(_serverRows, authoritativeAtStart)) {
-        return false;
-      }
-      final rows = local.map(documentListIndexPresentation).toList();
+      bool current() => mounted && epoch == _loadEpoch &&
+          identical(_serverRows, authoritativeAtStart);
+      if (!current()) return false;
+      final input = (rows: local, estimate: estimate);
+      // Large histories need a full, correctly ordered index for search and
+      // totals. Prepare it away from the frame that paints the dock transition.
+      final index = local.length > 250
+          ? await compute(_prepareSavedDocumentIndex, input)
+          : _prepareSavedDocumentIndex(input);
+      if (!current()) return false;
+      final rows = index.rows;
       final sameRows = _serverRows == null &&
           documentListDataEquals(_indexRows, rows);
-      if (!sameRows || _error != null || checked != _invoiceHistoryChecked) {
+      if (!sameRows || _error != null) {
         setState(() {
-          _invoiceHistoryChecked = checked;
           if (!sameRows) {
             _rows = rows;
+            _orderedSource = rows;
+            _orderedEstimate = estimate;
+            _orderedRows = index.sorted;
             _descriptionEpoch++;
           }
           _indexRows = rows;
@@ -942,12 +975,28 @@ class _DocumentsScreenState extends State<DocumentsScreen>
           _error = null;
         });
       }
+      if (!estimate && !_withoutExpenses) {
+        unawaited(_refreshInvoiceHistoryDate(epoch, businessId));
+      }
       if (!sameRows && !_withoutExpenses) {
         unawaited(_enrichEstimateDescriptions(_descriptionEpoch, _rows!));
       }
       return true;
     } catch (_) {
       return false;
+    }
+  }
+
+  Future<void> _refreshInvoiceHistoryDate(int epoch, String businessId) async {
+    await WidgetsBinding.instance.endOfFrame;
+    if (!mounted || epoch != _loadEpoch) return;
+    try {
+      final checked = await _localDocuments.invoiceHistoryCheckedAt(businessId);
+      if (mounted && epoch == _loadEpoch && checked != _invoiceHistoryChecked) {
+        setState(() => _invoiceHistoryChecked = checked);
+      }
+    } catch (_) {
+      // The download stamp is informational and never gates saved invoices.
     }
   }
 

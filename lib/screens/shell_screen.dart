@@ -389,7 +389,6 @@ class _ShellScreenState extends State<ShellScreen> with WidgetsBindingObserver {
       _refreshHomeInvoicesCount();
       setState(() => _homeAttentionRefreshToken++);
     });
-    _refreshHomeInvoicesCount();
     _homeInvoicesCountSubscription = _localDocuments
         .watchOpenInvoiceCount(widget.businessId)
         .listen(_applyHomeInvoicesCount);
@@ -724,7 +723,11 @@ class _ShellScreenState extends State<ShellScreen> with WidgetsBindingObserver {
       if (index == 6) _expensesDockReset++;
       if (index == 0) _homeAttentionRefreshToken++;
     });
-    if (index == 0 || index == 4) _refreshHomeInvoicesCount();
+    if (index == 0) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _index == 0) unawaited(_refreshHomeInvoicesCount());
+      });
+    }
   }
 
   String get _roleLabel => roleLabel(widget.roleCode);

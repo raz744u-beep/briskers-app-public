@@ -84,6 +84,7 @@ class _JobsScreenState extends State<JobsScreen>
   final _nicknameStore = EmployeeNicknameStore();
 
   List<Map<String, dynamic>>? _rows;
+  final _ownerRepairsInFlight = <String>{};
   List<Map<String, dynamic>> _statuses = const [];
   String? _selectedStatus;
   static const _closedJobStatuses = {'completed', 'cancelled', 'closed'};
@@ -399,6 +400,21 @@ class _JobsScreenState extends State<JobsScreen>
     }
   }
 
+  Future<void> _repairSavedOwnerStatuses(String businessId) async {
+    if (!mounted || widget.roleCode != 'owner' ||
+        businessId != widget.businessId || !_ownerRepairsInFlight.add(businessId)) {
+      return;
+    }
+    try {
+      // Committed changes also flow through the normal saved-status listener.
+      await _localJobs.reconcileNov12OwnerCompletion(businessId, isOwner: true);
+    } catch (_) {
+      // A repair can retry on a later visit without blocking saved Jobs.
+    } finally {
+      _ownerRepairsInFlight.remove(businessId);
+    }
+  }
+
   Future<void> _load({bool refreshRemote = true}) async {
     final visibility = _jobVisibility;
     final generation = visibility.beginLoad();
@@ -415,7 +431,6 @@ class _JobsScreenState extends State<JobsScreen>
       // Job rows contain the vehicle and description together. Give their
       // SQLite read priority over counts/statuses/document search, which
       // previously queued several other queries first on the same database.
-      if(widget.roleCode=='owner')await _localJobs.reconcileNov12OwnerCompletion(businessId,isOwner:true);
       final rows = await _localJobs.listJobs(
         businessId,
         status: status,
@@ -477,6 +492,7 @@ class _JobsScreenState extends State<JobsScreen>
       }());
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted || !visibility.isCurrent(generation)) return;
+        if (refreshRemote) unawaited(_repairSavedOwnerStatuses(businessId));
         // Defer metadata until the painted Job cards are visible. SQLite uses
         // a shared executor, so starting heavy counts first can add seconds of
         // head-of-line blocking to vehicle/description first paint.

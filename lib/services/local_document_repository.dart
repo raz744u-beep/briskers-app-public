@@ -728,7 +728,6 @@ class LocalDocumentRepository {
   Stream<int> watchOpenInvoiceCount(String businessId) async* {
     await LocalJobRetirement.ensureSchema(_database);
     await _ensureRecoveryAliasTable();
-    yield await openInvoiceCount(businessId);
     yield* _database.customSelect(
       '''SELECT (SELECT COUNT(*) FROM local_documents
                  WHERE business_id=? AND kind='invoice') AS docs,
