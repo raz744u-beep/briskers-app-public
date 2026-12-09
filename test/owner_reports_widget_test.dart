@@ -668,10 +668,21 @@ void main() {
     await tester.tap(averageProfit);
     await tester.pumpAndSettle();
     expect(find.textContaining('1 of 1 linked jobs included'), findsOneWidget);
+    await tester.tap(find.text('Close'));
+    await tester.pumpAndSettle();
+    await tester.drag(
+      find.byKey(const ValueKey('owner-report-body-0')),
+      const Offset(0, 500),
+    );
+    await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Previous period'));
     await tester.pumpAndSettle();
+    await tester.ensureVisible(jobMargin);
+    await tester.tap(jobMargin);
+    await tester.pumpAndSettle();
     expect(find.textContaining('0 of 0 linked jobs included'), findsOneWidget);
-    await tab(tester, 'Overview');
+    await tester.tap(find.text('Close'));
+    await tester.pumpAndSettle();
     for (final tile in [averageProfit, jobMargin]) {
       expect(find.descendant(of: tile, matching: find.text('Not recorded')),
         findsOneWidget);
@@ -698,10 +709,28 @@ void main() {
     expect(find.text(r'$122.00'), findsOneWidget);
     expect(find.text('Average daily net profit'), findsOneWidget);
     expect(find.text(r'$2.00'), findsOneWidget);
+    for (final label in [
+      'Friday Closeout', 'Job Profitability', 'Year-End Reports',
+      'View Overview', 'Payroll payment reports',
+    ]) {
+      expect(find.text(label), findsNothing);
+    }
+    await tester.tap(find.text('Custom: Oct 1 – Nov 30, 2026'));
+    await tester.pumpAndSettle();
+    expect(find.text('Report period'), findsOneWidget);
+    expect(find.text('Last 3 Months'), findsOneWidget);
+    expect(find.text('Custom Dates'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Previous period'));
+    await tester.pumpAndSettle();
+    expect(find.text('Nov 2026'), findsNothing);
+    expect(find.text(r'$150.00'), findsNothing);
+    expect(find.text('Monthly cash flow'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('financial report explains excluded jobs at phone width', (tester) async {
+  testWidgets('the job profit tile explains excluded jobs at phone width', (tester) async {
     await tester.binding.setSurfaceSize(const Size(360, 820));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     reports.snapshot = OwnerReportData(
@@ -717,7 +746,10 @@ void main() {
       transactions: [], jobs: [{'id': 'historical-job'}], expenses: [], labor: [],
     );
     await open(tester);
-    await tab(tester, 'Financial');
+    final profitTile = find.byKey(const ValueKey('overview-report-tile-4'));
+    await tester.ensureVisible(profitTile);
+    await tester.tap(profitTile);
+    await tester.pumpAndSettle();
     expect(find.textContaining('1 of 2 linked jobs included'), findsOneWidget);
     expect(find.textContaining('1 of the included jobs use estimated labor costs.'), findsOneWidget);
     await tester.ensureVisible(find.text('Review 1 excluded job'));
@@ -745,7 +777,10 @@ void main() {
       transactions: [], jobs: [{'id': 'job'}], expenses: [], labor: [],
     );
     await open(tester);
-    await tab(tester, 'Financial');
+    final profitTile = find.byKey(const ValueKey('overview-report-tile-4'));
+    await tester.ensureVisible(profitTile);
+    await tester.tap(profitTile);
+    await tester.pumpAndSettle();
     final manage = find.text('Estimate my labor');
     await tester.ensureVisible(manage);
     await tester.pumpAndSettle();
@@ -1047,6 +1082,11 @@ void main() {
       });
     }
     await capture('overview');
+    await tester.tap(find.byKey(const ValueKey('profile-tab-Financial')));
+    await tester.pumpAndSettle();
+    await capture('financial');
+    await tester.tap(find.byKey(const ValueKey('profile-tab-Overview')));
+    await tester.pumpAndSettle();
     final chartViewport = find.byWidgetPredicate(
       (widget) => widget is SingleChildScrollView &&
           widget.scrollDirection == Axis.horizontal && widget.reverse,

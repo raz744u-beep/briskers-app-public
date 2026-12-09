@@ -670,7 +670,31 @@ class _OwnerReportsScreenState extends State<OwnerReportsScreen>
 
   Future<void> _metricDetails(OwnerReportMetric metric) async {
     if (metric.isJobProfitability) {
-      _tabs.animateTo(1);
+      final data = _data;
+      if (data == null) return;
+      await showDialog<void>(
+        context: context,
+        builder: (dialogContext) => BriskersDialog(
+          title: 'Job Profitability',
+          icon: _style(metric).icon,
+          content: StatefulBuilder(
+            builder: (context, refresh) => _jobProfitability(
+              _data ?? data,
+              onAction: (action) async {
+                await action();
+                if (context.mounted) refresh(() {});
+              },
+            ),
+          ),
+          actions: [
+            OutlinedButton(
+              style: BriskersDialog.cancelStyle,
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('Close'),
+            ),
+          ],
+        ),
+      );
       return;
     }
     if(metric==OwnerReportMetric.income) {await _periodTransactions(ReportTransactionBasis.payments);return;}
@@ -1398,15 +1422,15 @@ class _OwnerReportsScreenState extends State<OwnerReportsScreen>
     ]));
   }
 
-  Widget _jobProfitability(OwnerReportData data) {
+  Widget _jobProfitability(
+    OwnerReportData data, {
+    required Future<void> Function(Future<void> Function()) onAction,
+  }) {
     final figures = _jobFiguresFor(data);
     return Column(
+      mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const SizedBox(height: 16),
-        const Text('Job Profitability',
-          style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
-        const SizedBox(height: 8),
         Text(
           '${figures.includedJobs} of ${figures.invoicedJobs} linked jobs included. '
           'Profit uses the included jobs only. Margin is before shop overhead and excludes sales tax.',
@@ -1422,20 +1446,20 @@ class _OwnerReportsScreenState extends State<OwnerReportsScreen>
           ),
         TextButton.icon(
           style: TextButton.styleFrom(foregroundColor: BriskersColors.tabGreen),
-          onPressed: () => _findMyLabor(data),
+          onPressed: () => onAction(() => _findMyLabor(data)),
           icon: const Icon(Icons.manage_search),
           label: const Text('Find My Labor'),
         ),
         TextButton.icon(
           style: TextButton.styleFrom(foregroundColor: BriskersColors.tabGreen),
-          onPressed: () => _chooseOwnerLaborInvoice(data),
+          onPressed: () => onAction(() => _chooseOwnerLaborInvoice(data)),
           icon: const Icon(Icons.calculate_outlined),
           label: const Text('Estimate my labor'),
         ),
         if (figures.excludedJobs.isNotEmpty)
           TextButton.icon(
             style: TextButton.styleFrom(foregroundColor: BriskersColors.tabGreen),
-            onPressed: () => _showExcludedProfitJobs(figures),
+            onPressed: () => onAction(() => _showExcludedProfitJobs(figures)),
             icon: const Icon(Icons.receipt_long_outlined),
             label: Text('Review ${figures.excludedJobs.length} excluded '
                 '${figures.excludedJobs.length == 1 ? 'job' : 'jobs'}'),
@@ -1445,16 +1469,12 @@ class _OwnerReportsScreenState extends State<OwnerReportsScreen>
     );
   }
 
-  Widget _otherTab(OwnerReportData data) => _card(Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-    if (_tabs.index == 1)
-      _jobProfitability(data)
-    else ...[
-      const Text('Tax reports', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
-      const SizedBox(height: 8),
-      const Text('Choose Tax Billed in the Overview report selector to see invoice tax totals.'),
-    ],
+  Widget _taxReports() => _card(Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+    const Text('Tax reports', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
+    const SizedBox(height: 8),
+    const Text('Choose Tax Billed in the Overview report selector to see invoice tax totals.'),
     TextButton.icon(
-      style: TextButton.styleFrom(foregroundColor: _tabs.index == 1 ? BriskersColors.tabGreen : BriskersColors.tabGray),
+      style: TextButton.styleFrom(foregroundColor: BriskersColors.tabGray),
       onPressed: () => _open(YearEndReportScreen(
         businessId: widget.businessId, isOwner: widget.isOwner, repository: _repository,
         sharedBottomNavigationBar: widget.sharedBottomNavigationBar,
@@ -1482,15 +1502,17 @@ class _OwnerReportsScreenState extends State<OwnerReportsScreen>
       body: NotificationListener<ScrollNotification>(
         onNotification: _onScroll,
         child: Column(children: [
-        TextButton.icon(
-          onPressed: () => _open(ShopCloseoutScreen(
-            businessId: widget.businessId, isOwner: widget.isOwner,
-            reports: _repository, bottomNavigationBar: widget.sharedBottomNavigationBar,
-          )),
-          icon: const Icon(Icons.fact_check_outlined),
-          label: const Text('Friday Closeout'),
-        ),
-        const SizedBox(height: 12),
+        if (_tabs.index != 1) ...[
+          TextButton.icon(
+            onPressed: () => _open(ShopCloseoutScreen(
+              businessId: widget.businessId, isOwner: widget.isOwner,
+              reports: _repository, bottomNavigationBar: widget.sharedBottomNavigationBar,
+            )),
+            icon: const Icon(Icons.fact_check_outlined),
+            label: const Text('Friday Closeout'),
+          ),
+          const SizedBox(height: 12),
+        ],
         SingleChildScrollView(scrollDirection: Axis.horizontal, child: SizedBox(width: MediaQuery.sizeOf(context).width < 665 ? 665 : MediaQuery.sizeOf(context).width,
           child: BriskersCurvedTabs(controller: _tabs, entries: const [
             (label:'Overview', color:BriskersColors.tabBlue, icon:Icons.bar_chart),
@@ -1524,10 +1546,8 @@ class _OwnerReportsScreenState extends State<OwnerReportsScreen>
             if (_tabs.index == 0) _overview(_data!)
             else if (_tabs.index == 4) _customers(_data!)
             else if (_tabs.index == 5) _items(_data!)
-            else ...[
-              if (_tabs.index == 1) _monthlyFinancials(_data!),
-              _otherTab(_data!),
-            ],
+            else if (_tabs.index == 1) _monthlyFinancials(_data!)
+            else _taxReports(),
             const Text('Calculated from records saved on this device.', textAlign: TextAlign.center,
               style: TextStyle(fontSize: 11, color: BriskersColors.secondaryText)),
           ],
