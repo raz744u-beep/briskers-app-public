@@ -429,7 +429,7 @@ class _OwnerReportsScreenState extends State<OwnerReportsScreen>
       child: InkWell(borderRadius: BorderRadius.circular(18), onTap: onTap, onLongPress: onEdit,
         child: Container(
           padding: compact
-              ? const EdgeInsets.symmetric(horizontal: 10, vertical: 4)
+              ? const EdgeInsets.symmetric(horizontal: 10, vertical: 3)
               : const EdgeInsets.all(10),
           decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(18), border: Border.all(color: const Color(0xFFE1E8F4), width: 2),
@@ -451,7 +451,7 @@ class _OwnerReportsScreenState extends State<OwnerReportsScreen>
               style: const TextStyle(fontSize: 25, height: 1.1, fontWeight: FontWeight.w800, color: Color(0xFF111A31)))),
           ]) : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             Stack(alignment: Alignment.center, children: [
-              if (compact) const SizedBox(height: 48),
+              if (compact) const SizedBox(height: 32),
               CircleAvatar(radius: 14, backgroundColor: color.withValues(alpha: .12),
                 child: Icon(icon, color: color, size: 20)),
               if (onEdit != null) Align(
@@ -460,19 +460,23 @@ class _OwnerReportsScreenState extends State<OwnerReportsScreen>
                   key: ValueKey('edit-${key is ValueKey ? key.value : title}'),
                   tooltip: 'Change report', iconSize: 16, onPressed: onEdit,
                   constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                  style: compact ? IconButton.styleFrom(
+                    minimumSize: const Size(48, 32),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ) : null,
                   padding: EdgeInsets.zero, icon: const Icon(Icons.edit_outlined)),
               ),
             ]),
-            const Spacer(),
+            if (compact) const SizedBox(height: 2) else const Spacer(),
             SizedBox(
               height: MediaQuery.textScalerOf(context).scale(17),
               child: FittedBox(fit: BoxFit.scaleDown,
                 child: Text(title, maxLines: 1, softWrap: false, textAlign: TextAlign.center,
                   style: const TextStyle(fontSize: 14, height: 1.1, fontWeight: FontWeight.w800))),
             ),
-            const SizedBox(height: 4),
+            if (!compact) const SizedBox(height: 4),
             SizedBox(
-              height: MediaQuery.textScalerOf(context).scale(30),
+              height: MediaQuery.textScalerOf(context).scale(compact ? 28 : 30),
               child: FittedBox(fit: BoxFit.scaleDown, child: Text(value, textAlign: TextAlign.center,
                 style: const TextStyle(fontSize: 25, height: 1.1, fontWeight: FontWeight.w800, color: Color(0xFF111A31)))),
             ),
@@ -562,8 +566,8 @@ class _OwnerReportsScreenState extends State<OwnerReportsScreen>
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       GridView.builder(shrinkWrap: true, physics: const NeverScrollableScrollPhysics(), itemCount: _tiles.length + 2,
         gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: 2,
-          mainAxisExtent: 66 + textScale.scale(17) + textScale.scale(30) + textScale.scale(11),
-          crossAxisSpacing: 10, mainAxisSpacing: 10),
+          mainAxisExtent: 44 + textScale.scale(17) + textScale.scale(28) + textScale.scale(11),
+          crossAxisSpacing: 10, mainAxisSpacing: 8),
         itemBuilder: (context, index) {
           if (index >= _tiles.length) {
             final average = index == _tiles.length;

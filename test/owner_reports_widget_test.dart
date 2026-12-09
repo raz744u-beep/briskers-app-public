@@ -374,7 +374,7 @@ void main() {
     for (var i = 0; i < 6; i++) {
       final tile = find.byKey(ValueKey('overview-report-tile-$i'));
       expect(tile, findsOneWidget);
-      expect(tester.getSize(tile).height, lessThan(136));
+      expect(tester.getSize(tile).height, 100);
       expect(find.descendant(
         of: tile,
         matching: find.byWidgetPredicate(
