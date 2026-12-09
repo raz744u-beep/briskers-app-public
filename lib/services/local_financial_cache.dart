@@ -1057,18 +1057,22 @@ class LocalFinancialCache {
   /// list row and detail for the same transaction, then validate edit fields.
   Future<Map<String, dynamic>?> loadTransactionForEdit(
     String businessId,
-    String transactionId,
-  ) async {
+    String transactionId, {
+    Map<String, dynamic>? savedSummary,
+  }) async {
     final detail = await loadTransactionDetail(businessId, transactionId);
     final validated = validatedEditSource(detail, businessId, transactionId);
     if (validated != null && validated['recurring_rule_id'] == null &&
         validated['recurring_engine_owned'] != true) {
       return validated;
     }
-    final rows = await loadTransactions(businessId);
-    final summary = rows.where((row) =>
+    bool matches(Map<String, dynamic> row) =>
         row['id']?.toString() == transactionId &&
-        matchesTransaction(row, businessId, transactionId)).firstOrNull;
+        matchesTransaction(row, businessId, transactionId);
+    // A caller already iterating this shop's saved list can reuse its row.
+    final summary = savedSummary != null && matches(savedSummary)
+        ? savedSummary
+        : (await loadTransactions(businessId)).where(matches).firstOrNull;
     if (summary == null) return validated;
     return validatedEditSource({
       ...summary,

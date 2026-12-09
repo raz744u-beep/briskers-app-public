@@ -295,6 +295,14 @@ void main() {
       ))!;
       expect(saved['amount'], 105.29);
       expect(saved['account_id'], 'checking');
+      final summary = (await cache.loadTransactions('shop'))
+          .singleWhere((row) => row['id'] == 'nov4-original');
+      expect(
+        await cache.loadTransactionForEdit(
+          'shop', 'nov4-original', savedSummary: summary,
+        ),
+        saved,
+      );
       var repo = repository();
       await repo.adoptSavedExpense(saved);
       await repo.editSavedExpense('nov4-original', {'amount_minor': 11000});

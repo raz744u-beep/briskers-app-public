@@ -5,6 +5,7 @@ import '../widgets/recent_records_card.dart';
 import '../widgets/briskers_section_card.dart';
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
@@ -176,7 +177,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     try {
       final rows = await store.load();
       final current = _recentStore;
-      if (mounted && current != null && (current.business, current.user) == scope) {
+      if (mounted && current != null && (current.business, current.user) == scope &&
+          (_recentScope != scope || !listEquals(_recent, rows))) {
         setState(() { _recent = rows; _recentScope = scope; });
       }
     } catch (_) {
@@ -267,7 +269,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       final cache=LocalFinancialCache();
       for(final row in await cache.loadTransactions(business)) {
         if(row['recurring_rule_id']==null || row['recurring_occurrence_date']==null)continue;
-        final detail=await cache.loadTransactionForEdit(business,row['id'].toString());
+        final detail = await cache.loadTransactionForEdit(
+          business, row['id'].toString(), savedSummary: row,
+        );
         if(detail!=null) {
           try { await repository.adoptSavedExpense(detail); } on ArgumentError { continue; }
         }
@@ -345,7 +349,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     _invoiceClosures = VerifiedInvoiceCloseEvents.changes.listen((event) {
       if (!mounted || event.businessId != widget.businessId) return;
       ++_attentionLifecycleEpoch;
-      setState(() => _attention = withoutClosedAttentionInvoices(_attention, {event.invoiceId}));
+      _publishAttention(withoutClosedAttentionInvoices(_attention, {event.invoiceId}));
       unawaited(_loadAttention());
     });
     _loadAttention();
@@ -381,8 +385,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     if (!visible) {
       _dashboardScrolling = false;
       _dashboardReviewTimer?.cancel();
-    } else if (_dashboardReviewPending) {
-      _scheduleDashboardReview();
+    } else {
+      if (_attentionRefreshQueued) unawaited(_loadAttention());
+      if (_dashboardReviewPending) _scheduleDashboardReview();
     }
   }
 
@@ -486,10 +491,24 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
   }
 
-  int _attentionCount(String key) {
-    final counts = _attention['counts'];
+  int _attentionCount(String key) => _snapshotCount(_attention, key);
+
+  static int _snapshotCount(Map<String, dynamic> snapshot, String key) {
+    final counts = snapshot['counts'];
     if (counts is! Map) return 0;
     return int.tryParse(counts[key]?.toString() ?? '') ?? 0;
+  }
+
+  void _publishAttention(Map<String, dynamic> snapshot) {
+    final changed = const [
+      'appointment_requests',
+      'pending_close_invoices',
+      'unassigned_jobs',
+      'unread_messages',
+    ].any((key) => _attentionCount(key) != _snapshotCount(snapshot, key));
+    // Shortcuts read the newest rows when tapped, even if the badge is unchanged.
+    _attention = snapshot;
+    if (changed) setState(() {});
   }
 
   List<Map<String, dynamic>> _attentionItems(String key) {
@@ -502,12 +521,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _loadAttention() async {
-    if (_attentionLoading) {
-      // Coalesce multiple Home, sync and badge notifications rather than
-      // starting overlapping server/local reads or dropping the last change.
+    if (_attentionLoading || !_dashboardVisible || _dashboardScrolling) {
       _attentionRefreshQueued = true;
       return;
     }
+    _attentionRefreshQueued = false;
     _attentionLoading = true;
     final businessId = widget.businessId;
     final roleCode = widget.roleCode;
@@ -544,7 +562,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         // First visit / Force Offline: saved authorized counts are usable.
         // On later Auto visits do not flash a provisional local number before
         // the server confirms whether Pending Close actually changed.
-        setState(() => _attention = localSnapshot);
+        _publishAttention(localSnapshot);
       }
       if (connection.forceOffline) return;
 
@@ -555,7 +573,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         _attentionServerVerified = true;
         final projected = await _localDocuments.projectPendingCloseAttention(businessId, data);
         if (!sameScope() || connection.forceOffline) return;
-        setState(() => _attention = projected);
+        _publishAttention(projected);
       } catch (_) {
         if (!sameScope() || connection.forceOffline) return;
         // Preserve the last verified server snapshot if an Auto refresh fails.
@@ -563,8 +581,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       }
     } finally {
       _attentionLoading = false;
-      if (_attentionRefreshQueued && mounted) {
-        _attentionRefreshQueued = false;
+      if (_attentionRefreshQueued && mounted && _dashboardVisible &&
+          !_dashboardScrolling) {
         unawaited(_loadAttention());
       }
     }
@@ -784,64 +802,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         ),
       ),
     );
-  }
-
-  Future<void> _showAllAttention() async {
-    final categories = <String>[
-      'appointment_requests',
-      'pending_close_invoices',
-      'unassigned_jobs',
-      'unread_messages',
-    ];
-
-    final selected = await showModalBottomSheet<String>(
-      context: context,
-      showDragHandle: true,
-      builder: (sheetContext) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const ListTile(
-              title: Text(
-                'Needs Attention',
-                style: TextStyle(
-                  fontSize: 20,
-                  fontWeight: FontWeight.w800,
-                ),
-              ),
-            ),
-            ...categories.map(
-              (key) => ListTile(
-                leading: Icon(_attentionIcon(key)),
-                title: Text(_attentionTitle(key)),
-                trailing: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      '${_attentionCount(key)}',
-                      style: TextStyle(
-                        fontSize: 17,
-                        fontWeight: FontWeight.w800,
-                        color: _attentionCount(key) > 0
-                            ? const Color(0xFFC62828)
-                            : const Color(0xFF667085),
-                      ),
-                    ),
-                    const SizedBox(width: 4),
-                    const Icon(Icons.chevron_right),
-                  ],
-                ),
-                onTap: () => Navigator.pop(sheetContext, key),
-              ),
-            ),
-            const SizedBox(height: 8),
-          ],
-        ),
-      ),
-    );
-
-    if (!mounted || selected == null) return;
-    await _showAttentionCategory(selected);
   }
 
   String _greeting() {
@@ -1434,6 +1394,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       _dashboardReviewTimer?.cancel();
     } else if (notification is ScrollEndNotification) {
       _dashboardScrolling = false;
+      if (_attentionRefreshQueued) unawaited(_loadAttention());
       if (_dashboardReviewPending) _scheduleDashboardReview();
     }
     return false;
@@ -1614,18 +1575,20 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     if (mounted) _scheduleDashboardReview();
   }
 
-  Widget _ownerDashboard() {
+  List<Widget> _ownerDashboardSections() {
     final friday = _closeoutFriday;
     if (friday != null && _regularFriday != friday) {
-      return ShopCloseoutScreen(
-        key: ValueKey(friday),
-        businessId: widget.businessId,
-        isOwner: true,
-        reports: _closeoutReports,
-        refreshToken: widget.attentionRefreshToken,
-        bottomNavigationBar: widget.estimatesNavigationBar,
-        onBackToDashboard: () => unawaited(_chooseDashboard(regular: true)),
-      );
+      return [
+        ShopCloseoutScreen(
+          key: ValueKey(friday),
+          businessId: widget.businessId,
+          isOwner: true,
+          reports: _closeoutReports,
+          refreshToken: widget.attentionRefreshToken,
+          bottomNavigationBar: widget.estimatesNavigationBar,
+          onBackToDashboard: () => unawaited(_chooseDashboard(regular: true)),
+        ),
+      ];
     }
     final theme = Theme.of(context);
     final rowStyle = theme.textTheme.titleMedium?.copyWith(
@@ -1668,71 +1631,68 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       );
     }
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        BriskersSectionCard(
-          margin: const EdgeInsets.symmetric(horizontal: 16),
-          title: 'Shop Activity',
-          headerGradient: BriskersColors.ownerActivityHeader,
-          headerForeground: BriskersColors.text,
-          surfaceColor: BriskersColors.ownerActivitySurface,
-          headerHeight: 40,
-          titleFontSize: 18,
-          child: Column(children: [
-            dashboardRow(ShopNavigationSection.jobs, 'Active jobs',
-              widget.onJobsTap, count: widget.jobsCount),
-            const Divider(height: 1, indent: 16, endIndent: 16),
-            dashboardRow(ShopNavigationSection.schedule, 'Appointments today',
-              widget.onAppointmentsTap, count: widget.appointmentsCount),
-            const Divider(height: 1, indent: 16, endIndent: 16),
-            dashboardRow(ShopNavigationSection.invoices, 'Open invoices',
-              widget.onInvoicesTap, count: widget.invoicesOpenCount),
-          ]),
-        ),
-        const SizedBox(height: 12),
-        BriskersSectionCard(
-          margin: const EdgeInsets.symmetric(horizontal: 16),
-          title: 'Financial Review',
-          action: TextButton(
-            style: TextButton.styleFrom(
-              foregroundColor: BriskersColors.ownerDashboardLink,
-              textStyle: const TextStyle(fontWeight: FontWeight.w700),
-              minimumSize: const Size(0, 40),
-              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-            ),
-            onPressed: _openFinancialQuickView,
-            child: const Text('Quick View'),
+    return [
+      BriskersSectionCard(
+        margin: const EdgeInsets.symmetric(horizontal: 16),
+        title: 'Shop Activity',
+        headerGradient: BriskersColors.ownerActivityHeader,
+        headerForeground: BriskersColors.text,
+        surfaceColor: BriskersColors.ownerActivitySurface,
+        headerHeight: 40,
+        titleFontSize: 18,
+        child: Column(children: [
+          dashboardRow(ShopNavigationSection.jobs, 'Active jobs',
+            widget.onJobsTap, count: widget.jobsCount),
+          const Divider(height: 1, indent: 16, endIndent: 16),
+          dashboardRow(ShopNavigationSection.schedule, 'Appointments today',
+            widget.onAppointmentsTap, count: widget.appointmentsCount),
+          const Divider(height: 1, indent: 16, endIndent: 16),
+          dashboardRow(ShopNavigationSection.invoices, 'Open invoices',
+            widget.onInvoicesTap, count: widget.invoicesOpenCount),
+        ]),
+      ),
+      const SizedBox(height: 12),
+      BriskersSectionCard(
+        margin: const EdgeInsets.symmetric(horizontal: 16),
+        title: 'Financial Review',
+        action: TextButton(
+          style: TextButton.styleFrom(
+            foregroundColor: BriskersColors.ownerDashboardLink,
+            textStyle: const TextStyle(fontWeight: FontWeight.w700),
+            minimumSize: const Size(0, 40),
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
           ),
-          headerGradient: BriskersColors.ownerFinanceHeader,
-          headerForeground: BriskersColors.text,
-          surfaceColor: BriskersColors.ownerFinanceSurface,
-          headerHeight: 40,
-          titleFontSize: 18,
-          child: Column(children: [
-            dashboardRow(
-              ShopNavigationSection.reports,
-              'Reconcile payments',
-              _openPaymentReconciliation,
-              count: _paymentsToReview,
-              countColor: BriskersColors.notes,
-              subtitle: 'Payments to review',
-              icon: Icons.receipt_long_outlined,
-            ),
-            const Divider(height: 1, indent: 16, endIndent: 16),
-            dashboardRow(
-              ShopNavigationSection.expenses,
-              'Review Missing Expenses',
-              _openMissingExpenseReview,
-              count: _invoicesMissingExpenses,
-              countColor: BriskersColors.expenses,
-              subtitle: 'Invoices missing expenses',
-              icon: Icons.playlist_add_check,
-            ),
-          ]),
+          onPressed: _openFinancialQuickView,
+          child: const Text('Quick View'),
         ),
-      ],
-    );
+        headerGradient: BriskersColors.ownerFinanceHeader,
+        headerForeground: BriskersColors.text,
+        surfaceColor: BriskersColors.ownerFinanceSurface,
+        headerHeight: 40,
+        titleFontSize: 18,
+        child: Column(children: [
+          dashboardRow(
+            ShopNavigationSection.reports,
+            'Reconcile payments',
+            _openPaymentReconciliation,
+            count: _paymentsToReview,
+            countColor: BriskersColors.notes,
+            subtitle: 'Payments to review',
+            icon: Icons.receipt_long_outlined,
+          ),
+          const Divider(height: 1, indent: 16, endIndent: 16),
+          dashboardRow(
+            ShopNavigationSection.expenses,
+            'Review Missing Expenses',
+            _openMissingExpenseReview,
+            count: _invoicesMissingExpenses,
+            countColor: BriskersColors.expenses,
+            subtitle: 'Invoices missing expenses',
+            icon: Icons.playlist_add_check,
+          ),
+        ]),
+      ),
+    ];
   }
 
   @override
@@ -1895,11 +1855,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   _showAttentionCategory('unassigned_jobs'),
               onUnreadMessages: () =>
                   _showAttentionCategory('unread_messages'),
-              onViewAll: _showAllAttention,
             ),
             const SizedBox(height: 8),
             if (owner) ...[
-              _ownerDashboard(),
+              ..._ownerDashboardSections(),
               const SizedBox(height: 12),
               _recentlyViewed(),
               const SizedBox(height: 12),
@@ -2119,7 +2078,6 @@ class _NeedsAttentionPanel extends StatelessWidget {
     required this.onPendingCloseInvoices,
     required this.onUnassignedJobs,
     required this.onUnreadMessages,
-    required this.onViewAll,
   });
 
   final bool ownerLayout;
@@ -2131,7 +2089,6 @@ class _NeedsAttentionPanel extends StatelessWidget {
   final VoidCallback onPendingCloseInvoices;
   final VoidCallback onUnassignedJobs;
   final VoidCallback onUnreadMessages;
-  final VoidCallback onViewAll;
 
   Widget _ownerPanel(BuildContext context) {
     final style = Theme.of(context).textTheme.bodyMedium?.copyWith(
@@ -2178,10 +2135,6 @@ class _NeedsAttentionPanel extends StatelessWidget {
       surfaceColor: BriskersColors.ownerAttentionSurface,
       headerHeight: 40,
       titleFontSize: 18,
-      action: TextButton(
-        onPressed: onViewAll,
-        child: const Text('View All'),
-      ),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
         child: Table(
@@ -2269,22 +2222,15 @@ class _NeedsAttentionPanel extends StatelessWidget {
       ),
       child: Column(
         children: [
-          Row(
-            children: [
-              const Expanded(
-                child: Text(
-                  'Needs Attention',
-                  style: TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
+          const Align(
+            alignment: Alignment.centerLeft,
+            child: Padding(
+              padding: EdgeInsets.symmetric(vertical: 8),
+              child: Text(
+                'Needs Attention',
+                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
               ),
-              TextButton(
-                onPressed: onViewAll,
-                child: const Text('View All'),
-              ),
-            ],
+            ),
           ),
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,

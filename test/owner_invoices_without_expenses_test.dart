@@ -159,6 +159,7 @@ void main() {
         {'id': 'income', 'direction': 'income', 'document_id': 'review'},
       ]);
     });
+    var websiteRequestsOpened = 0;
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
@@ -167,6 +168,8 @@ void main() {
             roleCode: 'owner',
             jobsCount: 4,
             appointmentsCount: 3,
+            websiteAppointmentCount: 1,
+            onWebsiteAppointmentsTap: () => websiteRequestsOpened++,
             estimatesOpenCount: 261,
             invoicesOpenCount: 2,
             estimatesNavigationBar: const SizedBox(height: 64),
@@ -179,6 +182,13 @@ void main() {
         ),
       ),
     );
+    final attention = find.widgetWithText(BriskersSectionCard, 'Needs Attention');
+    expect(attention, findsOneWidget);
+    expect(tester.widget<BriskersSectionCard>(attention).action, isNull);
+    expect(find.text('View All'), findsNothing);
+    await tester.tap(find.text('Requests'));
+    expect(websiteRequestsOpened, 1);
+
     final entry = find.widgetWithText(ListTile, 'Review Missing Expenses');
     await tester.scrollUntilVisible(
       entry,

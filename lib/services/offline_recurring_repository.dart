@@ -70,15 +70,17 @@ class OfflineRecurringRepository {
     });
   }
 
-  Future<List<RecurringRow>> _rows(String kind) async {
+  Future<List<RecurringRow>> _rows(String kind, {String? entityKey}) async {
     final rows = await database.customSelect('''
       SELECT entity_key, payload, revision, state, server_payload
       FROM offline_recurring_v1
       WHERE business_id = ? AND user_id = ? AND kind = ?
+      ${entityKey != null ? 'AND entity_key = ?' : ''}
       ORDER BY entity_key
     ''', variables: [
       Variable<String>(businessId), Variable<String>(userId),
       Variable<String>(kind),
+      if (entityKey != null) Variable<String>(entityKey),
     ]).get();
     return rows.map((row) => <String, dynamic>{
       ...Map<String, dynamic>.from(jsonDecode(row.read<String>('payload')) as Map),
@@ -321,9 +323,11 @@ class OfflineRecurringRepository {
     final due=detail['recurring_occurrence_date']?.toString();
     if(ruleId==null || due==null)throw StateError('Saved recurrence linkage is missing. Download the existing schedule once; do not recreate the expense.');
     final key=occurrenceKey(ruleId,due);
-    final existing=(await _rows('occurrence')).where((r)=>r['_key']==key).toList();
-    if(existing.isNotEmpty) {
-      if(existing.single['id']!=detail['id'])throw StateError('This occurrence already has a different saved identity. Reconcile it before editing.');
+    final existing = (await _rows('occurrence', entityKey: key)).singleOrNull;
+    if (existing != null) {
+      if (existing['id'] != detail['id']) {
+        throw StateError('This occurrence already has a different saved identity. Reconcile it before editing.');
+      }
       return;
     }
     final row=<String,dynamic>{...detail,
