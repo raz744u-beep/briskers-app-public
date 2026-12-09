@@ -472,13 +472,13 @@ class _OwnerReportsScreenState extends State<OwnerReportsScreen>
               height: MediaQuery.textScalerOf(context).scale(17),
               child: FittedBox(fit: BoxFit.scaleDown,
                 child: Text(title, maxLines: 1, softWrap: false, textAlign: TextAlign.center,
-                  style: const TextStyle(fontSize: 14, height: 1.1, fontWeight: FontWeight.w800))),
+                  style: TextStyle(fontSize: compact ? 13 : 14, height: 1.1, fontWeight: FontWeight.w800))),
             ),
             if (!compact) const SizedBox(height: 4),
             SizedBox(
               height: MediaQuery.textScalerOf(context).scale(compact ? 28 : 30),
               child: FittedBox(fit: BoxFit.scaleDown, child: Text(value, textAlign: TextAlign.center,
-                style: const TextStyle(fontSize: 25, height: 1.1, fontWeight: FontWeight.w800, color: Color(0xFF111A31)))),
+                style: TextStyle(fontSize: compact ? 23 : 25, height: 1.1, fontWeight: FontWeight.w800, color: const Color(0xFF111A31)))),
             ),
             if (subtitle != null) FittedBox(
               fit: BoxFit.scaleDown,
