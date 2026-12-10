@@ -1657,7 +1657,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       VoidCallback onTap, {
       required int? count,
       IconData? icon,
-      Color? countColor,
+      bool showReviewStatus = false,
       String? subtitle,
     }) {
       final color = widget.navigationColors[section] ?? section.color;
@@ -1672,8 +1672,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         trailing: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            _DashboardCountPill(count: count, accent: countColor ?? color,
-              textStyle: rowStyle),
+            if (showReviewStatus)
+              _DashboardReviewBadge(count: count)
+            else
+              _DashboardCountPill(count: count, accent: color, textStyle: rowStyle),
             const SizedBox(width: 6),
             SizedBox(
               width: 18,
@@ -1732,7 +1734,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             'Reconcile payments',
             _openPaymentReconciliation,
             count: _paymentsToReview,
-            countColor: BriskersColors.notes,
+            showReviewStatus: true,
             subtitle: 'Payments to review',
             icon: Icons.receipt_long_outlined,
           ),
@@ -1742,7 +1744,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             'Review Missing Expenses',
             _openMissingExpenseReview,
             count: _invoicesMissingExpenses,
-            countColor: BriskersColors.expenses,
+            showReviewStatus: true,
             subtitle: 'Invoices missing expenses',
             icon: Icons.playlist_add_check,
           ),
@@ -2098,17 +2100,15 @@ class _DashboardCountPill extends StatelessWidget {
     required this.count,
     required this.accent,
     required this.textStyle,
-    this.minWidth = 38,
   });
 
   final int? count;
   final Color accent;
   final TextStyle? textStyle;
-  final double minWidth;
 
   @override
   Widget build(BuildContext context) => Container(
-    constraints: BoxConstraints(minWidth: minWidth),
+    constraints: const BoxConstraints(minWidth: 38),
     padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
     decoration: BoxDecoration(
       color: accent.withValues(alpha: 0.18),
@@ -2121,6 +2121,55 @@ class _DashboardCountPill extends StatelessWidget {
       semanticsLabel: count == null ? 'Count unavailable' : null,
     ),
   );
+}
+
+class _DashboardReviewBadge extends StatelessWidget {
+  const _DashboardReviewBadge({required this.count});
+
+  final int? count;
+
+  @override
+  Widget build(BuildContext context) {
+    final clear = count == 0;
+    final background = switch (count) {
+      0 => Color.alphaBlend(
+        BriskersColors.invoices.withValues(alpha: 0.34),
+        BriskersColors.surface,
+      ),
+      null => BriskersColors.divider,
+      _ => BriskersColors.destructive,
+    };
+    return Semantics(
+      label: switch (count) {
+        0 => 'Nothing to review',
+        null => 'Count unavailable',
+        1 => '1 item to review',
+        _ => '$count items to review',
+      },
+      excludeSemantics: true,
+      child: Container(
+        key: const ValueKey('dashboard-review-badge'),
+        width: 28,
+        height: 28,
+        alignment: Alignment.center,
+        padding: const EdgeInsets.all(4),
+        decoration: BoxDecoration(shape: BoxShape.circle, color: background),
+        child: clear
+            ? const Icon(Icons.check, color: BriskersColors.tabGreen, size: 18)
+            : FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  count?.toString() ?? '—',
+                  style: TextStyle(
+                    color: count == null ? BriskersColors.secondaryText : Colors.white,
+                    fontSize: 15,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+      ),
+    );
+  }
 }
 
 class _NeedsAttentionPanel extends StatelessWidget {
@@ -2171,12 +2220,7 @@ class _NeedsAttentionPanel extends StatelessWidget {
                 label, style: style, semanticsLabel: accessibilityLabel,
               )),
               const SizedBox(width: 4),
-              _DashboardCountPill(
-                count: count,
-                accent: accent,
-                textStyle: style?.copyWith(fontWeight: FontWeight.w700),
-                minWidth: 25,
-              ),
+              _DashboardReviewBadge(count: count),
             ],
           ),
         ),

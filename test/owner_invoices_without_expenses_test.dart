@@ -239,6 +239,19 @@ void main() {
     expect(attention, findsOneWidget);
     expect(tester.widget<BriskersSectionCard>(attention).action, isNull);
     expect(find.text('View All'), findsNothing);
+    final reviewBadges = find.byKey(const ValueKey('dashboard-review-badge'));
+    final attentionBadges = find.descendant(of: attention, matching: reviewBadges);
+    expect(attentionBadges, findsNWidgets(4));
+    final clearBadge = find.ancestor(
+      of: find.descendant(of: attention, matching: find.byIcon(Icons.check)).first,
+      matching: attentionBadges,
+    );
+    expect(tester.getSize(clearBadge), const Size.square(28));
+    final clearShape = tester.widget<Container>(clearBadge).decoration as BoxDecoration;
+    expect(clearShape.shape, BoxShape.circle);
+    expect(clearShape.color, Color.alphaBlend(
+      BriskersColors.invoices.withValues(alpha: .34), BriskersColors.surface,
+    ));
     await tester.tap(find.text('Requests'));
     expect(websiteRequestsOpened, 1);
 
@@ -255,7 +268,6 @@ void main() {
     await _waitFor(tester, missingCount);
     for (final (label, count) in [
       ('Active jobs', '4'), ('Appointments today', '3'), ('Open invoices', '2'),
-      ('Review Missing Expenses', '1'),
     ]) {
       final tile = find.widgetWithText(ListTile, label);
       final number = find.descendant(of: tile, matching: find.text(count));
@@ -263,12 +275,15 @@ void main() {
       expect(tester.widget<Text>(number).style, labelStyle);
       expect(tester.getSize(number).height, greaterThan(0));
     }
+    final missingBadge = find.descendant(of: entry, matching: reviewBadges);
+    expect(tester.getSize(missingBadge), const Size.square(28));
+    final dueShape = tester.widget<Container>(missingBadge).decoration as BoxDecoration;
+    expect(dueShape.shape, BoxShape.circle);
+    expect(dueShape.color, BriskersColors.destructive);
+    expect(tester.widget<Text>(missingCount).style?.color, Colors.white);
     final paymentTile = find.widgetWithText(ListTile, 'Reconcile payments');
-    final paymentCount = find.descendant(
-      of: paymentTile, matching: find.textContaining(RegExp(r'^(\d+|—)$')),
-    );
-    expect(tester.widget<Text>(paymentCount).style,
-      tester.widget<Text>(find.text('Reconcile payments')).style);
+    final paymentBadge = find.descendant(of: paymentTile, matching: reviewBadges);
+    expect(tester.getSize(paymentBadge), const Size.square(28));
     final sectionHeadings = [
       ('Owner Dashboard', BriskersColors.blueHeader),
       ('Needs Attention', BriskersColors.ownerAttentionHeader),
