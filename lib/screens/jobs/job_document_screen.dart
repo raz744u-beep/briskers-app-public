@@ -4183,7 +4183,9 @@ class _JobDocumentScreenState extends State<JobDocumentScreen>
                 ),
                 const SizedBox(height: 8),
                 ListTile(
-                  leading: const Icon(Icons.person_outline),
+                  leading: const Icon(
+                    Icons.person_outline, color: BriskersColors.customersPage,
+                  ),
                   title: const Text('Customer'),
                   subtitle: Text(customerName),
                   trailing: const Icon(Icons.chevron_right),
@@ -4208,7 +4210,10 @@ class _JobDocumentScreenState extends State<JobDocumentScreen>
                   },
                 ),
                 ListTile(
-                  leading: const Icon(Icons.directions_car_outlined),
+                  leading: Icon(
+                    Icons.directions_car_outlined,
+                    color: customerId.isEmpty ? null : BriskersColors.vehicles,
+                  ),
                   title: const Text('Vehicle'),
                   subtitle: Text(
                     vehicleName.isEmpty ? 'No vehicle' : vehicleName,
@@ -4231,7 +4236,10 @@ class _JobDocumentScreenState extends State<JobDocumentScreen>
                         },
                 ),
                 ListTile(
-                  leading: const Icon(Icons.speed_outlined),
+                  leading: Icon(
+                    Icons.speed_outlined,
+                    color: vehicleId?.isNotEmpty == true ? BriskersColors.jobs : null,
+                  ),
                   title: Text(explicitMileageOut ? 'Miles Out' : 'Miles'),
                   subtitle: Text(
                     mileageText.isEmpty
@@ -4305,7 +4313,9 @@ class _JobDocumentScreenState extends State<JobDocumentScreen>
                         },
                 ),
                 ListTile(
-                  leading: const Icon(Icons.calendar_month_outlined),
+                  leading: const Icon(
+                    Icons.calendar_month_outlined, color: BriskersColors.appointments,
+                  ),
                   title: const Text('Date'),
                   subtitle: Text(
                     DateFormat('MMM d, yyyy').format(date),
