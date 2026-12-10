@@ -128,12 +128,15 @@ class WebsiteAppointmentAlerts {
     final preferences = await SharedPreferences.getInstance();
     final device = preferences.getString(_key);
     if (device == null) return;
-    await supabase
-        .from(_table)
-        .delete()
-        .eq('device_id', device)
-        .eq('user_id', userId)
-        .timeout(const Duration(seconds: 10));
+    await websiteAppointmentRequest(
+      WebsiteAppointmentRequestType.removeDevice,
+      () => supabase
+          .from(_table)
+          .delete()
+          .eq('device_id', device)
+          .eq('user_id', userId)
+          .timeout(const Duration(seconds: 10)),
+    );
     await preferences.remove(_key);
   }
 
