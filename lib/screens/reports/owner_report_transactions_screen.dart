@@ -786,6 +786,10 @@ class _OwnerReportTransactionsScreenState
     final paid = entry.paid;
     final due = entry.amountDue;
     if (paid == null || due == null) return 'Needs review';
+    if (due == 0 && paid < (entry.gross ?? 0) &&
+        entry.row['_uncollectible_cents'] != null) {
+      return 'Uncollectible';
+    }
     if (due == 0) return 'Paid';
     return paid > 0 ? 'Partly paid' : 'Open';
   }
@@ -803,6 +807,7 @@ class _OwnerReportTransactionsScreenState
     final later = <ReportPeriodEntry>[];
     final unassigned = <ReportPeriodEntry>[];
     final inPeriod = <String, int>{};
+    final matchedCentDifferences = <String, int>{};
     for (final payment in receipts.entries) {
       if (payment.paymentReviewReason != null) continue;
       final invoice = payment.invoice;
@@ -817,12 +822,34 @@ class _OwnerReportTransactionsScreenState
         final id = invoice['id'].toString();
         inPeriod.update(id, (amount) => amount + payment.retained!,
             ifAbsent: () => payment.retained!);
+        final match = payment.confirmedPaymentMatch;
+        if (match != null &&
+            match.invoiceId == id &&
+            payment.retained == match.ledgerCents &&
+            (match.ledgerCents - match.receiptCents).abs() == 1) {
+          final cent = match.ledgerCents - match.receiptCents;
+          matchedCentDifferences.update(id, (amount) => amount + cent,
+              ifAbsent: () => cent);
+        }
       }
     }
     int difference(ReportPeriodEntry entry) =>
         (inPeriod[entry.invoice!['id'].toString()] ?? 0) - (entry.paid ?? 0);
-    final currentDifferences = register.entries
-        .where((entry) => entry.paid != null && difference(entry) != 0).toList();
+    final currentDifferences = <ReportPeriodEntry>[];
+    final matchedDifferences = <ReportPeriodEntry>[];
+    for (final entry in register.entries) {
+      if (entry.paid == null) continue;
+      final delta = difference(entry);
+      if (delta == 0) continue;
+      final id = entry.invoice!['id'].toString();
+      if (entry.fullyPaid &&
+          delta.abs() == 1 &&
+          delta == matchedCentDifferences[id]) {
+        matchedDifferences.add(entry);
+      } else {
+        currentDifferences.add(entry);
+      }
+    }
     int retained(ReportPeriodEntry entry) => entry.retained!;
     int total(List<ReportPeriodEntry> entries, int Function(ReportPeriodEntry) amount) =>
         entries.fold(0, (sum, entry) => sum + amount(entry));
@@ -830,7 +857,8 @@ class _OwnerReportTransactionsScreenState
     final reviewCount = receipts.paymentsNeedingReview.length;
     final unexplained = gap == null ? null : gap - total(earlier, retained)
         - total(later, retained) - total(unassigned, retained)
-        - total(currentDifferences, difference);
+        - total(currentDifferences, difference) - total(matchedDifferences, difference);
+    final detailTextStyle = theme.textTheme.bodyMedium;
     Widget group(String label, List<ReportPeriodEntry> entries,
         int Function(ReportPeriodEntry) amount, {
         Color accent = BriskersColors.reports, Widget? footer,
@@ -855,10 +883,10 @@ class _OwnerReportTransactionsScreenState
       final details = [for (final entry in entries) ListTile(
           title: Text(entry.invoiceNumber.isEmpty ? entry.name
               : '#${entry.invoiceNumber} · ${entry.name}',
-              style: const TextStyle(fontWeight: FontWeight.w600)),
+              style: detailTextStyle?.copyWith(fontWeight: FontWeight.w600)),
           subtitle: entry.date == null ? null : Text(DateFormat.yMMMd().format(entry.date!)),
           dense: true,
-          trailing: Text(_money(amount(entry)), style: TextStyle(
+          trailing: Text(_money(amount(entry)), style: detailTextStyle?.copyWith(
             color: color, fontWeight: FontWeight.w700,
           )),
           onTap: entry.paymentReviewLabel != null || entry.confirmedPaymentMatch != null
@@ -945,6 +973,11 @@ class _OwnerReportTransactionsScreenState
           : ListTile(title: const Text('Unexplained difference'), trailing: Text(_money(unexplained),
             style: TextStyle(color: foreground(BriskersColors.destructive), fontWeight: FontWeight.w800)))),
       const SizedBox(height: 6),
+      if (matchedDifferences.isNotEmpty) ...[
+        group('Matched one-cent differences', matchedDifferences, difference,
+          accent: BriskersColors.tabGreen),
+        const SizedBox(height: 6),
+      ],
       group('Payments on earlier invoices', earlier, retained),
       group('Payments on later invoices', later, retained),
       group('Income without a dated invoice link', unassigned, retained),

@@ -84,6 +84,73 @@ void main() {
     expect(estimateListDescription({'title':'Invoice #6372'},detail:{'lines':[{'name':'Labor','description':'Replace thermostat'}]}),'Replace thermostat');
     expect(estimateListDescription({'title':'Invoice #6372'}),'');
   });
+  testWidgets('owner can mark a closed balance uncollectible without changing payment', (tester) async {
+    tester.view.physicalSize = const Size(360, 780);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final cache = LocalDocumentDetailCache(database: db);
+    final saved = {
+      ...fixture('6191', [164.62]),
+      'status': 'closed', 'legacy_read_only': true, 'total_amount': 3096.05,
+      'paid_amount': 164.62, 'pending_payment': 0,
+      'payments': [
+        {'id': 'check', 'state': 'posted', 'amount': 164.62,
+         'payment_method_name': 'Check', 'payment_date': '2026-10-08'},
+      ],
+    };
+    await cache.save('shop', '6191', saved);
+    await tester.pumpWidget(const MaterialApp(home: JobDocumentScreen(
+      businessId: 'shop', documentId: '6191', isOwner: true,
+      roleCode: 'owner', initialTab: 'payment',
+    )));
+    await tester.pumpAndSettle();
+    final mark = find.text('Mark Uncollectible');
+    final paymentList = find.byWidgetPredicate(
+      (widget) => widget is Scrollable && widget.axisDirection == AxisDirection.down,
+    ).last;
+    await tester.scrollUntilVisible(mark, 80, scrollable: paymentList);
+    await tester.tap(mark);
+    await tester.pumpAndSettle();
+    final confirm = find.widgetWithText(FilledButton, 'Mark Uncollectible');
+    await tester.tap(confirm);
+    await tester.pumpAndSettle();
+    expect(find.text('Uncollectible'), findsOneWidget);
+    expect(find.text(r'$2,931.43'), findsOneWidget);
+    expect(find.text(r'$0.00'), findsWidgets);
+    expect(find.text('Restore to collections'), findsOneWidget);
+    expect((await cache.loadReadOnly('shop', '6191'))!['payments'], saved['payments']);
+  });
+
+  testWidgets('long invoice notes scroll above the fixed actions on a phone', (tester) async {
+    tester.view.physicalSize = const Size(360, 780);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final memo = List.generate(20, (index) => 'Saved service note line ${index + 1}.').join('\n');
+    await LocalDocumentDetailCache(database: db).save('shop', '6410', {
+      ...fixture('6410', [175.60]),
+      'legacy_read_only': false,
+      'memo': memo,
+    });
+    await tester.pumpWidget(const MaterialApp(home: JobDocumentScreen(
+      businessId: 'shop', documentId: '6410', isOwner: true, roleCode: 'owner',
+    )));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Notes'));
+    await tester.pumpAndSettle();
+
+    final notes = find.byKey(const PageStorageKey('document-notes'));
+    final editor = find.descendant(of: notes, matching: find.byType(TextField));
+    final scrollable = find.descendant(of: notes, matching: find.byType(Scrollable)).first;
+    await tester.scrollUntilVisible(editor, 90, scrollable: scrollable);
+    expect(tester.widget<TextField>(editor).controller!.text, memo);
+    expect(tester.getSize(editor).height, greaterThan(320));
+    final footer = find.text(tr('notesPdfHelp'));
+    await tester.scrollUntilVisible(footer, 120, scrollable: scrollable);
+    expect(footer.hitTestable(), findsOneWidget);
+    expect(tester.getBottomLeft(footer).dy, lessThan(tester.getTopLeft(find.text(tr('preview'))).dy));
+  });
+
   testWidgets('invoice actions use compact rows and approved colors on a phone', (
     tester,
   ) async {

@@ -327,7 +327,8 @@ void main(){
     await capture('bugs30-global-completed-tasks');
     // Reuse the Job identity already verified when navigating from Invoice.
     navigator.currentState!.push(MaterialPageRoute<void>(builder:(_)=>
-      JobDetailScreen(businessId:'shop',jobId:jobId,roleCode:'owner')));
+      JobDetailScreen(businessId:'shop',jobId:jobId,roleCode:'owner',
+        bottomNavigationBar: const SizedBox(key: payrollDock, height: 60))));
     final jobPage = find.byType(JobDetailScreen);
     final chip = find.descendant(of:jobPage,matching:find.widgetWithIcon(ActionChip,Icons.receipt_long_outlined));
     await until(chip);
@@ -347,6 +348,11 @@ void main(){
     // Job-specific Tasks intentionally uses the approved compact view.
     // Global Tasks above retains its existing filterable workspace.
     await until(find.byType(JobScopedTasks));
+    final jobTasks = find.byType(JobScopedTasks);
+    final jobTasksDock = find.byKey(payrollDock);
+    expect(jobTasksDock, findsOneWidget);
+    expect(tester.getTopLeft(jobTasksDock).dy,
+      greaterThanOrEqualTo(tester.getBottomLeft(jobTasks).dy));
     expect(tester.widget<JobScopedTasks>(find.byType(JobScopedTasks)).jobId,jobId);
     expect(find.text('Labor Task'),findsOneWidget);
     expect(find.text('General Task'),findsOneWidget);

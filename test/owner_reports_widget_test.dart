@@ -82,6 +82,36 @@ void main() {
   });
 
 
+  testWidgets('Quick View drill-down returns to the same tile overlay', (tester) async {
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final snapshot = OwnerReportsScreen.prepareQuickView(fixture(), [
+      OwnerReportMetric.billedGross, OwnerReportMetric.expenses,
+      OwnerReportMetric.net, OwnerReportMetric.projected,
+    ], ReportPeriod(DateTime(2026, 11), DateTime(2026, 11, 30)));
+    await tester.pumpWidget(MaterialApp(home: Builder(builder: (context) =>
+      Scaffold(body: TextButton(onPressed: () => OwnerReportsScreen.showQuickView(
+        context, snapshot: Future.value(snapshot), cached: snapshot,
+      ), child: const Text('Open'))),
+    )));
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Projected Net Income'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Current open jobs'), findsWidgets);
+    await tester.tap(find.text('Close'));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Close Quick View'), findsOneWidget);
+    await tester.tap(find.text('Invoiced Total'));
+    await tester.pumpAndSettle();
+    expect(find.text('Sales Register'), findsOneWidget);
+    Navigator.of(tester.element(find.byType(OwnerReportTransactionsScreen))).pop();
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Close Quick View'), findsOneWidget);
+  });
+
   TestWidgetsFlutterBinding.ensureInitialized();
   late BriskersLocalDatabase db;
   late SavedReports reports;
@@ -192,6 +222,60 @@ void main() {
     expect(find.text('Historical payment'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+  testWidgets('reconciliation separates an already matched cent and keeps genuine differences', (tester) async {
+    tester.view.physicalSize = const Size(360, 850);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final data = OwnerReportData(business: 'shop', invoices: [
+      {'id': 'closed', 'kind': 'invoice', 'document_number': '6357',
+       'customer_name': 'Matched customer', 'status': 'closed',
+       'document_date': '2026-10-28', 'total_amount': 1637.63, 'paid_amount': 1637.63},
+      {'id': 'open', 'kind': 'invoice', 'document_number': '6400',
+       'customer_name': 'Unmatched customer', 'status': 'issued',
+       'document_date': '2026-11-01', 'total_amount': 100, 'paid_amount': 95},
+    ], transactions: [
+      {'id': 'historic', 'direction': 'income', 'document_id': 'closed',
+       'amount': 1637.62, 'transaction_date': '2026-11-03',
+       '_report_confirmed_payment_match': (
+          invoiceId: 'closed', receiptId: 'cash', transactionId: 'historic',
+          date: '2026-11-03', receiptCents: 163763, ledgerCents: 163762,
+       )},
+      {'id': 'other', 'direction': 'income', 'document_id': 'open',
+       'amount': 94.99, 'transaction_date': '2026-11-03'},
+    ], jobs: [], expenses: [], labor: []);
+    await tester.pumpWidget(MaterialApp(home: OwnerReportTransactionsScreen(
+      businessId: 'shop', isOwner: true, data: data,
+      period: ReportPeriod(DateTime(2026, 10), DateTime(2026, 12)),
+      initialBasis: ReportTransactionBasis.payments, showReconciliation: true,
+    )));
+    await tester.pumpAndSettle();
+
+    expect(find.text(r'$1,732.61'), findsOneWidget);
+    expect(find.text(r'$1,732.63'), findsOneWidget);
+    expect(find.text(r'-$0.02'), findsOneWidget);
+    expect(find.text('Unexplained difference'), findsNothing);
+    final current = find.text('Differences on invoices in this period');
+    await tester.ensureVisible(current);
+    await tester.tap(current);
+    await tester.pumpAndSettle();
+    final label = find.text('#6400 · Unmatched customer');
+    expect(label, findsOneWidget);
+    expect(find.text('#6357 · Matched customer'), findsNothing);
+    final tile = tester.widget<ListTile>(
+      find.ancestor(of: label, matching: find.byType(ListTile)).first,
+    );
+    expect((tile.trailing as Text).style!.fontSize,
+      (tile.title as Text).style!.fontSize);
+
+    final matched = find.text('Matched one-cent differences');
+    await tester.ensureVisible(matched);
+    await tester.tap(matched);
+    await tester.pumpAndSettle();
+    expect(find.text('#6357 · Matched customer'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('report tabs use the employee palette and matching stripe', (tester) async {
     tester.view.physicalSize = const Size(375, 900);
     tester.view.devicePixelRatio = 1;

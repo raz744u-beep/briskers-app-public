@@ -23,6 +23,14 @@ import 'secure_employee_details_cache.dart';
 import 'local_owner_authorization.dart';
 import 'local_payroll_task_identity.dart';
 
+typedef DashboardTaskCounts = ({
+  int serviceOpen,
+  int serviceInProgress,
+  int generalOpen,
+  int generalInProgress,
+  int overdue,
+});
+
 typedef VerifiedPayrollWeek = ({int minutes, int netCents});
 
 /// Business-scoped local payroll ledger. Payment recording never sends money
@@ -1966,9 +1974,22 @@ class LocalPayrollRepository {
   static bool serviceTaskSourceMissing(Iterable<Map<String, dynamic>> allocations) =>
       allocations.every((row) => row['source_active'] == 0 && row['state'] == 'Open');
 
-  Stream<int> watchActiveTaskCount() {
+  static DateTime? dashboardTaskDueDate(Map<String, dynamic> row, {required bool general}) {
+    if (!general) return LocalTaskSchedule.parse(row['work_end_date']);
+    final due = row['due_at'];
+    return due is int
+        ? LocalJobWorkDate.today(now: DateTime.fromMillisecondsSinceEpoch(due))
+        : null;
+  }
+
+  Stream<int> watchActiveTaskCount() => watchDashboardTaskCounts().map(
+    (count) => count.serviceOpen + count.serviceInProgress +
+        count.generalOpen + count.generalInProgress,
+  ).distinct();
+
+  Stream<DashboardTaskCounts> watchDashboardTaskCounts() {
     _authorize();
-    return Stream<int>.multi((controller) {
+    return Stream<DashboardTaskCounts>.multi((controller) {
       var refreshing = false;
       var needsRefresh = false;
       var cancelled = false;
@@ -1980,7 +2001,7 @@ class LocalPayrollRepository {
         while (needsRefresh && !cancelled) {
           needsRefresh = false;
           try {
-            final count = await _activeTaskCount();
+            final count = await _dashboardTaskCounts();
             if (!cancelled && !needsRefresh) controller.add(count);
           } catch (error, stack) {
             if (!cancelled) controller.addError(error, stack);
@@ -1994,15 +2015,24 @@ class LocalPayrollRepository {
         onError: controller.addError,
         onDone: controller.close,
       );
+      var day = LocalJobWorkDate.today();
+      final clock = Timer.periodic(const Duration(minutes: 1), (_) {
+        final current = LocalJobWorkDate.today();
+        if (day != current) {
+          day = current;
+          unawaited(refresh());
+        }
+      });
       controller.onCancel = () {
         cancelled = true;
+        clock.cancel();
         return subscription.cancel();
       };
       unawaited(refresh());
     }).distinct();
   }
 
-  Future<int> _activeTaskCount() async {
+  Future<DashboardTaskCounts> _dashboardTaskCounts() async {
     final tables = (await _read("SELECT name FROM sqlite_master WHERE type='table'"))
         .map((row) => row['name']).toSet();
     final serviceReady = tables.containsAll({
@@ -2013,6 +2043,7 @@ class LocalPayrollRepository {
       'regular_payroll_task_sources',
       'regular_payroll_audit',
       'local_mechanic_work_credits_v1',
+      'regular_task_schedule_v1',
     });
     final aliases = serviceReady
         ? await LocalPayrollTaskIdentity(db).aliases(business, refreshDocumentAliases: false)
@@ -2029,8 +2060,10 @@ class LocalPayrollRepository {
     final unassigned = tables.containsAll({
       'regular_payroll_tasks',
       'regular_payroll_task_sources',
+      'regular_task_schedule_v1',
     }) ? await _read(
-      "SELECT t.id,s.source_kind,d.document_date FROM regular_payroll_tasks t "
+      "SELECT t.id,s.source_kind,d.document_date,sch.end_date AS work_end_date FROM regular_payroll_tasks t "
+      "LEFT JOIN regular_task_schedule_v1 sch ON sch.business_id=t.business_id AND sch.task_id=t.id "
       "LEFT JOIN regular_payroll_task_sources s ON s.business_id=t.business_id AND s.task_id=t.id "
       "LEFT JOIN local_documents d ON d.business_id=t.business_id AND d.id=s.invoice_id "
       "WHERE t.business_id=? AND COALESCE(s.active,1)!=0 "
@@ -2039,7 +2072,7 @@ class LocalPayrollRepository {
     ) : const <Map<String, dynamic>>[];
     final generalTasks = tables.contains('regular_payroll_shop_tasks')
         ? await _read(
-            "SELECT id FROM regular_payroll_shop_tasks WHERE business_id=? AND status!='done'",
+            "SELECT id,status,due_at FROM regular_payroll_shop_tasks WHERE business_id=? AND status!='done'",
             [business],
           )
         : const <Map<String, dynamic>>[];
@@ -2047,15 +2080,34 @@ class LocalPayrollRepository {
         ? const <int>{}
         : await HistoricalGeneralTasks(db).completed(business, readOnly: true);
     _authorize();
-    return serviceTasks.values
-            .where((rows) => rows.first['archived_labor'] != 1 &&
-                !serviceTaskSourceMissing(rows) && serviceTaskStatus(rows) != 'done')
-            .length +
-        unassigned.where((row) => !serviceTasks.containsKey(row['id']) &&
-            !aliases.containsKey(row['id']) &&
-            (row['source_kind'] != 'invoice' ||
-                LocalInvoiceTaskStore.currentPayrollDate(row['document_date']))).length +
-        generalTasks.where((row) => !historical.contains(row['id'])).length;
+    final openService = <Map<String, dynamic>>[
+      ...unassigned.where((row) => !serviceTasks.containsKey(row['id']) &&
+          !aliases.containsKey(row['id']) &&
+          (row['source_kind'] != 'invoice' ||
+              LocalInvoiceTaskStore.currentPayrollDate(row['document_date']))),
+    ];
+    final startedService = <Map<String, dynamic>>[];
+    for (final rows in serviceTasks.values) {
+      if (rows.first['archived_labor'] == 1 || serviceTaskSourceMissing(rows)) continue;
+      switch (serviceTaskStatus(rows)) {
+        case 'planned': openService.add(rows.first);
+        case 'in_progress': startedService.add(rows.first);
+      }
+    }
+    final activeGeneral = generalTasks.where((row) => !historical.contains(row['id'])).toList();
+    final generalInProgress = activeGeneral.where((row) => row['status'] == 'in_progress').length;
+    final today = LocalJobWorkDate.today();
+    bool overdue(Map<String, dynamic> row, {required bool general}) =>
+        dashboardTaskDueDate(row, general: general)?.isBefore(today) ?? false;
+    return (
+      serviceOpen: openService.length,
+      serviceInProgress: startedService.length,
+      generalOpen: activeGeneral.length - generalInProgress,
+      generalInProgress: generalInProgress,
+      overdue: openService.where((row) => overdue(row, general: false)).length +
+          startedService.where((row) => overdue(row, general: false)).length +
+          activeGeneral.where((row) => overdue(row, general: true)).length,
+    );
   }
 
   Future<List<Map<String, dynamic>>> _savedWork({
@@ -2111,7 +2163,7 @@ class LocalPayrollRepository {
       "LEFT JOIN regular_payroll_estimates est ON est.business_id=p.business_id "
       "AND est.task_id=p.task_id AND est.employee_id=p.employee_id ";
     final rows = await _read(
-      'SELECT ${statusOnly ? 'p.id,p.task_id,p.state,$archivedLabor,$sourceActive ' : workColumns}'
+      'SELECT ${statusOnly ? 'p.id,p.task_id,p.state,sch.end_date AS work_end_date,$archivedLabor,$sourceActive ' : workColumns}'
       "FROM regular_payroll_portions p "
       "JOIN regular_payroll_tasks t ON t.business_id=p.business_id AND t.id=p.task_id "
       "JOIN local_mechanic_work_credits_v1 c ON c.business_id=p.business_id AND c.allocation_id=p.id "
@@ -2119,7 +2171,7 @@ class LocalPayrollRepository {
       "LEFT JOIN regular_payroll_assignment_meta m ON m.business_id=p.business_id AND m.task_id=p.task_id AND m.employee_id=p.employee_id "
       "LEFT JOIN regular_payroll_task_sources s ON s.business_id=p.business_id AND s.task_id=p.task_id "
       "LEFT JOIN local_documents d ON d.business_id=s.business_id AND d.id=s.invoice_id "
-      "${statusOnly ? '' : detailJoins}"
+      "${statusOnly ? 'LEFT JOIN regular_task_schedule_v1 sch ON sch.business_id=t.business_id AND sch.task_id=t.id ' : detailJoins}"
       "WHERE (COALESCE(m.active,1)=1 OR c.actual_minutes>0 OR c.paid_operation_id IS NOT NULL) AND p.business_id=?  "
       "${job == null ? '' : 'AND t.job_id=? '}"
       "${employee==null?'':'AND (p.employee_id=? OR p.id IN (SELECT value FROM json_each(?))) '}ORDER BY p.id",

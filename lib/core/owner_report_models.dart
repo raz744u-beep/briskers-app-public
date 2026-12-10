@@ -733,9 +733,12 @@ class OwnerReportData {
         invoiceIssues.putIfAbsent(id, () => {}).add(message);
       }
     }
-    final sales = docs.isEmpty ? null : _sum(docs.map(salesOf));
+    final sales = docs.isEmpty ? null : _sum(docs.map(
+      (doc) => projected && doc['_uncollectible_cents'] != null ? 0 : salesOf(doc),
+    ));
     if (sales == null) issues.add('Sales or tax details are not recorded.');
     for (final doc in docs) {
+      if (projected && doc['_uncollectible_cents'] != null) continue;
       if (salesOf(doc) == null) {
         flagInvoice(doc['id'], 'Invoice total or tax details are missing.');
       }

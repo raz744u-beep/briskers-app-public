@@ -148,8 +148,8 @@ class _ShellScreenState extends State<ShellScreen> with WidgetsBindingObserver {
       LocalAppointmentRepository();
   final LocalCustomerRepository _localCustomers = LocalCustomerRepository();
   final LocalDocumentRepository _localDocuments = LocalDocumentRepository();
-  final _activeTasksCount = ValueNotifier<int>(0);
-  StreamSubscription<int>? _tasksCountSubscription;
+  final _dashboardTasks = ValueNotifier<DashboardTaskCounts?>(null);
+  StreamSubscription<DashboardTaskCounts>? _tasksCountSubscription;
   int _homeJobsCount = 0;
   int _homeAppointmentsCount = 0;
   int _homeCustomersNewCount = 0;
@@ -580,7 +580,7 @@ class _ShellScreenState extends State<ShellScreen> with WidgetsBindingObserver {
         oldWidget.roleCode != widget.roleCode) {
       _tasksCountSubscription?.cancel();
       _tasksCountSubscription = null;
-      _activeTasksCount.value = 0;
+      _dashboardTasks.value = null;
       _watchTasksCount();
     }
   }
@@ -591,9 +591,9 @@ class _ShellScreenState extends State<ShellScreen> with WidgetsBindingObserver {
       localDatabase,
       business: widget.businessId,
       owner: true,
-    ).watchActiveTaskCount().listen(
+    ).watchDashboardTaskCounts().listen(
       (count) {
-        if (mounted) _activeTasksCount.value = count;
+        if (mounted) _dashboardTasks.value = count;
       },
       onError: (Object error) {
         // Keep the last saved count while local storage is temporarily busy.
@@ -606,7 +606,7 @@ class _ShellScreenState extends State<ShellScreen> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     ShopNavigationPreferences.changes.removeListener(_navigationChanged);
     _tasksCountSubscription?.cancel();
-    _activeTasksCount.dispose();
+    _dashboardTasks.dispose();
     _navigationColors.dispose();
     _retirementRetry?.cancel();
     _websiteRequestTimer?.cancel();
@@ -777,9 +777,11 @@ class _ShellScreenState extends State<ShellScreen> with WidgetsBindingObserver {
       ),
     );
     if (!sections.contains(ShopNavigationSection.tasks)) return dock(0);
-    return ValueListenableBuilder<int>(
-      valueListenable: _activeTasksCount,
-      builder: (_, count, _) => dock(count),
+    return ValueListenableBuilder<DashboardTaskCounts?>(
+      valueListenable: _dashboardTasks,
+      builder: (_, count, _) => dock(count == null ? 0
+          : count.serviceOpen + count.serviceInProgress +
+              count.generalOpen + count.generalInProgress),
     );
   }
 
@@ -845,6 +847,7 @@ class _ShellScreenState extends State<ShellScreen> with WidgetsBindingObserver {
           onJobsTap: () => _goTo(2),
           onInvoicesTap: () => _goTo(4),
           onMoreTap: () => _goTo(7),
+          dashboardTasks: OwnerPayrollScreen.enabled ? _dashboardTasks : null,
           onOpenOwnerSection: (section) => _selectDockSection(section, nested: false),
           estimatesNavigationBar: _shellNavigationBar(nested: true),
           navigationColors: _navigationColors.value,

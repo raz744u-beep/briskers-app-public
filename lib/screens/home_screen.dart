@@ -22,6 +22,7 @@ import '../core/owner_report_models.dart';
 import '../services/friday_closeout_preferences.dart';
 import '../services/local_job_repository.dart';
 import '../services/local_owner_reports.dart';
+import '../services/local_payroll_repository.dart';
 import '../services/owner_report_preferences.dart';
 import '../services/local_document_repository.dart';
 import '../services/local_document_detail_cache.dart';
@@ -72,6 +73,7 @@ class HomeScreen extends StatefulWidget {
     this.estimatesNavigationBar,
     this.onOpenOwnerSection,
     this.dashboardReports,
+    this.dashboardTasks,
     this.navigationColors = const {},
   });
 
@@ -94,6 +96,7 @@ class HomeScreen extends StatefulWidget {
   final Widget? estimatesNavigationBar;
   final ValueChanged<ShopNavigationSection>? onOpenOwnerSection;
   final LocalOwnerReports? dashboardReports;
+  final ValueListenable<DashboardTaskCounts?>? dashboardTasks;
   final Map<ShopNavigationSection, Color> navigationColors;
 
   @override
@@ -231,6 +234,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       await Navigator.push<void>(context, MaterialPageRoute(
         builder: (_) => JobDetailScreen(
           businessId: widget.businessId, jobId: record.id, roleCode: widget.roleCode,
+          bottomNavigationBar: widget.estimatesNavigationBar,
         ),
       ));
     } else {
@@ -1210,8 +1214,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         context,
         MaterialPageRoute(
           builder: (_) => JobDocumentScreen(
-          roleCode: widget.roleCode,
-          businessId: widget.businessId,
+            sharedBottomNavigationBar: widget.estimatesNavigationBar,
+            roleCode: widget.roleCode,
+            businessId: widget.businessId,
             documentId: invoiceId,
             isOwner: widget.roleCode == 'owner',
             canManageExpenses: _canManage,
@@ -1546,6 +1551,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       context,
       snapshot: refresh,
       cached: _quickViewCached,
+      sharedBottomNavigationBar: widget.estimatesNavigationBar,
     );
     if (mounted && widget.businessId == business && _quickViewCached == null &&
         _dashboardReviewWork == null) {
@@ -1605,6 +1611,64 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       }),
     ));
     if (mounted) _scheduleDashboardReview();
+  }
+
+  void _openDashboardTasks({bool general = false, String status = 'Active', bool overdue = false}) {
+    if (widget.roleCode != 'owner' || !OwnerPayrollScreen.enabled) return;
+    Navigator.of(context).push<void>(MaterialPageRoute(
+      builder: (_) => OwnerPayrollScreen(
+        businessId: widget.businessId,
+        globalTasks: true,
+        initialGeneralTasks: general,
+        initialTaskStatus: status,
+        overdueTasks: overdue,
+        sharedBottomNavigationBar: widget.estimatesNavigationBar,
+      ),
+    ));
+  }
+
+  Widget _dashboardTaskRow({required bool general, required int? open, required int? started}) {
+    final color = widget.navigationColors[ShopNavigationSection.tasks] ??
+        ShopNavigationSection.tasks.color;
+    Widget pill(String label, String filter, int? count, Color ink, Color background) =>
+        TextButton(
+          style: TextButton.styleFrom(
+            foregroundColor: ink,
+            backgroundColor: background,
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            minimumSize: const Size(0, 30),
+            textStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+          ),
+          onPressed: () => _openDashboardTasks(general: general, status: filter),
+          child: Text('${count ?? '—'} $label'),
+        );
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 3),
+      child: Wrap(
+        spacing: 8,
+        runSpacing: 0,
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Row(mainAxisSize: MainAxisSize.min, children: [
+            CircleAvatar(
+              radius: 18,
+              backgroundColor: color.withValues(alpha: .12),
+              foregroundColor: color,
+              child: Icon(general ? Icons.checklist : Icons.assignment_outlined, size: 20),
+            ),
+            const SizedBox(width: 8),
+            Text(general ? 'General Tasks' : 'Service Tasks',
+              style: const TextStyle(fontWeight: FontWeight.w700)),
+          ]),
+          Row(mainAxisSize: MainAxisSize.min, children: [
+            pill('Open', 'Not Started', open, const Color(0xFF654300), const Color(0xFFF7E5B9)),
+            const SizedBox(width: 4),
+            pill('In Progress', 'In Progress', started, const Color(0xFF164E83), const Color(0xFFD8E8FB)),
+          ]),
+        ],
+      ),
+    );
   }
 
   List<Widget> _ownerDashboardSections() {
@@ -1683,6 +1747,18 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           const Divider(height: 1, indent: 16, endIndent: 16),
           dashboardRow(ShopNavigationSection.invoices, 'Open invoices',
             widget.onInvoicesTap, count: widget.invoicesOpenCount),
+          if (widget.dashboardTasks case final tasks?)
+            ValueListenableBuilder<DashboardTaskCounts?>(
+              valueListenable: tasks,
+              builder: (_, counts, _) => Column(children: [
+                const Divider(height: 1, indent: 16, endIndent: 16),
+                _dashboardTaskRow(general: false,
+                  open: counts?.serviceOpen, started: counts?.serviceInProgress),
+                const Divider(height: 1, indent: 16, endIndent: 16),
+                _dashboardTaskRow(general: true,
+                  open: counts?.generalOpen, started: counts?.generalInProgress),
+              ]),
+            ),
         ]),
       ),
       const SizedBox(height: 12),
@@ -1872,6 +1948,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             ],
             _NeedsAttentionPanel(
               ownerLayout: owner,
+              taskCounts: widget.dashboardTasks,
+              onOverdueTasks: () => _openDashboardTasks(overdue: true),
               appointmentRequests:
                   _attentionCount('appointment_requests') + widget.websiteAppointmentCount,
               pendingCloseInvoices:
@@ -2151,6 +2229,8 @@ class _DashboardReviewBadge extends StatelessWidget {
 class _NeedsAttentionPanel extends StatelessWidget {
   const _NeedsAttentionPanel({
     required this.ownerLayout,
+    required this.taskCounts,
+    required this.onOverdueTasks,
     required this.appointmentRequests,
     required this.pendingCloseInvoices,
     required this.unassignedJobs,
@@ -2162,6 +2242,8 @@ class _NeedsAttentionPanel extends StatelessWidget {
   });
 
   final bool ownerLayout;
+  final ValueListenable<DashboardTaskCounts?>? taskCounts;
+  final VoidCallback onOverdueTasks;
   final int appointmentRequests;
   final int pendingCloseInvoices;
   final int unassignedJobs;
@@ -2213,7 +2295,8 @@ class _NeedsAttentionPanel extends StatelessWidget {
       titleFontSize: 18,
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-        child: Table(
+        child: Column(children: [
+        Table(
           defaultVerticalAlignment: TableCellVerticalAlignment.middle,
           border: const TableBorder(
             horizontalInside: BorderSide(color: BriskersColors.divider),
@@ -2235,6 +2318,19 @@ class _NeedsAttentionPanel extends StatelessWidget {
             ]),
           ],
         ),
+        if (taskCounts case final counts?)
+          ValueListenableBuilder<DashboardTaskCounts?>(
+            valueListenable: counts,
+            builder: (_, value, _) {
+              final overdue = value?.overdue ?? 0;
+              return overdue == 0 ? const SizedBox.shrink() : Column(children: [
+                const Divider(height: 1),
+                shortcut(Icons.schedule_outlined, BriskersColors.destructive,
+                  'Overdue tasks', overdue, onOverdueTasks),
+              ]);
+            },
+          ),
+        ]),
       ),
     );
   }

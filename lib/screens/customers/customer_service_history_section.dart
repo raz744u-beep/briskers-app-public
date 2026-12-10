@@ -37,6 +37,7 @@ class CustomerServiceHistorySection extends StatefulWidget {
     this.roleCode = 'viewer',
     this.initiallyExpanded = false,
     this.initialVehicleId,
+    this.sharedBottomNavigationBar,
   });
 
   final String businessId;
@@ -45,6 +46,7 @@ class CustomerServiceHistorySection extends StatefulWidget {
   final String roleCode;
   final bool initiallyExpanded;
   final String? initialVehicleId;
+  final Widget? sharedBottomNavigationBar;
 
   @override
   State<CustomerServiceHistorySection> createState() =>
@@ -579,6 +581,7 @@ class _CustomerServiceHistorySectionState
           businessId: widget.businessId,
           jobId: job['id'].toString(),
           roleCode: _roleCode,
+          bottomNavigationBar: widget.sharedBottomNavigationBar,
         ),
       ),
     );
@@ -597,6 +600,7 @@ class _CustomerServiceHistorySectionState
           documentId: id,
           isOwner: _roleCode == 'owner',
           canManageExpenses: _canSeeFinancial,
+          sharedBottomNavigationBar: widget.sharedBottomNavigationBar,
         ),
       ),
     );

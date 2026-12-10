@@ -15,11 +15,12 @@ import 'payroll_ui_scope.dart';
 
 /// The same task identity is used by the invoice, Job and employee screens.
 class JobTasksAccess extends StatefulWidget {
-  const JobTasksAccess({super.key,required this.business,required this.job,this.invoice,this.line,this.database,this.onChanged,this.onHours,this.revision=0,this.selectorOnly=false,this.initialJob,this.defaultMechanicMinutes});
+  const JobTasksAccess({super.key,required this.business,required this.job,this.invoice,this.line,this.database,this.onChanged,this.onHours,this.revision=0,this.selectorOnly=false,this.initialJob,this.defaultMechanicMinutes,this.sharedBottomNavigationBar});
   final Map<String,dynamic>? initialJob;
   final String business,job;
   final int revision;
   final int? defaultMechanicMinutes;
+  final Widget? sharedBottomNavigationBar;
   /// Render just the same job-level Main Mechanic selector on Invoice Details.
   final bool selectorOnly;
   final String? invoice,line;
@@ -290,6 +291,7 @@ class _JobTasksAccessState extends State<JobTasksAccess> {
     await Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>OwnerPayrollScreen(
       businessId:widget.business,jobId:widget.job,invoiceId:widget.invoice,focusLineId:widget.line,
       defaultMechanicMinutes: widget.defaultMechanicMinutes,
+      sharedBottomNavigationBar: widget.sharedBottomNavigationBar,
       database:db,unlockOwner:PayrollUiScope.of(context)?.unlock,ownerConnection:PayrollUiScope.of(context)?.connection)));
     if(mounted){await (widget.line==null?load():loadLine());widget.onChanged?.call();}
   }

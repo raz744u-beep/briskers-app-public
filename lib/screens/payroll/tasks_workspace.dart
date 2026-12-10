@@ -21,6 +21,7 @@ class TasksWorkspace extends StatefulWidget {
     required this.onOpenJob,
     required this.onEmployeeTap,
     this.initialGeneral = false,
+    this.initialStatus = 'Active',
     this.scopedJob,
     this.onAddService,
     this.onAddRecheck,
@@ -53,6 +54,7 @@ class TasksWorkspace extends StatefulWidget {
   final ValueChanged<String>? onOpenInvoice;
   final ValueChanged<String> onEmployeeTap;
   final bool initialGeneral;
+  final String initialStatus;
   final String? scopedJob;
 
   @override
@@ -83,6 +85,7 @@ class _TasksWorkspaceState extends State<TasksWorkspace> {
   void initState() {
     super.initState();
     _general = widget.initialGeneral;
+    _currentFilters.status = widget.initialStatus;
     _serviceFilters.search.addListener(_onSearch);
     _generalFilters.search.addListener(_onSearch);
   }

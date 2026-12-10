@@ -328,8 +328,11 @@ class OwnerReportPeriod {
     }
     final saved = reportCents(doc['paid_amount']);
     if (saved != null && saved >= 0 && doc['_balance_known'] != false) {
-      if (doc['status'] == 'closed' && saved < gross) { return (due: null, paid: null); }
-      return (due: (gross - saved).clamp(0, 0x7FFFFFFFFFFFFFFF), paid: saved);
+      final writeOff = doc['_uncollectible_cents'] as int? ?? 0;
+      if (doc['status'] == 'closed' && saved < gross && writeOff == 0) {
+        return (due: null, paid: null);
+      }
+      return (due: (gross - saved - writeOff).clamp(0, 0x7FFFFFFFFFFFFFFF), paid: saved);
     }
     _prepareBalances();
     if (_unclearBalances.contains(doc['id'])) { return (due: null, paid: null); }
@@ -369,11 +372,15 @@ class OwnerReportPeriod {
       } else if (!current && cached != null && cached > allDated) {
         return (due: null, paid: null);
       }
-      if ((settled && dated < gross) ||
+      final writeOffDate = data.dateOf(doc['_uncollectible_date']);
+      final writeOff = writeOffDate != null && !writeOffDate.isAfter(ReportPeriod.day(period.end))
+          ? doc['_uncollectible_cents'] as int? ?? 0
+          : 0;
+      if ((settled && dated < gross && writeOff == 0) ||
           (doc['_balance_known'] == false && dated < gross)) {
         return (due: null, paid: null);
       }
-      return (due: (gross - dated).clamp(0, 0x7FFFFFFFFFFFFFFF), paid: dated);
+      return (due: (gross - dated - writeOff).clamp(0, 0x7FFFFFFFFFFFFFFF), paid: dated);
     },
   );
   ReportPeriodEntry _invoiceEntry(ReportRow doc) {

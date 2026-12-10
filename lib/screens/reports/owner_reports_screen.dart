@@ -23,6 +23,7 @@ import '../payroll/owner_payroll_screen.dart';
 
 typedef OwnerQuickViewSnapshot = ({
   ReportPeriod period,
+  OwnerReportData data,
   List<({OwnerReportMetric metric, String title, String value})> tiles,
 });
 
@@ -37,6 +38,7 @@ class OwnerReportsScreen extends StatefulWidget {
     BuildContext context, {
     required Future<OwnerQuickViewSnapshot?> snapshot,
     required OwnerQuickViewSnapshot? cached,
+    Widget? sharedBottomNavigationBar,
   }) {
     final theme = moduleModalTheme(
       Theme.of(context),
@@ -75,7 +77,7 @@ class OwnerReportsScreen extends StatefulWidget {
                           ),
                         ],
                       ),
-                      _quickViewTiles(context, report),
+                      _quickViewTiles(context, report, sharedBottomNavigationBar),
                       if (report == null)
                         Padding(
                           padding: const EdgeInsets.only(top: 8),
@@ -117,6 +119,7 @@ class OwnerReportsScreen extends StatefulWidget {
         : null;
     return (
       period: period,
+      data: data,
       tiles: visibleTiles.map((metric) {
         final (title, value) = _OwnerReportsScreenState._overviewFigure(
           metric,
@@ -133,6 +136,7 @@ class OwnerReportsScreen extends StatefulWidget {
   static Widget _quickViewTiles(
     BuildContext context,
     OwnerQuickViewSnapshot? report,
+    Widget? sharedBottomNavigationBar,
   ) {
     final tiles = report?.tiles ?? [
       for (final metric in OwnerReportMetric.defaults)
@@ -147,7 +151,11 @@ class OwnerReportsScreen extends StatefulWidget {
       mainAxisExtent: 64 + MediaQuery.textScalerOf(context).scale(52),
       children: [
         for (final tile in tiles)
-          _quickViewTile(context, tile.metric, tile.title, tile.value),
+          _quickViewTile(context, tile.metric, tile.title, tile.value,
+            onTap: report == null ? null : () => _openQuickViewMetric(
+              context, report, tile.metric, sharedBottomNavigationBar,
+            ),
+          ),
       ],
     );
   }
@@ -156,16 +164,153 @@ class OwnerReportsScreen extends StatefulWidget {
     BuildContext context,
     OwnerReportMetric metric,
     String title,
-    String value,
-  ) {
+    String value, {
+    VoidCallback? onTap,
+  }) {
     final style = _OwnerReportsScreenState._style(metric);
     return _OwnerReportsScreenState._tile(
-      context, title, value, style.icon, style.color,
+      context, title, value, style.icon, style.color, onTap: onTap,
     );
+  }
+
+  static Future<void> _openQuickViewMetric(
+    BuildContext context,
+    OwnerQuickViewSnapshot report,
+    OwnerReportMetric metric,
+    Widget? dock,
+  ) async {
+    final data = report.data;
+    Future<void> open(Widget screen) =>
+        Navigator.of(context).push<void>(MaterialPageRoute(builder: (_) => screen));
+    final basis = switch (metric) {
+      OwnerReportMetric.income => ReportTransactionBasis.payments,
+      OwnerReportMetric.balanceDue => ReportTransactionBasis.balanceDue,
+      OwnerReportMetric.billedGross || OwnerReportMetric.billedSales ||
+      OwnerReportMetric.billedTax || OwnerReportMetric.sales ||
+      OwnerReportMetric.salesTax || OwnerReportMetric.grossSales ||
+      OwnerReportMetric.averageSale => ReportTransactionBasis.invoices,
+      _ => null,
+    };
+    if (basis != null) {
+      await open(OwnerReportTransactionsScreen(
+        businessId: data.business, isOwner: true, data: data, period: report.period,
+        initialBasis: basis, sharedBottomNavigationBar: dock,
+      ));
+      return;
+    }
+    final money = _OwnerReportsScreenState._money;
+    final jobFigures = metric.isJobProfitability ? data.jobProfitability(report.period) : null;
+    await showDialog<void>(context: context, builder: (dialogContext) => BriskersDialog(
+      title: metric.label,
+      icon: _OwnerReportsScreenState._style(metric).icon,
+      content: SizedBox(width: 520, child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(metric.description),
+          const SizedBox(height: 12),
+          if (metric == OwnerReportMetric.projected || metric == OwnerReportMetric.openJobs)
+            ..._forecastDetails(data, metric, money,
+              onJob: (job) => open(JobDetailScreen(
+                businessId: data.business, jobId: job['id'].toString(), roleCode: 'owner',
+                bottomNavigationBar: dock,
+              )),
+              onInvoice: (invoice) => open(JobDocumentScreen(
+                businessId: data.business, documentId: invoice['id'].toString(),
+                isOwner: true, roleCode: 'owner', canManageExpenses: true,
+                initialDocumentSummary: invoice, sharedBottomNavigationBar: dock,
+              )),
+            )
+          else if (jobFigures != null) ...[
+            Text('${jobFigures.includedJobs} of ${jobFigures.invoicedJobs} invoiced jobs included'),
+            ListTile(title: const Text('Sales'), trailing: Text(money(jobFigures.sales))),
+            ListTile(title: const Text('Profit'), trailing: Text(money(jobFigures.profit))),
+          ] else ...[
+            Text(_quickViewDates(report.period)),
+            for (final row in data.transactions.where((row) =>
+                data.inPeriod(report.period, row['transaction_date']) &&
+                (row['direction'] == 'expense' ||
+                    (metric == OwnerReportMetric.net && row['direction'] == 'income'))))
+              Builder(builder: (_) {
+                final expense = row['direction'] == 'expense';
+                final cents = expense
+                    ? reportCents(row['amount'])
+                    : reportIncomeCents(row);
+                return ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(row['counterparty']?.toString() ??
+                    (expense ? 'Expense' : 'Income')),
+                  subtitle: Text('${expense ? 'Expense' : 'Income'} · ${row['transaction_date'] ?? ''}'),
+                  trailing: Text(money(expense && metric == OwnerReportMetric.net && cents != null
+                    ? -cents : cents)),
+                );
+              }),
+          ],
+        ],
+      )),
+      actions: [OutlinedButton(
+        style: BriskersDialog.cancelStyle,
+        onPressed: () => Navigator.pop(dialogContext),
+        child: const Text('Close'),
+      )],
+    ));
   }
 
   @override
   State<OwnerReportsScreen> createState() => _OwnerReportsScreenState();
+}
+
+List<Widget> _forecastDetails(
+  OwnerReportData data,
+  OwnerReportMetric metric,
+  String Function(int?) money, {
+  required Future<void> Function(ReportRow) onJob,
+  required Future<void> Function(ReportRow) onInvoice,
+}) {
+  final forecast = data.openJobForecast;
+  return [
+    const Text('Current open jobs · independent of the date range', style: TextStyle(fontWeight: FontWeight.w700)),
+    if (metric == OwnerReportMetric.projected && forecast.included < forecast.total)
+      Text(forecast.subtotal == null
+        ? 'No open jobs have enough saved information to calculate a projection.'
+        : 'Partial projection for ${forecast.included} of ${forecast.total} open jobs. See the missing information below.'),
+    const SizedBox(height: 8),
+    for (final job in data.openJobs) Builder(builder: (context) {
+      final figure = data.jobFigure(job, projected: true);
+      return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        ListTile(contentPadding: EdgeInsets.zero,
+          title: Text('${job['job_number'] ?? 'Job'} · ${job['customer_name'] ?? job['title'] ?? ''}'),
+          subtitle: Text('Sales ${money(figure.sales)} · Expenses ${money(figure.expenses)}\nAssigned labor ${money(figure.labor)}'),
+          trailing: Text(money(figure.profit), style: const TextStyle(fontWeight: FontWeight.w700)),
+          onTap: () => onJob(job)),
+        for (final issue in figure.issues) Text(issue, style: const TextStyle(fontSize: 12, color: BriskersColors.secondaryText)),
+        if (figure.invoices.isEmpty)
+          const Text('No saved invoice for this job.',
+            style: TextStyle(fontSize: 12, color: BriskersColors.secondaryText)),
+        for (final doc in figure.invoices)
+          ListTile(
+            dense: true,
+            contentPadding: const EdgeInsetsDirectional.only(start: 8),
+            leading: const Icon(Icons.receipt_long_outlined, color: BriskersColors.invoices),
+            title: Text(
+              (doc['document_number']?.toString().trim().isNotEmpty ?? false)
+                  ? 'Invoice #${doc['document_number']}' : 'Open invoice',
+              style: const TextStyle(
+                color: BriskersColors.invoices, decoration: TextDecoration.underline,
+              ),
+            ),
+            subtitle: figure.invoiceIssues.containsKey(doc['id'])
+                ? Text(figure.invoiceIssues[doc['id']]!.join('\n')) : null,
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => onInvoice(doc),
+          ),
+        const Divider(),
+      ]);
+    }),
+    if (data.openJobs.isEmpty) const Text('No open jobs.'),
+    const Text('This is a known-cost estimate, not money received. Costs not yet recorded and unallocated shop overhead are not included.',
+      style: TextStyle(fontSize: 12, color: BriskersColors.secondaryText)),
+  ];
 }
 
 class _OwnerReportsScreenState extends State<OwnerReportsScreen>
@@ -712,7 +857,6 @@ class _OwnerReportsScreenState extends State<OwnerReportsScreen>
     await showDialog<void>(context: context, useRootNavigator: false,
       builder: (_) => StatefulBuilder(builder: (context, updateDialog) {
       final data = _data ?? snapshot;
-      final forecast = data.openJobForecast;
       Future<void> inspect(Future<void> Function() open) async {
         await open();
         if (context.mounted) updateDialog(() {});
@@ -722,48 +866,13 @@ class _OwnerReportsScreenState extends State<OwnerReportsScreen>
         crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Text(metric.description), const SizedBox(height: 12),
           if (metric == OwnerReportMetric.projected || metric == OwnerReportMetric.openJobs) ...[
-            const Text('Current open jobs · independent of the date range', style: TextStyle(fontWeight: FontWeight.w700)),
-            if (metric == OwnerReportMetric.projected && forecast.included < forecast.total)
-              Text(forecast.subtotal == null
-                ? 'No open jobs have enough saved information to calculate a projection.'
-                : 'Partial projection for ${forecast.included} of ${forecast.total} open jobs. See the missing information below.'),
-            const SizedBox(height: 8),
-            for (final job in data.openJobs) Builder(builder: (context) {
-              final figure = data.jobFigure(job, projected: true);
-              return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                ListTile(contentPadding: EdgeInsets.zero,
-                  title: Text('${job['job_number'] ?? 'Job'} · ${job['customer_name'] ?? job['title'] ?? ''}'),
-                  subtitle: Text('Sales ${_money(figure.sales)} · Expenses ${_money(figure.expenses)}\nAssigned labor ${_money(figure.labor)}'),
-                  trailing: Text(_money(figure.profit), style: const TextStyle(fontWeight: FontWeight.w700)),
-                  onTap: () => inspect(() => _open(JobDetailScreen(businessId: widget.businessId,
-                    jobId: job['id'].toString(), roleCode: 'owner', bottomNavigationBar: widget.sharedBottomNavigationBar)))),
-                for (final issue in figure.issues) Text(issue, style: const TextStyle(fontSize: 12, color: BriskersColors.secondaryText)),
-                if (figure.invoices.isEmpty)
-                  const Text('No saved invoice for this job.',
-                    style: TextStyle(fontSize: 12, color: BriskersColors.secondaryText)),
-                for (final doc in figure.invoices)
-                  ListTile(
-                    dense: true,
-                    contentPadding: const EdgeInsetsDirectional.only(start: 8),
-                    leading: const Icon(Icons.receipt_long_outlined, color: BriskersColors.invoices),
-                    title: Text(
-                      (doc['document_number']?.toString().trim().isNotEmpty ?? false)
-                          ? 'Invoice #${doc['document_number']}' : 'Open invoice',
-                      style: const TextStyle(
-                        color: BriskersColors.invoices, decoration: TextDecoration.underline,
-                      ),
-                    ),
-                    subtitle: figure.invoiceIssues.containsKey(doc['id'])
-                        ? Text(figure.invoiceIssues[doc['id']]!.join('\n')) : null,
-                    trailing: const Icon(Icons.chevron_right),
-                    onTap: () => inspect(() => _invoice(doc)),
-                  ),
-                const Divider(),
-              ]);
-            }),
-            if (data.openJobs.isEmpty) const Text('No open jobs.'),
-            const Text('This is a known-cost estimate, not money received. Costs not yet recorded and unallocated shop overhead are not included.',
-              style: TextStyle(fontSize: 12, color: BriskersColors.secondaryText)),
+            ..._forecastDetails(data, metric, _money,
+              onJob: (job) => inspect(() => _open(JobDetailScreen(
+                businessId: widget.businessId, jobId: job['id'].toString(),
+                roleCode: 'owner', bottomNavigationBar: widget.sharedBottomNavigationBar,
+              ))),
+              onInvoice: (doc) => inspect(() => _invoice(doc)),
+            ),
           ] else if (const {OwnerReportMetric.sales, OwnerReportMetric.salesTax, OwnerReportMetric.averageSale}.contains(metric)) ...[
             for (final doc in data.invoicesIn(_period)) ListTile(contentPadding: EdgeInsets.zero,
               title: Text('Invoice #${doc['document_number'] ?? ''} · ${doc['customer_name'] ?? 'Customer'}'),

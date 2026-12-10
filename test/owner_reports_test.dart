@@ -1,3 +1,4 @@
+import 'package:briskers_app/services/local_invoice_write_off.dart';
 import 'dart:convert';
 import 'package:briskers_app/core/owner_report_models.dart';
 import 'package:briskers_app/core/owner_report_payment_merge.dart';
@@ -45,6 +46,38 @@ final period = ReportPeriod(DateTime(2026,11,1), DateTime(2026,11,30));
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUp(() => SharedPreferences.setMockInitialValues({}));
+
+  test('uncollectible balance preserves the receipt and billed invoice', () async {
+    final db = BriskersLocalDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+    final doc = {...invoice(total: 3096.05),
+      'status': 'closed', 'paid_amount': 164.62, 'pending_payment': 0,
+      'payments': [{'id': 'check', 'amount': 164.62}],
+    };
+    final store = LocalInvoiceWriteOff(db);
+    expect(LocalInvoiceWriteOff.eligibleBalance({...doc, 'status': 'open'}), isNull);
+    expect(LocalInvoiceWriteOff.eligibleBalance({...doc, 'pending_payment': 1}), isNull);
+    await expectLater(store.set('shop', doc, isOwner: false, restore: false), throwsStateError);
+    await store.set('shop', doc, isOwner: true, restore: false);
+    await store.set('shop', doc, isOwner: true, restore: false);
+    final projected = {...doc};
+    await store.project('shop', [projected]);
+    expect(projected['_uncollectible_cents'], 293143);
+    expect(projected['payments'], doc['payments']);
+    final register = OwnerReportPeriod(data(docs: [projected]), period,
+        ReportTransactionBasis.invoices);
+    expect(register.entries.single.amountDue, 0);
+    expect(register.entries.single.paid, 16462);
+    expect(register.entries.single.fullyPaid, isFalse);
+    expect(register.totals.gross, 309605);
+    final revised = {...doc, 'total_amount': 3200};
+    await store.project('shop', [revised]);
+    expect(revised['_uncollectible_cents'], isNull);
+    await store.set('shop', doc, isOwner: true, restore: true);
+    final restored = {...doc};
+    await store.project('shop', [restored]);
+    expect(restored['_uncollectible_cents'], isNull);
+  });
 
   test('cash breakdown includes partial months and matches period totals', () {
     final selected = ReportPeriod(DateTime(2026, 9, 16), DateTime(2026, 11, 15));

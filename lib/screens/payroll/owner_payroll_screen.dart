@@ -87,6 +87,9 @@ class OwnerPayrollScreen extends StatefulWidget {
     this.employeeActive = true,
     this.openEmployeeDetails,
     this.globalTasks = false,
+    this.initialGeneralTasks = false,
+    this.initialTaskStatus = 'Active',
+    this.overdueTasks = false,
     this.initialWeek,
     this.initialTab = 0,
     this.database,
@@ -109,6 +112,9 @@ class OwnerPayrollScreen extends StatefulWidget {
   final bool employeeActive;
   final VoidCallback? openEmployeeDetails;
   final bool globalTasks;
+  final bool initialGeneralTasks;
+  final String initialTaskStatus;
+  final bool overdueTasks;
   final DateTime? initialWeek;
   final int initialTab;
   // Optional integration-test dependencies; normal routes use the app services.
@@ -2369,6 +2375,47 @@ class _OwnerPayrollScreenState extends State<OwnerPayrollScreen> with WidgetsBin
     sharedBottomNavigationBar:widget.sharedBottomNavigationBar,
     businessId:widget.businessId,database:_db,weekStart:DateTime(_week.year,_week.month,_week.day).subtract(Duration(days:_week.weekday-1)),canView:()=>mounted&&_canView)));
 
+  Widget _overdueWorkspace(List<Map<String, dynamic>> service) {
+    final today = LocalJobWorkDate.today();
+    final overdue = <({Map<String, dynamic> task, bool general, DateTime due})>[];
+    void add(List<Map<String, dynamic>> tasks, {required bool general}) {
+      for (final task in tasks) {
+        if (task['status'] == 'done' || task['archived_labor'] == 1 ||
+            task['source_missing'] == 1) {
+          continue;
+        }
+        final due = LocalPayrollRepository.dashboardTaskDueDate(task, general: general);
+        if (due != null && due.isBefore(today)) {
+          overdue.add((task: task, general: general, due: due));
+        }
+      }
+    }
+    add(service, general: false);
+    add(_generalTasks, general: true);
+    overdue.sort((a, b) => a.due.compareTo(b.due));
+    if (overdue.isEmpty && !_loadingLocal) {
+      return const Center(child: Text('No overdue tasks.'));
+    }
+    return ListView.builder(
+      padding: const EdgeInsets.all(12),
+      itemCount: overdue.length,
+      itemBuilder: (context, index) {
+        final entry = overdue[index];
+        final task = entry.task;
+        final type = entry.general ? 'General' : 'Service';
+        final status = task['status'] == 'in_progress' ? 'In Progress' : 'Open';
+        return Card(
+          child: ListTile(
+            title: Text(task['description']?.toString() ?? '$type task'),
+            subtitle: Text('$type · $status · Due ${DateFormat.yMMMd().format(entry.due)}'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => unawaited(_openTaskDetails(task, entry.general)),
+          ),
+        );
+      },
+    );
+  }
+
   Widget _workspace() {
     final byTask=_taskAllocations;
     final service=_serviceTaskRows;
@@ -2376,7 +2423,7 @@ class _OwnerPayrollScreenState extends State<OwnerPayrollScreen> with WidgetsBin
     return Scaffold(
       backgroundColor:taskCanvas,
       bottomNavigationBar: widget.sharedBottomNavigationBar,
-      appBar: ApprovedTasksHeader(title:_jobMode?'Job ${jobRow?['job_number']??''}':'Tasks',subtitle:_jobMode ? (jobRow?['customer_name']?.toString()) : null,actions:[PopupMenuButton<String>(icon:const Icon(Icons.more_vert,color:Colors.white),onSelected:(_)=>_openInvoiceHistory(),itemBuilder:(_)=>[const PopupMenuItem(value:'history',child:Text('Invoice labor history'))])]),
+      appBar: ApprovedTasksHeader(title:_jobMode?'Job ${jobRow?['job_number']??''}':widget.overdueTasks ? 'Overdue tasks' : 'Tasks',subtitle:_jobMode ? (jobRow?['customer_name']?.toString()) : null,actions:[PopupMenuButton<String>(icon:const Icon(Icons.more_vert,color:Colors.white),onSelected:(_)=>_openInvoiceHistory(),itemBuilder:(_)=>[const PopupMenuItem(value:'history',child:Text('Invoice labor history'))])]),
       body: SafeArea(
         top: false,
         child: Column(children: [
@@ -2385,7 +2432,9 @@ class _OwnerPayrollScreenState extends State<OwnerPayrollScreen> with WidgetsBin
         if (_error != null) Text(_error!),
         if (_backfillActive) _recoveryStatus(),
         if (_canView)
-          Expanded(child: _jobMode && widget.invoiceId == null
+          Expanded(child: widget.overdueTasks
+            ? _overdueWorkspace(service)
+            : _jobMode && widget.invoiceId == null
             ? JobScopedTasks(
                 onOpenTask:(r,g)=>unawaited(_openTaskDetails(r,g)),
                 onPriority:(r,g,p)=>unawaited(_runPriority(r,g,p)),
@@ -2416,6 +2465,8 @@ class _OwnerPayrollScreenState extends State<OwnerPayrollScreen> with WidgetsBin
                     unawaited(_editJobGeneralTask(row)),
               )
             : TasksWorkspace(
+            initialGeneral: widget.initialGeneralTasks,
+            initialStatus: widget.initialTaskStatus,
             onOpenTask:(r,g)=>unawaited(_openTaskDetails(r,g)),
             onPriority:(r,g,p)=>unawaited(_runPriority(r,g,p)),
             scopedJob: widget.jobId,

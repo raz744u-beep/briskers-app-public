@@ -6,6 +6,31 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('dashboard separates task statuses and counts overdue work', () async {
+    final db = BriskersLocalDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+    final repo = LocalPayrollRepository(db, business: 'shop', owner: true);
+    await repo.prepare();
+    await db.customStatement(
+      "INSERT INTO regular_payroll_tasks VALUES ('shop','service','job','line','Repair',60)",
+    );
+    await db.customStatement(
+      "INSERT INTO regular_task_schedule_v1 (business_id,task_id,start_date,end_date) "
+      "VALUES ('shop','service','2000-01-01','2000-01-02')",
+    );
+    await db.customStatement(
+      "INSERT INTO regular_payroll_shop_tasks (business_id,employee_id,description,category,due_at,status) "
+      "VALUES ('shop','a','Call','Shop',0,'in_progress'),"
+      "('shop','a','Order','Shop',NULL,'planned'),"
+      "('shop','a','Complete','Shop',0,'done'),"
+      "('other','a','Other','Shop',0,'planned')",
+    );
+    expect(await repo.watchDashboardTaskCounts().first, (
+      serviceOpen: 1, serviceInProgress: 0, generalOpen: 1,
+      generalInProgress: 1, overdue: 2,
+    ));
+  });
+
   test('Tasks badge counts active work once per task', () async {
     final db = BriskersLocalDatabase(NativeDatabase.memory());
     addTearDown(db.close);

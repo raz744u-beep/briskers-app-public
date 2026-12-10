@@ -1,3 +1,4 @@
+import 'local_invoice_write_off.dart';
 import 'dart:convert';
 import 'dart:math' as math;
 
@@ -330,6 +331,7 @@ class LocalOwnerReports {
         documents.add(doc);
       }
       final invoices = await LocalInvoiceClosureStore(db).projectRows(business, documents);
+      await LocalInvoiceWriteOff(db).project(business, invoices);
       // A saved close proof records verified coverage, without inventing receipt dates.
       if (names.contains('local_invoice_closures')) {
         final closureRows = await db.customSelect(

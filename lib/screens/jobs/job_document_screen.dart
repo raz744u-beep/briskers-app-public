@@ -1,3 +1,4 @@
+import '../../services/local_invoice_write_off.dart';
 import '../../core/document_line_placement.dart';
 import '../../core/formatters.dart';
 import '../../widgets/owner_confirmation_dialog.dart';
@@ -628,6 +629,9 @@ class _JobDocumentScreenState extends State<JobDocumentScreen>
         widget.businessId, invoiceId, isOwner: true, resumeSavedRequest: true,
       );
       finalized = await store.projectFinalized(widget.businessId, withMileage);
+    }
+    if (widget.isOwner && finalized['kind'] == 'invoice') {
+      await LocalInvoiceWriteOff(localDatabase).project(widget.businessId, [finalized]);
     }
     return _projectSavedInvoiceIdentity(finalized);
   }
@@ -6150,6 +6154,8 @@ class _JobDocumentScreenState extends State<JobDocumentScreen>
         )
         .length;
 
+    final collectibleBalance = (balance -
+        (_detail?['_uncollectible_cents'] as int? ?? 0) / 100).clamp(0, double.infinity);
     Widget buildLine(Map<String, dynamic> line) {
         final invoiceLabor = isInvoiceLaborLine(line);
         final defaultMechanicMinutes = invoiceLabor
@@ -6218,6 +6224,7 @@ class _JobDocumentScreenState extends State<JobDocumentScreen>
                           job: _detail!['job_id'] as String,
                           invoice: widget.documentId,
                           line: line['id'] as String,
+                          sharedBottomNavigationBar: widget.sharedBottomNavigationBar,
                           defaultMechanicMinutes: defaultMechanicMinutes,
                           revision: _loadGeneration,
                           onChanged: () => unawaited(_load()),
@@ -6498,8 +6505,8 @@ class _JobDocumentScreenState extends State<JobDocumentScreen>
                   ),
                   FinancialSummaryRow(
                     label: 'Balance Due',
-                    value: _money(balance < 0 ? 0 : balance),
-                    tone: balance > 0
+                    value: _money(collectibleBalance),
+                    tone: collectibleBalance > 0
                         ? FinancialSummaryTone.balanceDue
                         : FinancialSummaryTone.balanceSettled,
                   ),
@@ -6521,6 +6528,32 @@ class _JobDocumentScreenState extends State<JobDocumentScreen>
     );
   }
 
+  Future<void> _changeInvoiceWriteOff({required bool restore}) async {
+    final detail = _detail;
+    if (!widget.isOwner || detail == null || _busy) return;
+    final balance = LocalInvoiceWriteOff.eligibleBalance(detail);
+    if (!restore && balance == null) return;
+    final label = restore ? 'Restore to collections' : 'Mark Uncollectible';
+    final confirmed = await showDialog<bool>(context: context, builder: (dialog) =>
+      BriskersDialog(
+        title: label,
+        content: Text(restore
+          ? 'Return the remaining balance to active collections on this device?'
+          : 'Mark the remaining ${_money((balance ?? 0) / 100)} uncollectible on this device? The recorded payments and job costs stay on file.'),
+        actions: [
+          OutlinedButton(onPressed: () => Navigator.pop(dialog, false),
+            child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(dialog, true),
+            child: Text(label)),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted || !identical(_detail, detail)) return;
+    await _run(() => LocalInvoiceWriteOff(localDatabase).set(
+      widget.businessId, detail, isOwner: widget.isOwner, restore: restore,
+    ), localOnly: true);
+  }
+
   Widget _paymentTab({
     required num total,
     required num finalizedPaid,
@@ -6538,6 +6571,8 @@ class _JobDocumentScreenState extends State<JobDocumentScreen>
         .toList();
     final shownPaid = finalizedPaid + pendingPaid;
     final safeBalance = balance < 0 ? 0 : balance;
+    final writeOff = _detail?['_uncollectible_cents'] as int?;
+    final uncollectible = ((writeOff ?? 0) / 100).clamp(0, safeBalance);
     final warrantyNet = _number(_warrantyDetail['approved_amount']);
     final warrantyPaymentAlreadyPresent = _hasWarrantyReceipt;
     final attributedWarrantyReceipt = WarrantyPaymentAmounts.receipt(_warrantyDetail, payments);
@@ -6570,16 +6605,27 @@ class _JobDocumentScreenState extends State<JobDocumentScreen>
                     valueColor:
                         shownPaid > 0 ? const Color(0xFF0C9A43) : null,
                   ),
+                  if (writeOff != null)
+                    _AmountRow(label: 'Uncollectible', value: _money(uncollectible)),
                   const Divider(height: 18),
                   _AmountRow(
                     label: 'Balance due',
-                    value: _money(safeBalance),
+                    value: _money(safeBalance - uncollectible),
                     bold: true,
                   ),
                 ],
               ),
             ),
           ),
+          if (widget.isOwner && (writeOff != null ||
+              LocalInvoiceWriteOff.eligibleBalance(_detail!) != null))
+            Align(
+              alignment: AlignmentDirectional.centerEnd,
+              child: TextButton(
+                onPressed: _busy ? null : () => _changeInvoiceWriteOff(restore: writeOff != null),
+                child: Text(writeOff == null ? 'Mark Uncollectible' : 'Restore to collections'),
+              ),
+            ),
           if (readyToClose || waitingToSync)
             Padding(
               padding: const EdgeInsets.only(top: 8),
@@ -7681,6 +7727,7 @@ class _JobDocumentScreenState extends State<JobDocumentScreen>
     return RefreshIndicator(
       onRefresh: _load,
       child: ListView(
+        key: const PageStorageKey('document-notes'),
         padding: const EdgeInsets.fromLTRB(16, 18, 16, 28),
         children: [
           Text(
@@ -7738,7 +7785,7 @@ class _JobDocumentScreenState extends State<JobDocumentScreen>
             focusNode: _notesFocusNode,
             readOnly: _readOnly,
             minLines: 3,
-            maxLines: 7,
+            maxLines: null,
             keyboardType: TextInputType.multiline,
             textCapitalization: TextCapitalization.sentences,
             onChanged: (_) => setState(() {
