@@ -1202,17 +1202,17 @@ class _JobDocumentScreenState extends State<JobDocumentScreen>
           mainAxisSize: MainAxisSize.min,
           children: [
             ListTile(
-              leading: const Icon(Icons.inventory_2_outlined),
+              leading: const Icon(Icons.inventory_2_outlined, color: BriskersColors.tabBlue),
               title: Text(tr('addFromItemList')),
               onTap: () => Navigator.pop(sheetContext, 'catalog'),
             ),
             ListTile(
-              leading: const Icon(Icons.add_box_outlined),
+              leading: Icon(Icons.add_box_outlined, color: _documentActionColor),
               title: Text(tr('addCustomLine')),
               onTap: () => Navigator.pop(sheetContext, 'custom'),
             ),
             if (placement == null) ListTile(
-              leading: const Icon(Icons.percent_outlined),
+              leading: const Icon(Icons.percent_outlined, color: BriskersColors.customersPage),
               title: Text(tr('addDiscount')),
               onTap: () => Navigator.pop(sheetContext, 'discount'),
             ),
