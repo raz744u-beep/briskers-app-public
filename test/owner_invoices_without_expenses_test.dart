@@ -27,6 +27,9 @@ class _CountingDashboardReports extends LocalOwnerReports {
   int reads = 0;
 
   @override
+  Stream<void> changes() => const Stream.empty();
+
+  @override
   Future<OwnerReportData> load(String business, {required bool isOwner}) async {
     reads++;
     return OwnerReportData(
@@ -85,12 +88,11 @@ void main() {
   });
 
 
-  testWidgets('returning Home defers the invoice recount while scrolling', (tester) async {
+  testWidgets('returning to clean offline Home does not reload financial reports', (tester) async {
     final (db, _) = await _offlineShop(tester);
     final reports = _CountingDashboardReports(db);
     final page = ValueNotifier((visible: true, entry: 0));
     addTearDown(page.dispose);
-    var recounts = 0;
     tester.view.physicalSize = const Size(360, 720);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -105,7 +107,6 @@ void main() {
               roleCode: 'owner',
               jobsCount: 0,
               homeEntryToken: current.entry,
-              refreshInvoiceCount: () async { recounts++; },
               dashboardReports: reports,
               onCustomersTap: () {},
               onAppointmentsTap: () {},
@@ -129,11 +130,10 @@ void main() {
     final position = scrollable.position;
     ScrollStartNotification(metrics: position, context: context).dispatch(context);
     await tester.pump(const Duration(seconds: 1));
-    expect(recounts, 0);
+    expect(reports.reads, 1);
 
     ScrollEndNotification(metrics: position, context: context).dispatch(context);
     await tester.pump(const Duration(milliseconds: 351));
-    expect(recounts, 1);
     expect(reports.reads, 1);
     await tester.pumpWidget(const SizedBox.shrink());
   });

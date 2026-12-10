@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 
 /// Mount a module on its first visit and retain expensive list modules,
 /// including Customers and Expenses. Reopening Customers should not
@@ -46,18 +47,39 @@ class _RetainedModuleStackState extends State<RetainedModuleStack> {
       fit: StackFit.expand,
       children: List.generate(widget.itemCount, (index) {
         final active = index == widget.index;
-        return Offstage(
+        return _RetainedOffstage(
           key: ValueKey(index),
           offstage: !active,
           child: TickerMode(
             enabled: active,
             child: ExcludeFocus(
               excluding: !active,
-              child: _pages[index] ?? const SizedBox.shrink(),
+              child: RepaintBoundary(child: _pages[index] ?? const SizedBox.shrink()),
             ),
           ),
         );
       }),
     );
+  }
+}
+
+
+// Regular Offstage still lays out its child. A retained module only needs
+// the new constraints when it is shown, such as when the Shell header
+// disappears on Home. Keep Offstage's hit testing and semantics behavior.
+class _RetainedOffstage extends Offstage {
+  const _RetainedOffstage({super.key, required super.offstage, super.child});
+
+  @override
+  RenderOffstage createRenderObject(BuildContext context) =>
+      _RenderRetainedOffstage(offstage: offstage);
+}
+
+class _RenderRetainedOffstage extends RenderOffstage {
+  _RenderRetainedOffstage({required super.offstage});
+
+  @override
+  void performLayout() {
+    if (!offstage) super.performLayout();
   }
 }

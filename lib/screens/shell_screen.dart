@@ -857,7 +857,6 @@ class _ShellScreenState extends State<ShellScreen> with WidgetsBindingObserver {
           invoicesOpenCount: _homeInvoicesOpenCount,
           attentionRefreshToken: _homeAttentionRefreshToken,
           homeEntryToken: _homeEntryToken,
-          refreshInvoiceCount: _refreshHomeInvoicesCount,
         );
       }
       if (index == 1) {
@@ -1016,7 +1015,7 @@ class _ShellScreenState extends State<ShellScreen> with WidgetsBindingObserver {
         itemBuilder: (_, index) =>
             _pageAccent(ShopNavigationSection.values[index], buildPage(index)),
       ),
-      bottomNavigationBar: _shellNavigationBar(),
+      bottomNavigationBar: RepaintBoundary(child: _shellNavigationBar()),
       ),
     );
   }

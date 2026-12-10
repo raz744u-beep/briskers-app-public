@@ -59,6 +59,39 @@ class _TestModuleState extends State<_TestModule> {
 }
 
 void main() {
+  testWidgets('hidden modules skip new layout constraints until shown', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final heights = <int, double>{};
+    Future<void> show(int index, double height) async {
+      await tester.pumpWidget(MaterialApp(
+        home: Align(
+          alignment: Alignment.topCenter,
+          child: SizedBox(
+            width: 390,
+            height: height,
+            child: RetainedModuleStack(
+              index: index,
+              itemCount: 2,
+              itemBuilder: (_, index) => LayoutBuilder(builder: (_, constraints) {
+                heights[index] = constraints.maxHeight;
+                return Text('Module $index');
+              }),
+            ),
+          ),
+        ),
+      ));
+    }
+    await show(0, 800);
+    await show(1, 720);
+    expect(heights, {0: 800, 1: 720});
+    await show(0, 760);
+    expect(heights, {0: 760, 1: 720});
+    expect(find.text('Module 0'), findsOneWidget);
+    expect(find.text('Module 1'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('single-body baseline repeats loading on 31 module entries', (
     tester,
   ) async {

@@ -69,7 +69,6 @@ class HomeScreen extends StatefulWidget {
     this.invoicesOpenCount = 0,
     this.attentionRefreshToken = 0,
     this.homeEntryToken = 0,
-    this.refreshInvoiceCount,
     this.estimatesNavigationBar,
     this.onOpenOwnerSection,
     this.dashboardReports,
@@ -92,7 +91,6 @@ class HomeScreen extends StatefulWidget {
   final int invoicesOpenCount;
   final int attentionRefreshToken;
   final int homeEntryToken;
-  final Future<void> Function()? refreshInvoiceCount;
   final Widget? estimatesNavigationBar;
   final ValueChanged<ShopNavigationSection>? onOpenOwnerSection;
   final LocalOwnerReports? dashboardReports;
@@ -119,8 +117,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   Future<OwnerQuickViewSnapshot?>? _quickViewRefresh;
   OwnerQuickViewSnapshot? _quickViewCached;
   Timer? _homeRefreshTimer;
-  bool _invoiceCountPending = false;
-  bool _invoiceCountRunning = false;
   Future<void>? _dashboardReviewWork;
   bool _dashboardReviewPending = false;
   bool _dashboardVisible = false;
@@ -411,9 +407,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   void didUpdateWidget(covariant HomeScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     final enteredHome = oldWidget.homeEntryToken != widget.homeEntryToken;
-    if (enteredHome && widget.refreshInvoiceCount != null) {
-      _invoiceCountPending = true;
-    }
     if (enteredHome && !_weatherLoading &&
         !BriskersConnectionModeController.instance.forceOffline) {
       final fetchedAt = _weather?.fetchedAt;
@@ -455,7 +448,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         oldWidget.attentionRefreshToken != widget.attentionRefreshToken) {
       _scheduleDashboardReview();
     }
-    if (enteredHome ||
+    if ((enteredHome && !BriskersConnectionModeController.instance.forceOffline) ||
         oldWidget.businessId != widget.businessId ||
         oldWidget.roleCode != widget.roleCode ||
         oldWidget.jobsCount != widget.jobsCount ||
@@ -1409,8 +1402,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     _homeRefreshTimer?.cancel();
     if (!mounted || !_dashboardVisible || _dashboardScrolling) return;
     final attentionReady = _attentionRefreshQueued && !_attentionLoading;
-    final financialReady = !_invoiceCountRunning && _dashboardReviewWork == null &&
-        (_invoiceCountPending || _dashboardReviewPending);
+    final financialReady = _dashboardReviewWork == null && _dashboardReviewPending;
     if (!attentionReady && !financialReady && !_weatherRefreshQueued) return;
     // Returning Home can queue several database reads together. Give the
     // restored list time to respond before running any of those reads.
@@ -1423,26 +1415,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         _weatherRefreshQueued = false;
         unawaited(_loadWeather());
       }
-      if (_invoiceCountRunning || _dashboardReviewWork != null) return;
-      if (_invoiceCountPending) {
-        unawaited(_loadHomeInvoiceCount());
-      } else if (_dashboardReviewPending) {
+      if (_dashboardReviewPending && _dashboardReviewWork == null) {
         unawaited(_startDashboardReview());
       }
     });
-  }
-
-  Future<void> _loadHomeInvoiceCount() async {
-    _invoiceCountPending = false;
-    _invoiceCountRunning = true;
-    try {
-      await widget.refreshInvoiceCount?.call();
-    } catch (_) {
-      // Keep the last count if this background refresh fails.
-    } finally {
-      _invoiceCountRunning = false;
-      _scheduleHomeRefresh();
-    }
   }
 
   bool _onDashboardScroll(ScrollNotification notification) {
