@@ -1,3 +1,4 @@
+import { Buffer } from 'node:buffer';
 import { createSign } from 'node:crypto';
 
 const googleTokenUrl = 'https://oauth2.googleapis.com/token';
