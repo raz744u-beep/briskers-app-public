@@ -7,6 +7,7 @@ import 'package:briskers_app/screens/jobs/job_document_screen.dart';
 import 'package:briskers_app/services/local_document_detail_cache.dart';
 import 'package:briskers_app/services/local_repair_groups.dart';
 import 'package:briskers_app/services/offline_document_draft_service.dart';
+import 'package:briskers_app/services/offline_document_edit_service.dart';
 import 'package:briskers_app/widgets/repair_group_panel.dart';
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
@@ -133,6 +134,39 @@ void main() {
     expect((await groups.groups('shop', estimate, original)).single.isOther, isTrue);
   });
 
+  test('positional additions stay beside the anchor in its repair group', () async {
+    final anchorId = lines(await detail()).first['id'] as String;
+    final groupId = await namedGroup('Front brakes');
+    await groups.move('shop', estimate, {anchorId}, groupId);
+    await drafts.addLine(
+      'shop', estimate, name: 'Wear sensor', quantity: 1,
+      unitPrice: 10, taxRate: 0, lineKind: 'item',
+      placement: (anchorId: anchorId, before: true),
+    );
+    final draft = await detail();
+    expect(lines(draft).map((line) => line['name']),
+        ['Wear sensor', 'Brake pads', 'Installation']);
+    expect((await groups.groups('shop', estimate, draft)).first.lines
+        .map((line) => line['name']), ['Wear sensor', 'Brake pads']);
+
+    const savedId = 'downloaded-estimate';
+    await cache.save('shop', savedId, {...draft, 'id': savedId});
+    await groups.remapDraft('shop', estimate, savedId, lines(draft), lines(draft));
+    final edits = OfflineDocumentEditService(database: db, cache: cache);
+    await edits.addLine(
+      'shop', savedId, name: 'Brake grease', quantity: 1,
+      unitPrice: 5, taxRate: 0, lineKind: 'item',
+      placement: (anchorId: anchorId, before: false),
+    );
+    final saved = (await cache.load('shop', savedId))!;
+    expect(lines(saved).map((line) => line['name']),
+        ['Wear sensor', 'Brake pads', 'Brake grease', 'Installation']);
+    final sections = await groups.groups('shop', savedId, saved);
+    expect(sections.first.lines.map((line) => line['name']),
+        ['Wear sensor', 'Brake pads', 'Brake grease']);
+    expect(sections.last.lines.single['name'], 'Installation');
+  });
+
   testWidgets('issued estimates show edit or explain the saved lock', (tester) async {
     tester.view.physicalSize = const Size(360, 800);
     tester.view.devicePixelRatio = 1;
@@ -176,13 +210,35 @@ void main() {
       expect(find.text('Edit estimate'), editable ? findsOneWidget : findsNothing);
       expect(find.text('Estimate editing is locked'), editable ? findsNothing : findsOneWidget);
       expect(find.text('Copy Estimate'), findsOneWidget);
+      if (editable) {
+        Navigator.of(tester.element(find.text('Copy Estimate'))).pop();
+        await tester.pumpAndSettle();
+        final brakePads = find.text('Brake pads');
+        await tester.ensureVisible(brakePads);
+        await tester.longPress(brakePads);
+        await tester.pumpAndSettle();
+        expect(find.text('Add before'), findsOneWidget);
+        await tester.ensureVisible(find.text('Add after'));
+        await tester.tap(find.text('Add after'));
+        await tester.pumpAndSettle();
+        expect(find.text('Add custom line'), findsOneWidget);
+      }
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pumpAndSettle();
     }
   });
 
   testWidgets('an owner can move items and save an edited group at phone width', (tester) async {
+    const frontDescription =
+        'Replace front brake pads and clean the front caliper brackets';
+    const rearDescription = 'Replace the rear wheel bearing';
     final (saved, groupId) = await tester.runAsync(() async {
+      await drafts.addLine('shop', estimate, name: 'Labor',
+        description: frontDescription,
+        quantity: 1, unitPrice: 40, taxRate: 0, lineKind: 'labor');
+      await drafts.addLine('shop', estimate, name: 'Labor',
+        description: rearDescription,
+        quantity: 1, unitPrice: 40, taxRate: 0, lineKind: 'item');
       final saved = await detail();
       final groupId = await namedGroup('Front brakes');
       await groups.move('shop', estimate, {lines(saved).first['id'] as String}, groupId);
@@ -232,7 +288,16 @@ void main() {
       }
       return false;
     }), findsOneWidget);
-    await tester.tap(find.widgetWithText(CheckboxListTile, 'Installation'));
+    final frontLabor = find.widgetWithText(CheckboxListTile, frontDescription);
+    final rearLabor = find.widgetWithText(CheckboxListTile, rearDescription);
+    expect(frontLabor, findsOneWidget);
+    expect(rearLabor, findsOneWidget);
+    expect(
+      find.descendant(of: frontLabor, matching: find.text('Other Items')),
+      findsOneWidget,
+    );
+    await tester.ensureVisible(frontLabor);
+    await tester.tap(frontLabor);
     await tester.pump();
     await tester.tap(find.widgetWithText(FilledButton, 'Move items'));
     await tester.pumpAndSettle();
@@ -241,6 +306,17 @@ void main() {
       await tester.pump();
     }
     expect(find.descendant(of: card, matching: find.text('2 items')), findsOneWidget);
+    final sections = await tester.runAsync(
+      () => groups.groups('shop', estimate, saved),
+    );
+    expect(
+      sections!.singleWhere((group) => group.id == groupId)
+          .lines.map((line) => line['id']),
+      [
+        lines(saved).first['id'],
+        lines(saved).singleWhere((line) => line['description'] == frontDescription)['id'],
+      ],
+    );
 
     await tester.tap(menu);
     await tester.pumpAndSettle();

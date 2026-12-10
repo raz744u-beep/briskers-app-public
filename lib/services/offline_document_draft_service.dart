@@ -1300,7 +1300,8 @@ class OfflineDocumentDraftService {
       final lines = _lines(detail);
       final netAmount = quantity * unitPrice;
       final taxAmount = netAmount * taxRate;
-      lines.insert(documentLineInsertionIndex(lines, placement), <String, dynamic>{
+      final index = documentLineInsertionIndex(lines, placement);
+      final line = <String, dynamic>{
         'id': _lineId(),
         'name': name,
         'description': description,
@@ -1313,7 +1314,14 @@ class OfflineDocumentDraftService {
         'line_kind': lineKind,
         'position': lines.length + 1,
         '_local_draft_line': true,
-      });
+      };
+      if (placement != null && detail['kind'] == 'estimate') {
+        final anchor = lines[placement.before ? index : index - 1];
+        await LocalRepairGroups(database: _database).inheritLineGroup(
+          businessId, documentId, anchor, line,
+        );
+      }
+      lines.insert(index, line);
       await _saveDraft(businessId, documentId, detail, lines);
     });
   }

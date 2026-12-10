@@ -148,6 +148,26 @@ class LocalRepairGroups {
         [server, business, estimate, local],
       );
 
+  /// Called in the same transaction that inserts the estimate line.
+  Future<void> inheritLineGroup(
+    String business,
+    String estimate,
+    Map<String, dynamic> anchor,
+    Map<String, dynamic> line,
+  ) async {
+    if (RepairGroup.isGeneralCharge(anchor) || RepairGroup.isGeneralCharge(line)) {
+      return;
+    }
+    await db.customStatement('''
+      INSERT INTO repair_group_members_v1 (business, estimate, line, group_id)
+      SELECT m.business, m.estimate, ?, m.group_id
+      FROM repair_group_members_v1 m
+      JOIN repair_groups_v1 g
+        ON g.business = m.business AND g.estimate = m.estimate AND g.id = m.group_id
+      WHERE m.business = ? AND m.estimate = ? AND m.line = ?
+      ''', [line['id'], business, estimate, anchor['id']]);
+  }
+
   static int _position(Map<String, dynamic> line) =>
       int.tryParse('${line['position']}') ?? -1;
 

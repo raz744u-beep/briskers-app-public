@@ -1417,7 +1417,7 @@ class _JobDocumentScreenState extends State<JobDocumentScreen>
       return true;
     }
     if (placement != null) {
-      throw StateError('Reload this invoice before inserting an item.');
+      throw StateError('Reload this document before inserting an item.');
     }
     await _api.addDocumentLine(
       widget.businessId,
@@ -2648,7 +2648,7 @@ class _JobDocumentScreenState extends State<JobDocumentScreen>
   }) async {
     if (_readOnly || _busy) return;
     final anchorId = line['id']?.toString() ?? '';
-    final canInsert = !_estimate && anchorId.isNotEmpty;
+    final canInsert = anchorId.trim().isNotEmpty;
     final action = await showModalBottomSheet<String>(
       context: context,
       showDragHandle: true,

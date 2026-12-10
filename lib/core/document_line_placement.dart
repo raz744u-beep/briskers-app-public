@@ -9,7 +9,7 @@ int documentLineInsertionIndex(
     (line) => line['id']?.toString() == placement.anchorId,
   );
   if (anchor == -1) {
-    throw StateError('The selected invoice item is no longer available.');
+    throw StateError('The selected item is no longer available.');
   }
   return placement.before ? anchor : anchor + 1;
 }

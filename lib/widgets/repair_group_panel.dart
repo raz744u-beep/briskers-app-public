@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../core/formatters.dart';
 import '../core/briskers_colors.dart';
 import '../core/repair_group.dart';
+import '../services/invoice_labor_work_summary.dart';
 import '../services/local_repair_groups.dart';
 import 'briskers_dialog.dart';
 
@@ -130,7 +131,14 @@ class _RepairGroupPanelState extends State<RepairGroupPanel> {
         if (group.id != target.id)
           for (final line in group.lines)
             if (line['id'] case final String id)
-              (id: id, name: line['name']?.toString() ?? 'Item', from: group.name),
+              (
+                id: id,
+                name: line['name']?.toString() ?? 'Item',
+                description: isInvoiceLaborLine(line)
+                    ? line['description']?.toString().trim() ?? ''
+                    : '',
+                from: group.name,
+              ),
     ];
     if (items.isEmpty) {
       _showMessage('There are no items outside ${target.name} to move here.');
@@ -149,7 +157,16 @@ class _RepairGroupPanelState extends State<RepairGroupPanel> {
               for (final item in items)
                 CheckboxListTile(
                   title: Text(item.name),
-                  subtitle: Text(item.from),
+                  subtitle: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (item.description.isNotEmpty &&
+                          item.description != item.name.trim())
+                        Text(item.description),
+                      Text(item.from),
+                    ],
+                  ),
                   value: selected.contains(item.id),
                   onChanged: (checked) => update(() {
                     if (checked == true) {

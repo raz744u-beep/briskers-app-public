@@ -78,13 +78,14 @@ class OfflineDocumentEditService {
     required String lineKind,
     DocumentLinePlacement? placement,
   }) async {
-    // Save the invoice and both replay operations in the same transaction.
+    // Save the document and its replay operations in the same transaction.
     await _database.transaction(() async {
       final detail = await _requireCached(businessId, documentId);
       final lines = _lines(detail);
       final localId = _localLineId();
       final netAmount = quantity * unitPrice;
-      lines.insert(documentLineInsertionIndex(lines, placement), {
+      final index = documentLineInsertionIndex(lines, placement);
+      final line = <String, dynamic>{
         'id': localId,
         'name': name,
         'description': description,
@@ -96,7 +97,14 @@ class OfflineDocumentEditService {
         'tax_amount': netAmount * taxRate,
         'line_kind': lineKind,
         '_local_pending': true,
-      });
+      };
+      if (placement != null && detail['kind'] == 'estimate') {
+        final anchor = lines[placement.before ? index : index - 1];
+        await LocalRepairGroups(database: _database).inheritLineGroup(
+          businessId, documentId, anchor, line,
+        );
+      }
+      lines.insert(index, line);
       await _saveDesired(businessId, documentId, detail, lines);
       await _queue(businessId, documentId, 'add_line', {
         'local_line_id': localId,
@@ -975,7 +983,7 @@ class OfflineDocumentEditService {
       final anchor = lines.indexWhere((line) => line['id'] == anchorId);
       if (lineId == null || anchorId == null ||
           index == -1 || anchor == -1 || index == anchor) {
-        throw StateError('The selected invoice item is no longer available.');
+        throw StateError('The selected item is no longer available.');
       }
       if (index == anchor + (before ? -1 : 1)) return detail;
       if (attempt == maxMoves) break;
@@ -992,7 +1000,7 @@ class OfflineDocumentEditService {
       );
       detail = await _api.documentDetail(businessId, documentId);
     }
-    throw StateError('The invoice item could not be placed next to the selected item.');
+    throw StateError('The new item could not be placed next to the selected item.');
   }
 
   Future<Map<String, dynamic>> _refreshPayload(
