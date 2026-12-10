@@ -80,8 +80,9 @@ class _BlankInvoiceSetupScreenState extends State<BlankInvoiceSetupScreen> {
     try {
       final numbers = LocalNumberAllocator(localDatabase);
       if (widget.kind == 'estimate') {
-        final available = await numbers.availableNumbers(widget.businessId, 'estimate');
         final next = await numbers.nextNumber(widget.businessId, 'estimate');
+        final available = (await numbers.availableNumbers(widget.businessId, 'estimate'))
+            .where((number) => number != next).toList();
         if (!mounted) return;
         setState(() {
           _availableEstimates = available;
@@ -114,7 +115,7 @@ class _BlankInvoiceSetupScreenState extends State<BlankInvoiceSetupScreen> {
         }
       });
     } catch (_) {
-      // A pool lookup must not prevent ordinary invoice creation.
+      // A pool lookup must not prevent ordinary document creation.
     } finally {
       if (mounted && _loadingInvoiceNumbers) {
         setState(() => _loadingInvoiceNumbers = false);

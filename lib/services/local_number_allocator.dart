@@ -60,6 +60,24 @@ class LocalNumberAllocator {
       final number=_parse(row.data['number'],kind);
       if(number!=null) (used[number] ??= <String>{}).add(id);
     }
+    if (kind == 'estimate') {
+      // A synced estimate can be hidden locally while its server deletion
+      // is still queued, including older imports with no reservation row.
+      final pendingDeletes = await db.customSelect(
+        "SELECT json_extract(payload_json,'\$.number') AS number,"
+        "json_extract(payload_json,'\$.reservation_id') AS owner_id "
+        "FROM sync_outbox WHERE business_id=? AND entity_type='estimate_delete' "
+        "AND json_valid(payload_json)",
+        variables: [Variable(business)],
+      ).get();
+      for (final row in pendingDeletes) {
+        final number = _parse(row.data['number'], kind);
+        final id = row.readNullable<String>('owner_id');
+        if (number != null && id != null && id.isNotEmpty) {
+          (used[number] ??= {}).add(id);
+        }
+      }
+    }
     // A server list can omit a complete saved invoice. Its printed invoice
     // and job numbers are still occupied until an explicit local deletion.
     final evidence = snapshots ?? (kind == 'estimate'
@@ -84,20 +102,50 @@ class LocalNumberAllocator {
       'WHERE business_id=? AND kind=?',variables:[Variable<String>(business),Variable<String>(kind)]).get();
     if (rows.isNotEmpty && kind != 'estimate') return rows.single.read<int>('next_number');
     final used=usedNumbers ?? await _used(business,kind);
-    var next=rows.singleOrNull?.read<int>('next_number') ?? 1;
-    for(final number in used.keys) { if(number>=next) next=number+1; }
+    final stored = rows.singleOrNull?.read<int>('next_number');
+    var next = stored ?? 1;
+    for (final number in used.keys) {
+      if (number >= next) next = number + 1;
+    }
     if (kind == 'estimate') {
       final held = await db.customSelect(
-        'SELECT MAX(number) AS highest FROM local_number_reservations WHERE business_id=? AND kind=?',
+        'SELECT MAX(number) AS highest FROM local_number_reservations '
+        'WHERE business_id=? AND kind=? AND active=1',
         variables: [Variable(business), Variable(kind)],
       ).getSingle();
       final highest = held.readNullable<int>('highest');
       if (highest != null && highest >= next) next = highest + 1;
+      if (await _markEstimateTailChecked(business) && next == stored && next > 1) {
+        // Older versions could raise the counter again after a successful
+        // release. Recover only its explicitly released, unused immediate
+        // predecessor. A pending delete or an ordinary gap cannot qualify.
+        final released = await db.customSelect(
+          "SELECT 1 FROM local_number_reservations WHERE business_id=? "
+          "AND kind='estimate' AND number=? AND active=0",
+          variables: [Variable(business), Variable(next - 1)],
+        ).getSingleOrNull();
+        if (released != null &&
+            !used.containsKey(next - 1) &&
+            (highest == null || highest < next - 1)) {
+          next--;
+        }
+      }
     }
     await db.customStatement('INSERT INTO local_number_counters VALUES (?,?,?) '
       'ON CONFLICT(business_id,kind) DO UPDATE SET next_number=excluded.next_number',[business,kind,next]);
     return next;
   }
+  Future<bool> _markEstimateTailChecked(String business) async {
+    await db.customStatement(
+      'CREATE TABLE IF NOT EXISTS local_estimate_reuse_upgrade '
+      '(business_id TEXT PRIMARY KEY NOT NULL)',
+    );
+    return await db.customUpdate(
+      'INSERT OR IGNORE INTO local_estimate_reuse_upgrade VALUES (?)',
+      variables: [Variable(business)],
+    ) == 1;
+  }
+
   Future<Set<int>> occupiedNumbers(String business, String kind) async {
     await ensureSchema();
     final used = await _used(business, kind);
@@ -179,6 +227,7 @@ class LocalNumberAllocator {
     await db.transaction(() async {
       await ensureSchema();
       _table(kind);
+      if (kind == 'estimate') await _markEstimateTailChecked(business);
       await db.customStatement('INSERT INTO local_number_counters VALUES (?,?,?) '
         'ON CONFLICT(business_id,kind) DO UPDATE SET next_number=excluded.next_number',[business,kind,value]);
     });

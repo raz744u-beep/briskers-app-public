@@ -24,6 +24,7 @@ class DocumentNumberingSettingsScreen extends StatefulWidget {
 
 class _DocumentNumberingSettingsScreenState
     extends State<DocumentNumberingSettingsScreen> {
+  static const _kinds = ['invoice', 'job', 'estimate'];
   bool _loading = true;
   bool _saving = false;
   String? _error;
@@ -43,10 +44,14 @@ class _DocumentNumberingSettingsScreenState
       final numbers=LocalNumberAllocator(localDatabase);
       final rows=<Map<String,dynamic>>[];
       final available = <String, List<int>>{};
-      for(final kind in const ['invoice','job']) {
+      for (final kind in _kinds) {
+        final next = await numbers.nextNumber(widget.businessId, kind);
         available[kind] = await numbers.availableNumbers(widget.businessId, kind);
-        rows.add({'document_kind':kind,'next_number':await numbers.nextNumber(widget.businessId,kind),
-          'prefix':kind=='job' ? 'J-' : ''});
+        rows.add({
+          'document_kind': kind,
+          'next_number': next,
+          'prefix': switch (kind) { 'job' => 'J-', 'estimate' => 'E-', _ => '' },
+        });
       }
       if (!mounted) return;
       setState(() {
@@ -149,14 +154,14 @@ class _DocumentNumberingSettingsScreenState
             padding: const EdgeInsets.all(16),
             children: [
               const Text(
-                'These numbers are stored on this device. Only the Owner can change them. Existing invoices keep their numbers.',
+                'These numbers are stored on this device. Only the Owner can change them. Existing records keep their numbers.',
               ),
               const SizedBox(height: 16),
               if (_error != null)
                 Text(_error!, style: TextStyle(
                   color: Theme.of(context).colorScheme.error,
                 )),
-              for (final kind in const ['invoice', 'job'])
+              for (final kind in _kinds)
                 Card(
                   child: ListTile(
                     leading: const Icon(Icons.tag,
@@ -186,17 +191,19 @@ class _DocumentNumberingSettingsScreenState
               const SizedBox(height: 16),
               const Text('Available numbers on this device',
                 style: TextStyle(fontWeight: FontWeight.w700)),
-              for (final kind in const ['invoice', 'job'])
+              for (final kind in _kinds)
                 Padding(
                   padding: const EdgeInsets.symmetric(vertical: 8),
                   child: Text('${_title(kind)}: '
-                    '${(_available[kind] ?? const <int>[]).isEmpty ? 'None' : _available[kind]!.map((n) => kind == 'job' ? 'J-$n' : '#$n').join(', ')}'),
+                    '${(_available[kind] ?? const <int>[]).isEmpty ? 'None' : _available[kind]!.map((n) => switch (kind) { 'job' => 'J-$n', 'estimate' => 'E-$n', _ => '#$n' }).join(', ')}'),
                 ),
-              const Text('Choose available numbers when starting a new invoice in Force Offline. Only explicitly released, unused numbers appear here.'),
+              const Text('Choose a released number when starting a new estimate or an offline invoice. '
+                'The pool lists unused numbers that have been released.'),
               if (_saving) const LinearProgressIndicator(),
               const SizedBox(height: 12),
               const Text(
-                'Numbers are assigned offline. Existing numbers are skipped. Delete the latest invoice to reuse its number automatically; assign older freed numbers from the invoice menu.',
+                'The latest released estimate or invoice number can be reused automatically. '
+                'Choose older released numbers when creating the document.',
               ),
               TextButton.icon(
                 onPressed: _saving ? null : _reload,

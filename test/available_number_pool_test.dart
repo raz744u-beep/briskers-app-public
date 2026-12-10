@@ -84,6 +84,54 @@ void main() {
     await expectLater(reuse(), throwsStateError);
   });
 
+  test('deleting the latest unsent estimate makes E-2015 the automatic next number', () async {
+    final drafts = OfflineDocumentDraftService(database: db);
+    final numbers = LocalNumberAllocator(db);
+    await numbers.setNextNumber('shop', 'estimate', 2015);
+    Future<String> createEstimate() => drafts.createStandaloneEstimate(
+      'shop', customerId: 'customer', customerName: 'Synthetic customer',
+    );
+    final deleted = await createEstimate();
+    expect(await numbers.nextNumber('shop', 'estimate'), 2016);
+    await drafts.deleteEstimate('shop', deleted);
+    expect(await numbers.nextNumber('shop', 'estimate'), 2015);
+    final replacement = await createEstimate();
+    expect(replacement, isNot(deleted));
+    expect((await LocalDocumentDetailCache(database: db).load('shop', replacement))?
+        ['document_number'], 'E-2015');
+    expect(await numbers.availableNumbers('shop', 'estimate'), isEmpty);
+    expect(await numbers.nextNumber('shop', 'estimate'), 2016);
+  });
+
+  test('an older skipped tail is recovered once and explicit counter settings persist', () async {
+    final numbers = LocalNumberAllocator(db);
+    await numbers.ensureSchema();
+    await db.customStatement(
+      "INSERT INTO local_number_counters VALUES ('shop','estimate',2016)",
+    );
+    await db.customStatement(
+      "INSERT INTO local_number_reservations VALUES ('shop','estimate',2015,'deleted',0)",
+    );
+    expect(await numbers.nextNumber('shop', 'estimate'), 2015);
+    await numbers.setNextNumber('shop', 'estimate', 2016);
+    expect(await numbers.nextNumber('shop', 'estimate'), 2016);
+    expect(await numbers.availableNumbers('shop', 'estimate'), [2015]);
+  });
+
+  test('a deleted imported estimate holds its number until server confirmation', () async {
+    const imported = '00000000-0000-0000-0000-000000000015';
+    await db.customStatement(
+      "INSERT INTO local_documents(id,business_id,kind,status,document_number,sync_state) "
+      "VALUES (?,'shop','estimate','draft','E-2015','synced')",
+      [imported],
+    );
+    await OfflineDocumentDraftService(database: db).deleteEstimate('shop', imported);
+    final numbers = LocalNumberAllocator(db);
+    expect(await numbers.occupiedNumbers('shop', 'estimate'), {2015});
+    expect(await numbers.availableNumbers('shop', 'estimate'), isEmpty);
+    expect(await numbers.nextNumber('shop', 'estimate'), 2016);
+  });
+
   test('an attempted standalone estimate stays hidden and holds its number', () async {
     final drafts = OfflineDocumentDraftService(database: db);
     final id = await drafts.createStandaloneEstimate(
