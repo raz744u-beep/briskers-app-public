@@ -109,6 +109,25 @@ void main() {
     return auth.authorizeSession(business);
   }
 
+  test('reading the dashboard invoice list only wakes reports and tasks on a real identity repair', () async {
+    final repo = LocalDocumentRepository(database: db);
+    await db.customStatement('DELETE FROM local_document_identity_aliases');
+    var reportChanges = 0;
+    var taskChanges = 0;
+    final reports = db.ownerReportDataUpdates().listen((_) => reportChanges++);
+    final tasks = db.taskStatusUpdates().listen((_) => taskChanges++);
+    try {
+      for (var read = 0; read < 4; read++) {
+        expect((await repo.listByKind(business, kind: 'invoice')).single['id'], original);
+      }
+      await Future<void>.delayed(Duration.zero);
+      expect([reportChanges, taskChanges], [1, 1]);
+    } finally {
+      await reports.cancel();
+      await tasks.cancel();
+    }
+  });
+
   test('proven alias merges only listings, retaining original Closed record and payments across restart and download',() async {
     var repo = LocalDocumentRepository(database:db);
     var rows = await repo.listByKind(business,kind:'invoice');

@@ -27,9 +27,6 @@ class _CountingDashboardReports extends LocalOwnerReports {
   int reads = 0;
 
   @override
-  Stream<void> changes() => const Stream.empty();
-
-  @override
   Future<OwnerReportData> load(String business, {required bool isOwner}) async {
     reads++;
     return OwnerReportData(

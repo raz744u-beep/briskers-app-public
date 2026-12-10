@@ -22,17 +22,23 @@ class LocalDocumentIdentity {
     // Cloud source_metadata.offline_operation_id was read and matched to the
     // exact local creation ID. Require its original numbered J-40 row as well.
     // No heuristic matching, payment acknowledgement or invoice mutation.
-    await db.customStatement('''INSERT OR IGNORE INTO local_document_identity_aliases
+    final inserted = await db.customUpdate('''INSERT OR IGNORE INTO local_document_identity_aliases
       (business_id,alias_id,canonical_id,creation_operation_id,proof)
       SELECT ?,?,?,?,? FROM local_documents d
       JOIN local_jobs j ON j.business_id=d.business_id AND j.id=d.job_id
       WHERE d.business_id=? AND d.id=? AND d.kind='invoice'
         AND d.document_number='6359' AND abs(d.total-7882.11)<0.005
-        AND j.job_number='J-40' AND d.job_id=?''', [
-      gloriaBusiness, gloriaServer, gloriaLocal, gloriaOperation,
-      'Cloud source_metadata.offline_operation_id matches original local invoice and Job creation operation; invoice 6359, J-40, 788211 cents',
-      gloriaBusiness, gloriaLocal, 'local-job-$gloriaOperation',
+        AND j.job_number='J-40' AND d.job_id=?''', variables: const [
+      Variable(gloriaBusiness), Variable(gloriaServer), Variable(gloriaLocal),
+      Variable(gloriaOperation),
+      Variable('Cloud source_metadata.offline_operation_id matches original local invoice and Job creation operation; invoice 6359, J-40, 788211 cents'),
+      Variable(gloriaBusiness), Variable(gloriaLocal), Variable('local-job-$gloriaOperation'),
     ]);
+    // This repair also runs during dashboard reads. Publishing an ignored
+    // insert wakes the report that just read the list and queues another read.
+    if (inserted > 0) {
+      db.notifyUpdates({const TableUpdate('local_document_identity_aliases')});
+    }
   }
 
   Future<String> canonicalId(String business, String id) async {

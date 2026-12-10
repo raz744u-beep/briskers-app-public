@@ -519,6 +519,7 @@ class BriskersLocalDatabase extends _$BriskersLocalDatabase {
   Stream<Set<TableUpdate>> taskStatusUpdates() => tableUpdates(
     const TableUpdateQuery.allOf([
       TableUpdateQuery.onTableName('saved_task_status'),
+      TableUpdateQuery.onTableName('local_document_identity_aliases'),
       TableUpdateQuery.onTableName('local_documents'),
       TableUpdateQuery.onTableName('local_jobs'),
     ]),
