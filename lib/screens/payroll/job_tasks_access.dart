@@ -2,6 +2,8 @@ import 'dart:async';
 import 'package:drift/drift.dart' show Variable;
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart' show kDebugMode;
+import '../../core/briskers_colors.dart';
+import '../../core/employee_role_style.dart';
 import '../../local/briskers_local_database.dart';
 import '../../local/local_database_provider.dart';
 import '../../services/device_owner_authorization.dart';
@@ -219,7 +221,7 @@ class _JobTasksAccessState extends State<JobTasksAccess> {
         staff=[
           for(final person in staff) if(person['id']!=id)person,
           if(id!=null){
-            ...?saved,'id':id,
+            ...?saved, ...?person, 'id':id,
             'name':row.data['assigned_employee_name']??saved?['name']??'Saved mechanic',
             'nickname':nickname,'_nickname_pending':false,
           },
@@ -355,14 +357,31 @@ class _JobTasksAccessState extends State<JobTasksAccess> {
       ]);
     }
     final values={for(final p in staff) p['id']:p};
+    const mechanicSurface = Color(0xFFF0FBF7);
+    const mechanicRadius = BorderRadius.all(Radius.circular(15));
+    String staffLabel(Map<String, dynamic> person) =>
+        person['_nickname_pending'] == true
+            ? 'Loading…'
+            : EmployeeNicknameStore.displayLabel(person, staff);
+    Widget menuOption(String label, EmployeeRoleStyle role) => Row(
+      children: [
+        CircleAvatar(
+          radius: 13,
+          backgroundColor: role.color.withValues(alpha: .14),
+          child: Icon(role.icon, color: role.color, size: 15),
+        ),
+        const SizedBox(width: 8),
+        Expanded(child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis)),
+      ],
+    );
     return Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
       Row(crossAxisAlignment:CrossAxisAlignment.center,children:[
         Expanded(child:Container(
           height:50,
           padding:const EdgeInsets.symmetric(horizontal:11),
           decoration:BoxDecoration(
-            color:const Color(0xFFF0FBF7),
-            borderRadius:BorderRadius.circular(15),
+            color: mechanicSurface,
+            borderRadius: mechanicRadius,
             border:Border.all(color:const Color(0xFF087D63)),
           ),
           child:Column(
@@ -371,25 +390,48 @@ class _JobTasksAccessState extends State<JobTasksAccess> {
             children:[
               const Text('Main Mechanic',maxLines:1,
                 style:TextStyle(fontSize:10,color:Color(0xFF526171),fontWeight:FontWeight.w700)),
-              DropdownButtonHideUnderline(child:DropdownButton<String>(
-              key:ValueKey('main-mechanic-$main'),
-              value:values.containsKey(main)?main:null,
-              isExpanded:true,isDense:true,
-              style:Theme.of(context).textTheme.bodyMedium!.copyWith(fontSize:14,color:const Color(0xFF153E38),fontWeight:FontWeight.w800),
-              icon:const Icon(Icons.arrow_drop_down,color:Color(0xFF076B56)),
-              hint:Text(mainLoaded?'Unassigned':'Loading…'),
-              items:[
-                if(mainLoaded)const DropdownMenuItem<String>(value:null,
-                  child:Text('Unassigned')),
-                for(final entry in values.entries)
-                  DropdownMenuItem<String>(
-                    value:entry.key as String,
-                    child:Text(entry.value['_nickname_pending']==true
-                        ? 'Loading…' : EmployeeNicknameStore.displayLabel(entry.value,staff),
-                      maxLines:1,overflow:TextOverflow.ellipsis)),
-              ],
-              onChanged:busy || !mainLoaded?null:chooseMain,
-            )),
+              Theme(
+                data: Theme.of(context).copyWith(
+                  focusColor: BriskersColors.tabGreen.withValues(alpha: .13),
+                ),
+                child: DropdownButtonHideUnderline(
+                  child: DropdownButton<String>(
+                    key: ValueKey('main-mechanic-$main'),
+                    value: values.containsKey(main) ? main : null,
+                    isExpanded: true,
+                    isDense: true,
+                    dropdownColor: mechanicSurface,
+                    borderRadius: mechanicRadius,
+                    style: Theme.of(context).textTheme.bodyMedium!.copyWith(
+                      fontSize: 14, color: const Color(0xFF153E38), fontWeight: FontWeight.w800,
+                    ),
+                    icon: const Icon(Icons.arrow_drop_down, color: Color(0xFF076B56)),
+                    hint: Text(mainLoaded ? 'Unassigned' : 'Loading…'),
+                    selectedItemBuilder: (_) => [
+                      if (mainLoaded) const Text('Unassigned'),
+                      for (final person in values.values)
+                        Text(staffLabel(person), maxLines: 1, overflow: TextOverflow.ellipsis),
+                    ],
+                    items: [
+                      if (mainLoaded)
+                        DropdownMenuItem<String>(
+                          value: null,
+                          child: menuOption('Unassigned', const EmployeeRoleStyle(
+                            Icons.person_off_outlined, BriskersColors.tabGray,
+                          )),
+                        ),
+                      for (final entry in values.entries)
+                        DropdownMenuItem<String>(
+                          value: entry.key as String,
+                          child: menuOption(staffLabel(entry.value), employeeRoleStyle(
+                            (entry.value['position'] ?? entry.value['position_name'])?.toString(),
+                          )),
+                        ),
+                    ],
+                    onChanged: busy || !mainLoaded ? null : chooseMain,
+                  ),
+                ),
+              ),
             ],
           ),
         )),
