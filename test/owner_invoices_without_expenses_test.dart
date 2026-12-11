@@ -15,6 +15,7 @@ import 'package:briskers_app/services/local_catalog_repository.dart';
 import 'package:briskers_app/services/catalog_sync_service.dart';
 import 'package:briskers_app/services/local_job_work_date.dart';
 import 'package:briskers_app/services/local_owner_reports.dart';
+import 'package:briskers_app/services/local_payroll_repository.dart';
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -133,6 +134,61 @@ void main() {
     await tester.pump(const Duration(milliseconds: 351));
     expect(reports.reads, 1);
     await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('Shop Activity aligns task rows at phone widths', (tester) async {
+    final (db, _) = await _offlineShop(tester);
+    final counts = ValueNotifier<DashboardTaskCounts?>((
+      serviceOpen: 7,
+      serviceInProgress: 2,
+      generalOpen: 0,
+      generalInProgress: 0,
+      overdue: 1,
+    ));
+    addTearDown(counts.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: HomeScreen(
+            businessId: 'shop',
+            roleCode: 'owner',
+            jobsCount: 6,
+            dashboardReports: _CountingDashboardReports(db),
+            dashboardTasks: counts,
+            onCustomersTap: () {},
+            onAppointmentsTap: () {},
+            onJobsTap: () {},
+            onInvoicesTap: () {},
+            onMoreTap: () {},
+          ),
+        ),
+      ),
+    );
+
+    for (final width in [400.0, 320.0]) {
+      await tester.binding.setSurfaceSize(Size(width, 820));
+      await tester.pump();
+      final active = find.text('Active jobs');
+      final service = find.text('Service Tasks');
+      final general = find.text('General Tasks');
+      Finder avatarFor(Finder label) => find.descendant(
+        of: find.ancestor(of: label, matching: find.byType(ListTile)).first,
+        matching: find.byType(CircleAvatar),
+      );
+
+      for (final label in [service, general]) {
+        expect(tester.getTopLeft(label).dx, tester.getTopLeft(active).dx);
+        expect(
+          tester.getCenter(avatarFor(label)).dx,
+          tester.getCenter(avatarFor(active)).dx,
+        );
+      }
+      expect(find.widgetWithText(TextButton, '7 Open'), findsOneWidget);
+      expect(find.widgetWithText(TextButton, '2 In Progress'), findsOneWidget);
+      expect(find.widgetWithText(TextButton, '0 Open'), findsOneWidget);
+      expect(find.widgetWithText(TextButton, '0 In Progress'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    }
   });
 
   testWidgets('Owner opens Items and Expenses separately from the review card', (

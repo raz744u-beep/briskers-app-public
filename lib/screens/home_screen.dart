@@ -1627,47 +1627,46 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     ));
   }
 
-  Widget _dashboardTaskRow({required bool general, required int? open, required int? started}) {
-    final color = widget.navigationColors[ShopNavigationSection.tasks] ??
-        ShopNavigationSection.tasks.color;
-    Widget pill(String label, String filter, int? count, Color ink, Color background) =>
-        TextButton(
-          style: TextButton.styleFrom(
-            foregroundColor: ink,
-            backgroundColor: background,
-            padding: const EdgeInsets.symmetric(horizontal: 8),
-            minimumSize: const Size(0, 30),
-            textStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
-          ),
-          onPressed: () => _openDashboardTasks(general: general, status: filter),
-          child: Text('${count ?? '—'} $label'),
-        );
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 3),
-      child: Wrap(
-        spacing: 8,
-        runSpacing: 0,
-        alignment: WrapAlignment.spaceBetween,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        children: [
-          Row(mainAxisSize: MainAxisSize.min, children: [
-            CircleAvatar(
-              radius: 18,
-              backgroundColor: color.withValues(alpha: .12),
-              foregroundColor: color,
-              child: Icon(general ? Icons.checklist : Icons.assignment_outlined, size: 20),
-            ),
-            const SizedBox(width: 8),
-            Text(general ? 'General Tasks' : 'Service Tasks',
-              style: const TextStyle(fontWeight: FontWeight.w700)),
-          ]),
-          Row(mainAxisSize: MainAxisSize.min, children: [
-            pill('Open', 'Not Started', open, const Color(0xFF654300), const Color(0xFFF7E5B9)),
-            const SizedBox(width: 4),
-            pill('In Progress', 'In Progress', started, const Color(0xFF164E83), const Color(0xFFD8E8FB)),
-          ]),
-        ],
+  Widget _dashboardTaskPills({
+    required bool general,
+    required int? open,
+    required int? started,
+  }) {
+    Widget pill(
+      String label,
+      String filter,
+      int? count,
+      Color ink,
+      Color background,
+    ) => TextButton(
+      style: TextButton.styleFrom(
+        foregroundColor: ink,
+        backgroundColor: background,
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+        minimumSize: const Size(0, 30),
+        textStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
       ),
+      onPressed: () => _openDashboardTasks(general: general, status: filter),
+      child: Text('${count ?? '—'} $label'),
+    );
+    return Wrap(
+      spacing: 4,
+      children: [
+        pill(
+          'Open',
+          'Not Started',
+          open,
+          const Color(0xFF654300),
+          const Color(0xFFF7E5B9),
+        ),
+        pill(
+          'In Progress',
+          'In Progress',
+          started,
+          const Color(0xFF164E83),
+          const Color(0xFFD8E8FB),
+        ),
+      ],
     );
   }
 
@@ -1694,37 +1693,53 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     Widget dashboardRow(
       ShopNavigationSection section,
       String title,
-      VoidCallback onTap, {
-      required int? count,
+      VoidCallback? onTap, {
+      int? count,
       IconData? icon,
+      Widget? statusActions,
       bool showReviewStatus = false,
       String? subtitle,
     }) {
       final color = widget.navigationColors[section] ?? section.color;
+      final label = Text(title, style: rowStyle);
       return ListTile(
+        minVerticalPadding: statusActions == null ? null : 4,
         leading: CircleAvatar(
           backgroundColor: color.withValues(alpha: 0.12),
           foregroundColor: color,
           child: Icon(icon ?? section.icon, size: 21),
         ),
-        title: Text(title, style: rowStyle),
+        title: statusActions == null
+            ? label
+            : Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 6,
+                children: [label, statusActions],
+              ),
         subtitle: subtitle == null ? null : Text(subtitle),
-        trailing: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (showReviewStatus)
-              _DashboardReviewBadge(count: count)
-            else
-              _DashboardCountPill(count: count, accent: color, textStyle: rowStyle),
-            const SizedBox(width: 6),
-            SizedBox(
-              width: 18,
-              child: subtitle == null
-                  ? null
-                  : Icon(Icons.chevron_right, color: color, size: 18),
-            ),
-          ],
-        ),
+        trailing: statusActions != null
+            ? null
+            : Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (showReviewStatus)
+                    _DashboardReviewBadge(count: count)
+                  else
+                    _DashboardCountPill(
+                      count: count,
+                      accent: color,
+                      textStyle: rowStyle,
+                    ),
+                  const SizedBox(width: 6),
+                  SizedBox(
+                    width: 18,
+                    child: subtitle == null
+                        ? null
+                        : Icon(Icons.chevron_right, color: color, size: 18),
+                  ),
+                ],
+              ),
         onTap: onTap,
       );
     }
@@ -1752,11 +1767,23 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               valueListenable: tasks,
               builder: (_, counts, _) => Column(children: [
                 const Divider(height: 1, indent: 16, endIndent: 16),
-                _dashboardTaskRow(general: false,
-                  open: counts?.serviceOpen, started: counts?.serviceInProgress),
+                dashboardRow(
+                  ShopNavigationSection.tasks, 'Service Tasks', null,
+                  icon: Icons.assignment_outlined,
+                  statusActions: _dashboardTaskPills(
+                    general: false, open: counts?.serviceOpen,
+                    started: counts?.serviceInProgress,
+                  ),
+                ),
                 const Divider(height: 1, indent: 16, endIndent: 16),
-                _dashboardTaskRow(general: true,
-                  open: counts?.generalOpen, started: counts?.generalInProgress),
+                dashboardRow(
+                  ShopNavigationSection.tasks, 'General Tasks', null,
+                  icon: Icons.checklist,
+                  statusActions: _dashboardTaskPills(
+                    general: true, open: counts?.generalOpen,
+                    started: counts?.generalInProgress,
+                  ),
+                ),
               ]),
             ),
         ]),
