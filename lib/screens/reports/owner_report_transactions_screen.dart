@@ -71,6 +71,7 @@ class _OwnerReportTransactionsScreenState
   };
   _InvoiceDateOrder get _invoiceDateOrder => _invoiceDateOrders[_basis]!;
   bool _loading = false;
+  int _refreshRequest = 0;
   bool _savingMatch = false;
   String? _error;
   static final _currency = NumberFormat.simpleCurrency(locale: 'en_US');
@@ -154,26 +155,29 @@ class _OwnerReportTransactionsScreenState
     await widget.onPeriodChanged?.call(period);
   }
 
-  Future<void> _refresh() async {
-    if (!widget.isOwner || widget.reload == null || _loading) return;
+  Future<void> _refresh({bool afterInvoice = false}) async {
+    final load = widget.reload;
+    if (!widget.isOwner || load == null || (_loading && !afterInvoice)) return;
+    // An earlier manual refresh may have read the invoice before it was saved.
+    final request = ++_refreshRequest;
+    bool current() => mounted && request == _refreshRequest;
     setState(() => _loading = true);
     try {
-      final next = await widget.reload!();
+      final next = await load();
+      if (!current()) return;
       if (next.business != widget.businessId) {
         throw StateError('Business changed');
       }
-      if (mounted) {
-        setState(() {
-          _data = next;
-          _error = null;
-        });
-      }
+      setState(() {
+        _data = next;
+        _error = null;
+      });
     } catch (_) {
-      if (mounted) {
+      if (current()) {
         setState(() => _error = 'Saved transactions could not be refreshed.');
       }
     } finally {
-      if (mounted) setState(() => _loading = false);
+      if (current()) setState(() => _loading = false);
     }
   }
 
@@ -198,7 +202,7 @@ class _OwnerReportTransactionsScreenState
         ),
       ),
     );
-    if (mounted) await _refresh();
+    if (mounted) await _refresh(afterInvoice: true);
   }
 
   Future<void> _paymentReview(ReportPeriodEntry entry) async {
@@ -1018,7 +1022,7 @@ class _OwnerReportTransactionsScreenState
         actions: [
           IconButton(
             tooltip: 'Refresh local transactions',
-            onPressed: _loading ? null : _refresh,
+            onPressed: _loading || widget.reload == null ? null : _refresh,
             icon: const Icon(Icons.refresh, color: Colors.white),
           ),
         ],

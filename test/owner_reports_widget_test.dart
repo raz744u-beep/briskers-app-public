@@ -63,6 +63,7 @@ void main() {
               context,
               snapshot: report.future,
               cached: null,
+              reload: () async => fixture(),
             ),
             child: const Text('Open'),
           ),
@@ -94,6 +95,7 @@ void main() {
     await tester.pumpWidget(MaterialApp(home: Builder(builder: (context) =>
       Scaffold(body: TextButton(onPressed: () => OwnerReportsScreen.showQuickView(
         context, snapshot: Future.value(snapshot), cached: snapshot,
+        reload: () async => snapshot.data,
       ), child: const Text('Open'))),
     )));
     await tester.tap(find.text('Open'));
@@ -110,6 +112,97 @@ void main() {
     Navigator.of(tester.element(find.byType(OwnerReportTransactionsScreen))).pop();
     await tester.pumpAndSettle();
     expect(find.byTooltip('Close Quick View'), findsOneWidget);
+  });
+
+  testWidgets('Quick View balance due refreshes after returning from an invoice', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final saved = fixture();
+    OwnerReportData report({required bool closed}) => OwnerReportData(
+      business: 'shop',
+      invoices: [
+        {
+          ...saved.invoices.single,
+          'status': closed ? 'closed' : 'open',
+          'paid_amount': closed ? 108 : 50,
+        },
+        {
+          'id': 'remaining',
+          'kind': 'invoice',
+          'customer_name': 'Second customer',
+          'document_number': '6379',
+          'document_date': '2026-11-18',
+          'status': 'open',
+          'total_amount': 25,
+          'tax_amount': 0,
+          'paid_amount': 0,
+        },
+      ],
+      jobs: [],
+      expenses: [],
+      labor: [],
+      transactions: saved.transactions,
+    );
+    final openReport = report(closed: false);
+    final snapshot = OwnerReportsScreen.prepareQuickView(
+      openReport,
+      [OwnerReportMetric.balanceDue],
+      ReportPeriod(DateTime(2026, 11), DateTime(2026, 11, 30)),
+    );
+    final earlyRead = Completer<OwnerReportData>();
+    var reads = 0;
+    await tester.pumpWidget(MaterialApp(
+      home: Builder(builder: (context) => Scaffold(
+        body: TextButton(
+          onPressed: () => OwnerReportsScreen.showQuickView(
+            context,
+            snapshot: Future.value(snapshot),
+            cached: snapshot,
+            reload: () {
+              reads++;
+              return reads == 1
+                  ? earlyRead.future
+                  : Future.value(report(closed: true));
+            },
+          ),
+          child: const Text('Open Quick View'),
+        ),
+      )),
+    ));
+    await tester.tap(find.text('Open Quick View'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Balance Due'));
+    await tester.pumpAndSettle();
+    expect(find.text(r'$83.00'), findsOneWidget);
+
+    // Finish a manual read with pre-close figures after returning from the
+    // invoice. Only the read that started after returning can replace totals.
+    await tester.tap(find.byTooltip('Refresh local transactions'));
+    await tester.pump();
+    expect(reads, 1);
+    final invoice = find.text('#6380 · Jennifer');
+    await tester.tap(invoice);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    final document = find.byType(JobDocumentScreen);
+    expect(tester.widget<JobDocumentScreen>(document).documentId, 'invoice');
+    Navigator.of(tester.element(document)).pop();
+    await tester.pumpAndSettle();
+
+    expect(reads, 2);
+    expect(invoice, findsNothing);
+    expect(find.text('#6379 · Second customer'), findsOneWidget);
+    expect(find.text(r'$83.00'), findsNothing);
+    expect(find.text(r'$25.00'), findsNWidgets(2));
+    expect(find.text('Invoices with balance due'), findsOneWidget);
+
+    earlyRead.complete(openReport);
+    await tester.pumpAndSettle();
+    expect(invoice, findsNothing);
+    expect(find.text(r'$25.00'), findsNWidgets(2));
   });
 
   TestWidgetsFlutterBinding.ensureInitialized();

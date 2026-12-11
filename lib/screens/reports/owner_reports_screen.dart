@@ -39,6 +39,7 @@ class OwnerReportsScreen extends StatefulWidget {
     BuildContext context, {
     required Future<OwnerQuickViewSnapshot?> snapshot,
     required OwnerQuickViewSnapshot? cached,
+    required Future<OwnerReportData> Function() reload,
     Widget? sharedBottomNavigationBar,
   }) {
     final theme = moduleModalTheme(
@@ -78,7 +79,7 @@ class OwnerReportsScreen extends StatefulWidget {
                           ),
                         ],
                       ),
-                      _quickViewTiles(context, report, sharedBottomNavigationBar),
+                      _quickViewTiles(context, report, sharedBottomNavigationBar, reload),
                       if (report == null)
                         Padding(
                           padding: const EdgeInsets.only(top: 8),
@@ -138,6 +139,7 @@ class OwnerReportsScreen extends StatefulWidget {
     BuildContext context,
     OwnerQuickViewSnapshot? report,
     Widget? sharedBottomNavigationBar,
+    Future<OwnerReportData> Function() reload,
   ) {
     final tiles = report?.tiles ?? [
       for (final metric in OwnerReportMetric.defaults)
@@ -154,7 +156,7 @@ class OwnerReportsScreen extends StatefulWidget {
         for (final tile in tiles)
           _quickViewTile(context, tile.metric, tile.title, tile.value,
             onTap: report == null ? null : () => _openQuickViewMetric(
-              context, report, tile.metric, sharedBottomNavigationBar,
+              context, report, tile.metric, sharedBottomNavigationBar, reload,
             ),
           ),
       ],
@@ -179,6 +181,7 @@ class OwnerReportsScreen extends StatefulWidget {
     OwnerQuickViewSnapshot report,
     OwnerReportMetric metric,
     Widget? dock,
+    Future<OwnerReportData> Function() reload,
   ) async {
     final data = report.data;
     Future<void> open(Widget screen) =>
@@ -195,7 +198,7 @@ class OwnerReportsScreen extends StatefulWidget {
     if (basis != null) {
       await open(OwnerReportTransactionsScreen(
         businessId: data.business, isOwner: true, data: data, period: report.period,
-        initialBasis: basis, sharedBottomNavigationBar: dock,
+        initialBasis: basis, sharedBottomNavigationBar: dock, reload: reload,
       ));
       return;
     }

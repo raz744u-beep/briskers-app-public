@@ -1551,6 +1551,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       context,
       snapshot: refresh,
       cached: _quickViewCached,
+      reload: () => _closeoutReports.load(
+        business,
+        isOwner: mounted && widget.roleCode == 'owner' && widget.businessId == business,
+      ),
       sharedBottomNavigationBar: widget.estimatesNavigationBar,
     );
     if (mounted && widget.businessId == business && _quickViewCached == null &&
