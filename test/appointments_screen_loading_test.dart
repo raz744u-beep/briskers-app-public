@@ -29,6 +29,8 @@ class _Appointments extends LocalAppointmentRepository {
   bool fresh = false;
   bool bootstrapped = true;
   bool canCheckIn = false;
+  bool checkInPending = false;
+  String? localId;
   String syncState = 'synced';
   String status = 'confirmed';
   String? checkedInJob;
@@ -61,6 +63,8 @@ class _Appointments extends LocalAppointmentRepository {
           '${fresh ? 'Fresh' : 'Saved'} $filter ${search ?? ''}',
         ),
         'can_check_in': canCheckIn,
+        'check_in_pending': checkInPending,
+        if (localId != null) 'id': localId,
         'status': status,
         'sync_state': syncState,
         'job_id': checkedInJob,
@@ -425,6 +429,37 @@ void main() {
       expect(sync.pulls, 3);
     },
   );
+
+  testWidgets('a locally booked appointment can be checked in at phone width', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await BriskersConnectionModeController.instance.setMode(
+      BriskersConnectionMode.offline,
+    );
+    repository.localId = 'local-appointment-booked';
+    repository.syncState = 'pending';
+    sync.onCheckIn = () => repository.checkInPending = true;
+    await show(tester);
+    await tester.tap(find.text('Saved today '));
+    await tester.pumpAndSettle();
+    expect(find.text('Appointment changes saved locally'), findsOneWidget);
+    await tester.tap(find.text('Check in'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Check In'));
+    await tester.pumpAndSettle();
+    expect(find.text(tr('checkedIn')), findsOneWidget);
+    await tester.tap(find.text('Saved today '));
+    await tester.pumpAndSettle();
+    expect(find.text('Checked in on this device'), findsOneWidget);
+    expect(find.text('Check in'), findsNothing);
+    expect(find.text(tr('noShow')), findsNothing);
+    expect(sync.checkIns, 1);
+    expect(sync.flushes, 0);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets(
     'switching a stalled Force Online load offline paints cache immediately',

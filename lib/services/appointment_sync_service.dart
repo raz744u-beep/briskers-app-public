@@ -442,6 +442,12 @@ class AppointmentSyncService {
       final syncState = row.read<String>('sync_state');
       if (noShow && syncState == 'pending' &&
           appointmentId.startsWith('local-appointment-')) {
+        final checkIn = await _database.customSelect(
+          """SELECT 1 FROM sync_outbox WHERE business_id=? AND entity_id=?
+             AND entity_type='appointment_checkin' AND state='pending' LIMIT 1""",
+          variables: [Variable(businessId), Variable(appointmentId)],
+        ).getSingleOrNull();
+        if (checkIn != null) throw StateError('The appointment is checked in.');
         final create = await _database.customSelect(
           "SELECT id FROM sync_outbox WHERE business_id=? AND entity_id=? "
           "AND entity_type='appointment_create' AND state IN ('pending','inflight')",
@@ -1146,10 +1152,9 @@ class AppointmentSyncService {
 
       final appointment = rows.first;
       final syncState = appointment.read<String>('sync_state');
-      if (syncState == 'conflict') {
+      if (syncState == 'conflict' || syncState == 'pending_delete') {
         throw StateError(
-          'This appointment has a sync conflict and cannot be checked in '
-          'until it is resolved.',
+          'Resolve the pending appointment change before checking in.',
         );
       }
 
@@ -1163,7 +1168,9 @@ class AppointmentSyncService {
         throw StateError('This appointment cannot be checked in.');
       }
 
-      if (appointment.read<int>('can_check_in') != 1) {
+      final pendingCreate = syncState == 'pending' &&
+          appointmentId.startsWith('local-appointment-');
+      if (appointment.read<int>('can_check_in') != 1 && !pendingCreate) {
         throw StateError(
           'This account does not have permission to check in the appointment.',
         );
@@ -1187,6 +1194,17 @@ class AppointmentSyncService {
       ).get();
 
       if (existing.isEmpty) {
+        if (syncState == 'pending') {
+          final prerequisite = await _database.customSelect(
+            """SELECT 1 FROM sync_outbox WHERE business_id=? AND entity_id=?
+               AND entity_type=? AND state IN ('pending','inflight') LIMIT 1""",
+            variables: [Variable(businessId), Variable(appointmentId),
+              Variable(pendingCreate ? 'appointment_create' : 'appointment_edit')],
+          ).getSingleOrNull();
+          if (prerequisite == null) {
+            throw StateError('Resolve pending appointment changes first.');
+          }
+        }
         final operationId = _operationId('checkin');
         await _database.customStatement(
           '''
@@ -1264,6 +1282,30 @@ class AppointmentSyncService {
           "UPDATE local_appointments SET status='no_show',sync_state='pending', "
           'can_check_in=0 WHERE business_id=? AND id=?', [businessId,serverId],
         );
+      } else {
+        // Keep the check-in queued behind its appointment, including the
+        // original operation ID used by the server to deduplicate retries.
+        final checkIn = await _database.customSelect(
+          """SELECT id, payload_json FROM sync_outbox WHERE business_id=?
+             AND entity_type='appointment_checkin' AND entity_id=?
+             AND state='pending' LIMIT 1""",
+          variables: [Variable(businessId), Variable(localId)],
+        ).getSingleOrNull();
+        if (checkIn != null) {
+          final payload = Map<String, dynamic>.from(
+            jsonDecode(checkIn.read<String>('payload_json')) as Map,
+          );
+          payload['appointment_id'] = serverId;
+          await _database.customStatement(
+            """UPDATE sync_outbox SET entity_id=?, payload_json=?, base_row_version=?
+               WHERE id=?""",
+            [serverId, jsonEncode(payload), serverVersion, checkIn.read<int>('id')],
+          );
+          await _database.customStatement(
+            "UPDATE local_appointments SET sync_state='pending' "
+            'WHERE business_id=? AND id=?', [businessId, serverId],
+          );
+        }
       }
       await _database.customStatement(
         'DELETE FROM sync_outbox WHERE id=? AND business_id=?',
@@ -1625,9 +1667,26 @@ class AppointmentSyncService {
           await LocalJobQuarantine.assertReplayAllowed(
             _database, businessId, outboxId: outboxId,
           );
+          final pendingEdit = await _database.customSelect(
+            "SELECT id FROM sync_outbox WHERE id=? AND state='pending'",
+            variables: [Variable(outboxId)],
+          ).getSingleOrNull();
+          if (pendingEdit == null) return;
+          // The edit and check-in are ordered changes to the same revision.
+          await _database.customStatement(
+            """UPDATE sync_outbox SET base_row_version=? WHERE business_id=?
+               AND entity_id=? AND entity_type='appointment_checkin'
+               AND state='pending' AND attempt_count=0 AND last_attempt_at IS NULL""",
+            [version, businessId, appointmentId],
+          );
           await _database.customStatement(
             """UPDATE local_appointments SET row_version=?,
-               sync_state='synced' WHERE business_id=? AND id=?
+               sync_state=CASE WHEN EXISTS (
+                 SELECT 1 FROM sync_outbox o
+                 WHERE o.business_id=local_appointments.business_id
+                   AND o.entity_id=local_appointments.id
+                   AND o.entity_type='appointment_checkin' AND o.state='pending'
+               ) THEN 'pending' ELSE 'synced' END WHERE business_id=? AND id=?
                AND sync_state='pending'""",
             [version,businessId,appointmentId],
           );
@@ -1680,9 +1739,17 @@ class AppointmentSyncService {
     for (final queued in rows) {
       final fresh = await _database.customSelect(
         '''
-        SELECT *
-        FROM sync_outbox
-        WHERE id = ? AND state = 'pending'
+        SELECT o.*
+        FROM sync_outbox o
+        JOIN local_appointments a
+          ON a.business_id=o.business_id AND a.id=o.entity_id
+        WHERE o.id = ? AND o.state = 'pending' AND a.sync_state = 'pending'
+          AND o.entity_id NOT LIKE 'local-appointment-%'
+          AND NOT EXISTS (
+            SELECT 1 FROM sync_outbox edit
+            WHERE edit.business_id=o.business_id AND edit.entity_id=o.entity_id
+              AND edit.entity_type='appointment_edit' AND edit.state='pending'
+          )
         LIMIT 1
         ''',
         variables: [

@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:briskers_app/local/briskers_local_database.dart';
 import 'package:briskers_app/services/appointment_sync_service.dart';
 import 'package:briskers_app/services/briskers_api.dart';
+import 'package:briskers_app/services/local_appointment_repository.dart';
 
 class _FakeAppointmentApi extends BriskersApi {
   _FakeAppointmentApi({
@@ -15,6 +16,8 @@ class _FakeAppointmentApi extends BriskersApi {
   final bool conflict;
   final bool revokeAll;
   var pullCalls = 0;
+  int expectedCheckInVersion = 3;
+  final checkInOperationIds = <String>[];
 
   @override
   Future<Map<String, dynamic>> syncPullAppointments(
@@ -89,6 +92,7 @@ class _FakeAppointmentApi extends BriskersApi {
     required String operationId,
     required int? expectedRowVersion,
   }) async {
+    checkInOperationIds.add(operationId);
     if (conflict) {
       return {
         'status': 'conflict',
@@ -119,7 +123,7 @@ class _FakeAppointmentApi extends BriskersApi {
       };
     }
 
-    expect(expectedRowVersion, 3);
+    expect(expectedRowVersion, expectedCheckInVersion);
     return {
       'status': 'applied',
       'job_id': 'job-1',
@@ -268,6 +272,46 @@ void main() {
     expect(outbox.read<String>('last_error'), contains('row_version_mismatch'));
 
     await database.close();
+  });
+
+  test('an offline appointment carries its check-in to its server ID', () async {
+    final database = BriskersLocalDatabase(NativeDatabase.memory());
+    addTearDown(database.close);
+    final api = _FakeAppointmentApi()..expectedCheckInVersion = 1;
+    final sync = AppointmentSyncService(api: api, database: database);
+    final repository = LocalAppointmentRepository(database: database);
+    await database.customStatement(
+      "INSERT INTO local_appointments "
+      "(id,business_id,customer_id,starts_at,ends_at,status,title,can_check_in,sync_state) "
+      "VALUES ('local-appointment-booked','business-1','customer-1',1,2,'confirmed','Service',0,'pending')",
+    );
+    await database.customStatement(
+      """INSERT INTO sync_outbox (business_id,entity_type,entity_id,operation,
+         payload_json,state,attempt_count,created_at)
+         VALUES ('business-1','appointment_create','local-appointment-booked',
+         'create','{}','pending',0,1)""",
+    );
+    const id = 'local-appointment-booked';
+    expect((await repository.appointment('business-1', id))?['check_in_pending'], false);
+    await sync.queueCheckIn('business-1', id);
+    await sync.queueCheckIn('business-1', id);
+    expect((await repository.appointment('business-1', id))?['check_in_pending'], true);
+    expect(await sync.flush('business-1'), isEmpty);
+    expect(api.checkInOperationIds, isEmpty);
+    final create = await database.customSelect(
+      "SELECT id FROM sync_outbox WHERE entity_type='appointment_create'",
+    ).getSingle();
+    await sync.acknowledgeCreatedAppointment(
+      'business-1', id, 'appt-1', create.read<int>('id'),
+    );
+    expect(await repository.appointment('business-1', id), isNull);
+    expect((await repository.appointment('business-1', 'appt-1'))?['check_in_pending'], true);
+    expect(await sync.flush('business-1'), {'appt-1': 'job-1'});
+    expect(api.checkInOperationIds, hasLength(1));
+    final checkedIn = await repository.appointment('business-1', 'appt-1');
+    expect(checkedIn?['status'], 'arrived');
+    expect(checkedIn?['job_id'], 'job-1');
+    expect(checkedIn?['check_in_pending'], false);
   });
 
   test('permission revoke-all removes appointment cache and queue', () async {

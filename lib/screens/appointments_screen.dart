@@ -367,6 +367,10 @@ class _AppointmentsScreenState extends State<AppointmentsScreen> {
     }
 
     try {
+      if (_canManage) {
+        await _appointmentSync.flushCreates(businessId);
+        await _appointmentSync.flushEdits(businessId);
+      }
       await _appointmentSync.flushNoShows(businessId);
       final appliedJobs = await _appointmentSync.flush(businessId);
       if (appliedJobs.isNotEmpty) {
@@ -842,6 +846,7 @@ class _AppointmentsScreenState extends State<AppointmentsScreen> {
   }
 
   bool _canMarkNoShow(Map<String, dynamic> item) {
+    if (item['check_in_pending'] == true) return false;
     final syncState = item['sync_state'] ?? 'synced';
     final pendingCreate = syncState == 'pending' &&
         (item['id']?.toString().startsWith('local-appointment-') ?? false);
@@ -854,17 +859,23 @@ class _AppointmentsScreenState extends State<AppointmentsScreen> {
     );
   }
 
-  Future<void> _checkIn(Map<String, dynamic> item) async {
-    if (!_canCheckIn || item['can_check_in'] != true) return;
-
-    final syncState = item['sync_state']?.toString() ?? 'synced';
-    if (syncState == 'conflict') {
-      setState(() {
-        _error =
-            'This appointment changed elsewhere. Reconnect and refresh before checking it in.';
-      });
-      return;
+  bool _canRequestCheckIn(Map<String, dynamic> item) {
+    final state = item['sync_state']?.toString() ?? 'synced';
+    final status = item['status']?.toString();
+    if (!_canCheckIn || item['job_id'] != null ||
+        item['check_in_pending'] == true ||
+        !{'confirmed', 'tentative'}.contains(status)) {
+      return false;
     }
+    final pendingCreate = _canManage && state == 'pending' &&
+        (item['id']?.toString().startsWith('local-appointment-') ?? false);
+    return pendingCreate || (item['can_check_in'] == true &&
+        (state == 'synced' || (state == 'pending' && item['edit_pending'] == true)));
+  }
+
+  Future<void> _checkIn(Map<String, dynamic> item) async {
+    if (!_canRequestCheckIn(item)) return;
+    if (_checkingInId != null || item['check_in_pending'] == true) return;
 
     final businessId = widget.businessId;
     final visibility = _jobVisibility;
@@ -875,7 +886,7 @@ class _AppointmentsScreenState extends State<AppointmentsScreen> {
           'Briskers will save the check-in on this device immediately. If offline, the linked job will be created when the connection returns.',
       action: 'Check In',
     );
-    if (!confirmed || !mounted || !_canCheckIn ||
+    if (!confirmed || !mounted || !_canCheckIn || _checkingInId != null ||
         widget.businessId != businessId || !visibility.isCurrent(generation)) {
       return;
     }
@@ -924,12 +935,13 @@ class _AppointmentsScreenState extends State<AppointmentsScreen> {
           : null;
 
       if (jobId == null || jobId.isEmpty) {
+        final message = local == null
+            ? 'Check-in recorded. Reopen the appointment to see its current status.'
+            : local['sync_state'] == 'conflict'
+            ? 'Check-in needs review. The appointment changed on another device.'
+            : 'Checked in on this device. The linked job will be available after sync.';
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text(
-              'Check-in saved on this device. It will sync automatically when Briskers reconnects.',
-            ),
-          ),
+          SnackBar(content: Text(message)),
         );
         return;
       }
@@ -941,20 +953,7 @@ class _AppointmentsScreenState extends State<AppointmentsScreen> {
         return;
       }
 
-      await Navigator.push<void>(
-        context,
-        MaterialPageRoute(
-          builder: (_) => JobDetailScreen(
-            businessId: businessId,
-            jobId: jobId,
-            roleCode: widget.roleCode,
-          ),
-        ),
-      );
-      if (mounted && widget.businessId == businessId &&
-          visibility.isCurrent(generation)) {
-        await _load(afterMutation: true);
-      }
+      await _openCheckedInJob(local!);
     } catch (error) {
       if (mounted && widget.businessId == businessId) {
         setState(() => _error = error.toString());
@@ -967,6 +966,34 @@ class _AppointmentsScreenState extends State<AppointmentsScreen> {
     }
   }
 
+  Future<void> _openCheckedInJob(Map<String, dynamic> item) async {
+    if (!_canManage) return;
+    final businessId = widget.businessId;
+    final visibility = _jobVisibility;
+    final generation = visibility.epoch;
+    final jobId = item['job_id']?.toString();
+    if (jobId == null || jobId.isEmpty) return;
+    final visible = await visibility.filter([item], jobIdKey: 'job_id');
+    if (!mounted || widget.businessId != businessId ||
+        !visibility.isCurrent(generation) || visible.isEmpty) {
+      return;
+    }
+    await Navigator.push<void>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => JobDetailScreen(
+          businessId: businessId,
+          jobId: jobId,
+          roleCode: widget.roleCode,
+        ),
+      ),
+    );
+    if (mounted && widget.businessId == businessId &&
+        visibility.isCurrent(generation)) {
+      await _load(afterMutation: true);
+    }
+  }
+
   Future<void> _showOptions(Map<String, dynamic> item) async {
     if (!_canManage && !_canCheckIn) return;
 
@@ -974,17 +1001,16 @@ class _AppointmentsScreenState extends State<AppointmentsScreen> {
     final syncState = item['sync_state']?.toString() ?? 'synced';
     final queued = syncState == 'pending';
     final conflict = syncState == 'conflict';
-    final canEdit = AppointmentActionPolicy.canEdit(
+    final checkInPending = queued && item['check_in_pending'] == true;
+    final canOpenJob = _canManage && item['job_id'] != null;
+    final canEdit = !checkInPending && AppointmentActionPolicy.canEdit(
       canManage: _canManage,
       isOwner: widget.roleCode == 'owner',
       linkedJob: item['job_id'] != null,
       status: status,
       conflict: conflict,
     );
-    final canCheckIn = _canCheckIn &&
-        item['can_check_in'] == true &&
-        item['job_id'] == null &&
-        !queued && !conflict;
+    final canCheckIn = _canRequestCheckIn(item);
     final canCancel = AppointmentActionPolicy.canCancel(
       canManage: _canManage,
       linkedJob: item['job_id'] != null,
@@ -1041,6 +1067,13 @@ class _AppointmentsScreenState extends State<AppointmentsScreen> {
                 title: const Text('Check in'),
                 onTap: () => Navigator.pop(sheetContext, 'checkin'),
               ),
+            if (canOpenJob)
+              ListTile(
+                leading: const Icon(Icons.build_outlined,
+                    color: BriskersColors.appointments),
+                title: const Text('Open job'),
+                onTap: () => Navigator.pop(sheetContext, 'open_job'),
+              ),
             if (_canMarkNoShow(item))
               ListTile(
                 leading: const Icon(Icons.person_off_outlined,
@@ -1054,10 +1087,16 @@ class _AppointmentsScreenState extends State<AppointmentsScreen> {
                 title: Text('No show saved locally'),
                 subtitle: Text('Waiting to sync'),
               )
+            else if (checkInPending)
+              const ListTile(
+                leading: Icon(Icons.cloud_upload_outlined),
+                title: Text('Checked in on this device'),
+                subtitle: Text('Linked job will be available after sync'),
+              )
             else if (queued)
               const ListTile(
                 leading: Icon(Icons.cloud_upload_outlined),
-                title: Text('Check-in saved locally'),
+                title: Text('Appointment changes saved locally'),
                 subtitle: Text('Waiting to sync'),
               ),
             if (conflict && status == 'no_show')
@@ -1135,6 +1174,9 @@ class _AppointmentsScreenState extends State<AppointmentsScreen> {
       case 'checkin':
         await _checkIn(item);
         break;
+      case 'open_job':
+        await _openCheckedInJob(item);
+        break;
       case 'cancel':
         await _cancelAppointment(item);
         break;
@@ -1187,7 +1229,11 @@ class _AppointmentsScreenState extends State<AppointmentsScreen> {
   }
 
   Widget _statusPill(Map<String, dynamic> item) {
-    final status = item['status']?.toString() ?? 'confirmed';
+    final locallyCheckedIn = item['sync_state'] == 'pending' &&
+        item['check_in_pending'] == true;
+    final status = locallyCheckedIn
+        ? 'arrived'
+        : item['status']?.toString() ?? 'confirmed';
     final color = _statusColor(status);
     final locked =
         item['job_id'] != null || {'arrived', 'finished'}.contains(status);
