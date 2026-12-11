@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/formatters.dart';
 import '../../services/receipt_card_fee.dart';
+import 'expense_entry_style.dart';
 
 /// Explicit operator confirmation before receipt fields alter expense entry.
 /// Keeps the existing expense editor; it does not create any transaction.
@@ -101,6 +102,8 @@ class _ReceiptReviewSheetState extends State<ReceiptReviewSheet> {
     TextInputType keyboard = TextInputType.text,
     bool capitalize = false,
     String? helperText,
+    String? hintText,
+    String? prefixText,
     ValueChanged<String>? onChanged,
   }) => TextField(
     controller: controller,
@@ -112,12 +115,14 @@ class _ReceiptReviewSheetState extends State<ReceiptReviewSheet> {
         ? const [FirstLetterCapitalizationFormatter()]
         : null,
     onChanged: onChanged,
+    style: const TextStyle(fontWeight: FontWeight.w700),
     decoration: InputDecoration(
       labelText: label,
       helperText: helperText,
+      hintText: hintText,
+      prefixText: prefixText,
       helperMaxLines: 2,
       isDense: true,
-      border: const OutlineInputBorder(),
     ),
   );
 
@@ -198,208 +203,308 @@ class _ReceiptReviewSheetState extends State<ReceiptReviewSheet> {
               .map((item) => item.toString())
               .toList()
         : <String>[];
-    return SafeArea(
-      child: Padding(
-        padding: EdgeInsets.only(
-          bottom: MediaQuery.viewInsetsOf(context).bottom,
-        ),
-        child: FractionallySizedBox(
-          heightFactor: 0.92,
-          child: Column(
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 12, 8, 8),
-                child: Row(
-                  children: [
-                    const Expanded(
-                      child: Text(
-                        'Review receipt',
-                        style: TextStyle(
-                          fontWeight: FontWeight.w800,
-                          fontSize: 18,
-                        ),
-                      ),
-                    ),
-                    IconButton(
-                      icon: const Icon(Icons.close),
-                      tooltip: 'Keep photo only',
-                      onPressed: () => Navigator.pop(context),
-                    ),
-                  ],
-                ),
-              ),
-              Expanded(
-                child: ListView(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 16,
-                    vertical: 8,
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    const expense = ExpenseEntryStyle.expense;
+    final date = _field(_date, 'Receipt date', hintText: 'YYYY-MM-DD');
+    final total = _field(
+      _total,
+      'Receipt total',
+      prefixText: '\$',
+      keyboard: const TextInputType.numberWithOptions(decimal: true),
+    );
+    return Theme(
+      data: theme.copyWith(
+        inputDecorationTheme: ExpenseEntryStyle.fields(colors, expense),
+      ),
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: EdgeInsets.only(
+            bottom: MediaQuery.viewInsetsOf(context).bottom,
+          ),
+          child: FractionallySizedBox(
+            heightFactor: 0.92,
+            child: Column(
+              children: [
+                const Padding(
+                  padding: EdgeInsets.fromLTRB(14, 0, 14, 4),
+                  child: ExpenseSheetHeader(
+                    title: 'Review receipt',
+                    icon: Icons.receipt_long_outlined,
+                    closeTooltip: 'Keep photo only',
                   ),
-                  children: [
-                    const Text(
-                      'Please correct uncertain information before applying it to the expense. No expense is saved until you tap Save Transaction.',
+                ),
+                Expanded(
+                  child: ListView(
+                    keyboardDismissBehavior:
+                        ScrollViewKeyboardDismissBehavior.onDrag,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 8,
                     ),
-                    if (flags.isNotEmpty) ...[
-                      const SizedBox(height: 8),
-                      Text(
-                        'Needs review: ' + flags.join('; '),
-                        style: TextStyle(
-                          color: Theme.of(context).colorScheme.error,
+                    children: [
+                      const Text(
+                        'Review the scanned fields before applying them. Save the expense on the next screen.',
+                      ),
+                      if (flags.isNotEmpty) ...[
+                        const SizedBox(height: 8),
+                        Text(
+                          'Needs review: ' + flags.join('; '),
+                          style: TextStyle(
+                            color: Theme.of(context).colorScheme.error,
+                          ),
+                        ),
+                      ],
+                      const SizedBox(height: 16),
+                      _field(
+                        _vendor,
+                        'Vendor',
+                        capitalize: true,
+                        onChanged: widget.savedPayeeName == null
+                            ? null
+                            : (_) => setState(() {}),
+                      ),
+                      if (savedName != null)
+                        Padding(
+                          padding: const EdgeInsetsDirectional.fromSTEB(
+                            3,
+                            7,
+                            0,
+                            0,
+                          ),
+                          child: Row(
+                            children: [
+                              Icon(
+                                Icons.check_circle_outline,
+                                size: 15,
+                                color: ExpenseEntryStyle.ink(
+                                  ExpenseEntryStyle.income,
+                                  colors,
+                                ),
+                              ),
+                              const SizedBox(width: 5),
+                              Expanded(
+                                child: Text(
+                                  'Saved payee · $savedName',
+                                  style: TextStyle(
+                                    color: ExpenseEntryStyle.ink(
+                                      ExpenseEntryStyle.income,
+                                      colors,
+                                    ),
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      const SizedBox(height: 10),
+                      _field(
+                        _invoice,
+                        'Vendor invoice number',
+                        helperText: 'Leading zeros are kept',
+                      ),
+                      const SizedBox(height: 10),
+                      LayoutBuilder(
+                        builder: (context, constraints) {
+                          if (constraints.maxWidth < 300 ||
+                              MediaQuery.textScalerOf(context).scale(14) > 18) {
+                            return Column(
+                              children: [
+                                date,
+                                const SizedBox(height: 10),
+                                total,
+                              ],
+                            );
+                          }
+                          return Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Expanded(child: date),
+                              const SizedBox(width: 10),
+                              Expanded(child: total),
+                            ],
+                          );
+                        },
+                      ),
+                      const SizedBox(height: 10),
+                      Material(
+                        color: ExpenseEntryStyle.tint(
+                          ExpenseEntryStyle.scan,
+                          colors.surface,
+                          .05,
+                        ),
+                        borderRadius: BorderRadius.circular(11),
+                        child: SwitchListTile(
+                          title: const Text(
+                            'Total already includes credit card fee',
+                            style: TextStyle(fontWeight: FontWeight.w700),
+                          ),
+                          activeThumbColor: expense,
+                          value: _feeIncluded,
+                          onChanged: (value) =>
+                              setState(() => _feeIncluded = value),
                         ),
                       ),
-                    ],
-                    const SizedBox(height: 16),
-                    _field(
-                      _vendor,
-                      'Vendor',
-                      capitalize: true,
-                      helperText: savedName == null
-                          ? null
-                          : 'Saved payee · $savedName',
-                      onChanged: widget.savedPayeeName == null
-                          ? null
-                          : (_) => setState(() {}),
-                    ),
-                    const SizedBox(height: 10),
-                    _field(_invoice, 'Vendor invoice number (preserves zeros)'),
-                    const SizedBox(height: 10),
-                    _field(_date, 'Receipt date YYYY-MM-DD'),
-                    const SizedBox(height: 10),
-                    _field(
-                      _total,
-                      'Receipt total',
-                      keyboard: const TextInputType.numberWithOptions(
-                        decimal: true,
-                      ),
-                    ),
-                    SwitchListTile(
-                      contentPadding: EdgeInsets.zero,
-                      title: const Text(
-                        'Total already includes credit card fee',
-                      ),
-                      value: _feeIncluded,
-                      onChanged: (value) =>
-                          setState(() => _feeIncluded = value),
-                    ),
-                    const SizedBox(height: 16),
-                    Row(
-                      children: [
-                        const Expanded(
-                          child: Text(
+                      const SizedBox(height: 14),
+                      Material(
+                        color: ExpenseEntryStyle.tint(
+                          expense,
+                          colors.surface,
+                          .09,
+                        ),
+                        borderRadius: BorderRadius.circular(11),
+                        child: ListTile(
+                          title: const Text(
                             'Part lines',
                             style: TextStyle(
                               fontSize: 16,
                               fontWeight: FontWeight.w800,
                             ),
                           ),
-                        ),
-                        TextButton.icon(
-                          icon: const Icon(Icons.add),
-                          label: const Text('Add part'),
-                          onPressed: () =>
-                              setState(() => _items.add(_ItemDraft({}))),
-                        ),
-                      ],
-                    ),
-                    if (_items.isEmpty)
-                      const Text(
-                        'No trustworthy item rows recognized. Add parts manually if needed.',
-                      ),
-                    for (var i = 0; i < _items.length; i++) ...[
-                      const SizedBox(height: 8),
-                      Card(
-                        child: Padding(
-                          padding: const EdgeInsets.all(10),
-                          child: Column(
-                            children: [
-                              Row(
-                                children: [
-                                  Expanded(
-                                    child: Text(
-                                      'Part ' + (i + 1).toString(),
-                                      style: const TextStyle(
-                                        fontWeight: FontWeight.w700,
-                                      ),
-                                    ),
-                                  ),
-                                  IconButton(
-                                    icon: const Icon(Icons.delete_outline),
-                                    tooltip: 'Remove part',
-                                    onPressed: () => setState(
-                                      () => _items.removeAt(i).dispose(),
-                                    ),
-                                  ),
-                                ],
+                          trailing: TextButton.icon(
+                            style: TextButton.styleFrom(
+                              foregroundColor: ExpenseEntryStyle.ink(
+                                expense,
+                                colors,
                               ),
-                              _field(
-                                _items[i].description,
-                                'Part description',
-                                capitalize: true,
-                              ),
-                              const SizedBox(height: 8),
-                              _field(_items[i].sku, 'Part number / SKU'),
-                              const SizedBox(height: 8),
-                              Row(
-                                children: [
-                                  Expanded(
-                                    child: _field(
-                                      _items[i].quantity,
-                                      'Qty',
-                                      keyboard: TextInputType.number,
-                                    ),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Expanded(
-                                    child: _field(
-                                      _items[i].unitPrice,
-                                      'Unit \$',
-                                      keyboard:
-                                          const TextInputType.numberWithOptions(
-                                            decimal: true,
-                                          ),
-                                    ),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Expanded(
-                                    child: _field(
-                                      _items[i].total,
-                                      'Line \$',
-                                      keyboard:
-                                          const TextInputType.numberWithOptions(
-                                            decimal: true,
-                                          ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ],
+                            ),
+                            icon: const Icon(Icons.add, size: 18),
+                            label: const Text('Add part'),
+                            onPressed: () =>
+                                setState(() => _items.add(_ItemDraft({}))),
                           ),
                         ),
                       ),
-                    ],
-                    if (_validationError != null) ...[
-                      const SizedBox(height: 12),
-                      Text(
-                        _validationError!,
-                        style: TextStyle(
-                          color: Theme.of(context).colorScheme.error,
+                      if (_items.isEmpty)
+                        const Text(
+                          'No trustworthy item rows recognized. Add parts manually if needed.',
                         ),
-                      ),
+                      for (var i = 0; i < _items.length; i++) ...[
+                        const SizedBox(height: 8),
+                        Card(
+                          margin: EdgeInsets.zero,
+                          color: ExpenseEntryStyle.tint(
+                            ExpenseEntryStyle.scan,
+                            colors.surface,
+                            .045,
+                          ),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          clipBehavior: Clip.antiAlias,
+                          child: DecoratedBox(
+                            decoration: const BoxDecoration(
+                              border: BorderDirectional(
+                                start: BorderSide(color: expense, width: 4),
+                              ),
+                            ),
+                            child: Padding(
+                              padding: const EdgeInsets.all(10),
+                              child: Column(
+                                children: [
+                                  Row(
+                                    children: [
+                                      Expanded(
+                                        child: Text(
+                                          'Part ' + (i + 1).toString(),
+                                          style: const TextStyle(
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                        ),
+                                      ),
+                                      IconButton(
+                                        icon: Icon(
+                                          Icons.delete_outline,
+                                          color: ExpenseEntryStyle.ink(
+                                            expense,
+                                            colors,
+                                          ),
+                                        ),
+                                        tooltip: 'Remove part',
+                                        onPressed: () => setState(
+                                          () => _items.removeAt(i).dispose(),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  _field(
+                                    _items[i].description,
+                                    'Part description',
+                                    capitalize: true,
+                                  ),
+                                  const SizedBox(height: 8),
+                                  _field(_items[i].sku, 'Part number / SKU'),
+                                  const SizedBox(height: 8),
+                                  Row(
+                                    children: [
+                                      Expanded(
+                                        child: _field(
+                                          _items[i].quantity,
+                                          'Qty',
+                                          keyboard: TextInputType.number,
+                                        ),
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Expanded(
+                                        child: _field(
+                                          _items[i].unitPrice,
+                                          'Unit \$',
+                                          keyboard:
+                                              const TextInputType.numberWithOptions(
+                                                decimal: true,
+                                              ),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Expanded(
+                                        child: _field(
+                                          _items[i].total,
+                                          'Line \$',
+                                          keyboard:
+                                              const TextInputType.numberWithOptions(
+                                                decimal: true,
+                                              ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
                     ],
-                  ],
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
-                child: SizedBox(
-                  width: double.infinity,
-                  child: FilledButton.icon(
-                    onPressed: _accept,
-                    icon: const Icon(Icons.check),
-                    label: const Text('Use reviewed fields'),
                   ),
                 ),
-              ),
-            ],
+                if (_validationError != null)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+                    child: Text(
+                      _validationError!,
+                      style: TextStyle(color: colors.error),
+                    ),
+                  ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+                  child: SizedBox(
+                    width: double.infinity,
+                    child: FilledButton.icon(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: expense,
+                        foregroundColor: Colors.white,
+                        minimumSize: const Size.fromHeight(46),
+                      ),
+                      onPressed: _accept,
+                      icon: const Icon(Icons.check),
+                      label: const Text('Use reviewed fields'),
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),

@@ -27,6 +27,8 @@ import '../../services/expenseiq_local_photo_sync.dart';
 import '../../services/device_owner_authorization.dart';
 import '../../services/offline_financial_write_service.dart';
 import '../../services/offline_job_admin_service.dart';
+import '../payroll/approved_tasks_ui.dart';
+import 'expense_entry_style.dart';
 import 'expense_receipt_attachments.dart';
 
 // Never display raw HTTP exception bodies, access tokens or receipt data.
@@ -720,7 +722,9 @@ class _ExpenseEntryScreenState extends State<ExpenseEntryScreen>
       if (!mounted) return;
       final extraction = await showModalBottomSheet<Map<String, dynamic>>(
         context: context,
+        showDragHandle: true,
         isScrollControlled: true,
+        useSafeArea: true,
         builder: (_) => ReceiptReviewSheet(
           extraction: suggestion,
           savedPayeeName: (name) => _matchCounterparty(name)?['name']?.toString(),
@@ -1664,22 +1668,39 @@ class _ExpenseEntryScreenState extends State<ExpenseEntryScreen>
         ? tr('addIncome')
         : tr('addExpense');
 
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final isIncome = _direction == 'income';
+    final accent = isIncome
+        ? ExpenseEntryStyle.income
+        : ExpenseEntryStyle.expense;
+    final accentInk = ExpenseEntryStyle.ink(accent, colors);
+    final scanInk = ExpenseEntryStyle.ink(ExpenseEntryStyle.scan, colors);
+    final quickEnabled = _quickTemplates.isNotEmpty;
+    final compactHeader =
+        MediaQuery.sizeOf(context).width < 365 ||
+        MediaQuery.textScalerOf(context).scale(14) > 18;
+
     return Scaffold(
-      appBar: AppBar(
-        backgroundColor: BriskersColors.expenses.withValues(alpha: 0.10),
-        title: Text(title),
+      backgroundColor: theme.brightness == Brightness.dark
+          ? colors.surface
+          : ExpenseEntryStyle.canvas,
+      appBar: ApprovedTasksHeader(
+        title: title,
+        titleFontSize: 19,
+        titleMaxLines: 2,
         actions: [
           if (!_editing && !_missingOriginal)
             Padding(
-              padding: const EdgeInsets.only(right: 8, top: 7, bottom: 7),
+              padding: const EdgeInsetsDirectional.only(end: 8),
               child: Tooltip(
-                message: _quickTemplates.isEmpty
-                    ? 'No quick transactions are defined'
-                    : tr('quickTransaction'),
+                message: quickEnabled
+                    ? tr('quickTransaction')
+                    : 'No quick transactions are defined',
                 child: Material(
-                  color: _quickTemplates.isEmpty
-                      ? Colors.grey.shade200
-                      : const Color(0xFFD9F6DD),
+                  color: quickEnabled
+                      ? ExpenseEntryStyle.quickSurface
+                      : colors.surface,
                   borderRadius: BorderRadius.circular(12),
                   child: InkWell(
                     borderRadius: BorderRadius.circular(12),
@@ -1689,49 +1710,36 @@ class _ExpenseEntryScreenState extends State<ExpenseEntryScreen>
                             _counterpartyFocusNode.unfocus();
                             _chooseQuickTemplate();
                           },
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 9,
-                        vertical: 3,
-                      ),
+                    child: SizedBox(
+                      width: compactHeader ? 44 : 81,
+                      height: 44,
                       child: Row(
-                        mainAxisSize: MainAxisSize.min,
+                        mainAxisAlignment: MainAxisAlignment.center,
                         children: [
                           Icon(
                             Icons.bolt,
-                            size: 24,
-                            color: _quickTemplates.isEmpty
-                                ? Colors.grey.shade500
-                                : const Color(0xFF185C2B),
+                            size: 19,
+                            color: quickEnabled
+                                ? ExpenseEntryStyle.quick
+                                : colors.onSurfaceVariant,
                           ),
-                          const SizedBox(width: 4),
-                          Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              Text(
-                                'Quick',
+                          if (!compactHeader) ...[
+                            const SizedBox(width: 3),
+                            Flexible(
+                              child: Text(
+                                tr('quickTransaction'),
+                                maxLines: 2,
+                                textAlign: TextAlign.center,
                                 style: TextStyle(
-                                  height: 1.0,
-                                  fontSize: 12,
+                                  fontSize: 10.5,
                                   fontWeight: FontWeight.w800,
-                                  color: _quickTemplates.isEmpty
-                                      ? Colors.grey.shade600
-                                      : const Color(0xFF154F27),
+                                  color: quickEnabled
+                                      ? ExpenseEntryStyle.quick
+                                      : colors.onSurfaceVariant,
                                 ),
                               ),
-                              Text(
-                                'transaction',
-                                style: TextStyle(
-                                  height: 1.0,
-                                  fontSize: 9.5,
-                                  fontWeight: FontWeight.w600,
-                                  color: _quickTemplates.isEmpty
-                                      ? Colors.grey.shade600
-                                      : const Color(0xFF154F27),
-                                ),
-                              ),
-                            ],
-                          ),
+                            ),
+                          ],
                         ],
                       ),
                     ),
@@ -1750,7 +1758,7 @@ class _ExpenseEntryScreenState extends State<ExpenseEntryScreen>
                 padding: const EdgeInsets.only(bottom: 16),
                 child: FilledButton.icon(
                   style: FilledButton.styleFrom(
-                    backgroundColor: BriskersColors.expenses,
+                    backgroundColor: accent,
                     foregroundColor: Colors.white,
                     minimumSize: const Size.fromHeight(52),
                   ),
@@ -1785,437 +1793,599 @@ class _ExpenseEntryScreenState extends State<ExpenseEntryScreen>
             )
           : _ownerAccountEdit
           ? _ownerAccountFields()
-          : ListView(
-              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-              padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
-              children: [
-                if (_optionsLoading) ...[
-                  const LinearProgressIndicator(),
-                  const SizedBox(height: 8),
-                  const Text('Loading saved accounts and categories…'),
-                  const SizedBox(height: 16),
-                ],
-                if ((_contextLabel ?? '').isNotEmpty) ...[
-                  Card(
-                    margin: EdgeInsets.zero,
-                    child: ListTile(
-                      leading: const Icon(
-                        Icons.link_outlined,
-                        color: BriskersColors.expenses,
-                      ),
-                      title: const Text(
-                        'Linked automatically',
-                        style: TextStyle(fontWeight: FontWeight.w700),
-                      ),
-                      subtitle: Text(_contextLabel!),
-                    ),
-                  ),
-                  const SizedBox(height: 14),
-                ],
-                SegmentedButton<String>(
-                  segments: const [
-                    ButtonSegment<String>(
-                      value: 'expense',
-                      label: Text('Expense'),
-                      icon: Icon(Icons.north_east),
-                    ),
-                    ButtonSegment<String>(
-                      value: 'income',
-                      label: Text('Income'),
-                      icon: Icon(Icons.south_west),
-                    ),
+          : Theme(
+              data: theme.copyWith(
+                inputDecorationTheme: ExpenseEntryStyle.fields(colors, accent),
+              ),
+              child: ListView(
+                keyboardDismissBehavior:
+                    ScrollViewKeyboardDismissBehavior.onDrag,
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
+                children: [
+                  if (_optionsLoading) ...[
+                    const LinearProgressIndicator(),
+                    const SizedBox(height: 8),
+                    const Text('Loading saved accounts and categories…'),
+                    const SizedBox(height: 16),
                   ],
-                  selected: {_direction},
-                  onSelectionChanged: _saving
-                      ? null
-                      : (value) => setState(() {
-                          _direction = value.first;
-                          _categoryId = null;
-                          if (_linked && _direction == 'expense') {
-                            for (final item in _categories) {
-                              if ((item['name']
-                                          ?.toString()
-                                          .trim()
-                                          .toLowerCase() ??
-                                      '') ==
-                                  'customer parts') {
-                                _categoryId = item['id']?.toString();
-                                break;
-                              }
-                            }
-                          }
-                        }),
-                ),
-                const SizedBox(height: 12),
-                Row(
-                  children: [
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed: _saving || _readingReceipt
-                            ? null
-                            : () => _addReceipts(),
-                        icon: const Icon(
-                          Icons.add_a_photo_outlined,
-                          color: Color(0xFF167F43),
-                        ),
-                        label: Text(
-                          _receipts.isEmpty
-                              ? tr('attachPhoto')
-                              : '${_receipts.length} ${tr('photosAttached')}',
-                        ),
+                  if ((_contextLabel ?? '').isNotEmpty) ...[
+                    Card(
+                      margin: EdgeInsets.zero,
+                      color: ExpenseEntryStyle.tint(
+                        accent,
+                        colors.surface,
+                        .075,
                       ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed: _saving || _readingReceipt
-                            ? null
-                            : () => _addReceipts(scanWithAi: true),
-                        icon: _readingReceipt
-                            ? const SizedBox(
-                                width: 18,
-                                height: 18,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                ),
-                              )
-                            : const Icon(
-                                Icons.document_scanner_outlined,
-                                color: Color(0xFF2468BB),
-                              ),
-                        label: Text(
-                          _readingReceipt
-                              ? tr('readingReceipt')
-                              : tr('scanWithAi'),
-                        ),
+                      surfaceTintColor: Colors.transparent,
+                      clipBehavior: Clip.antiAlias,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        side: BorderSide(color: accent.withValues(alpha: .18)),
                       ),
-                    ),
-                  ],
-                ),
-                // Re-use the *already attached* photo after enrollment or
-                // a transient failure, without adding a duplicate attachment.
-                if (_receipts.isNotEmpty)
-                  Align(
-                    alignment: Alignment.centerRight,
-                    child: TextButton.icon(
-                      onPressed: _saving || _readingReceipt
-                          ? null
-                          : () => _readReceipt(_receipts.first),
-                      icon: const Icon(Icons.auto_fix_high_outlined, size: 17),
-                      label: const Text('Scan attached receipt'),
-                    ),
-                  ),
-                if ((_receiptReadMessage ?? '').isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 8),
-                    child: Text(
-                      _receiptReadMessage!,
-                      style: TextStyle(
-                        color: Theme.of(context).colorScheme.onSurfaceVariant,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
-                if ((_receiptReadMessage ?? '').isNotEmpty &&
-                    (_receiptReadMessage!.contains('could not') ||
-                     _receiptReadMessage!.contains('unavailable') ||
-                     _receiptReadMessage!.contains('expired') ||
-                     _receiptReadMessage!.contains('limit') ||
-                     _receiptReadMessage!.contains('did not return')))
-                  Padding(
-                    padding: const EdgeInsets.only(top: 4),
-                    child: Text(
-                      'No expense has been submitted by this failed scan. '
-                      'The attached receipt can be saved with manual details.',
-                      style: TextStyle(
-                        color: Theme.of(context).colorScheme.onSurfaceVariant,
-                        fontSize: 12,
-                      ),
-                    ),
-                  ),
-                if (_receipts.isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 8),
-                    child: ExpenseReceiptAttachments(
-                      receipts: _receipts,
-                      enabled: !_saving && !_readingReceipt,
-                      onChanged: (receipts) => setState(() {
-                        _receipts = receipts;
-                      }),
-                    ),
-                  ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: _amountController,
-                  focusNode: _amountFocusNode,
-                  autofocus: false,
-                  keyboardType: const TextInputType.numberWithOptions(
-                    decimal: true,
-                  ),
-                  textInputAction: TextInputAction.next,
-                  style: const TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.w700,
-                  ),
-                  decoration: InputDecoration(
-                    labelText: cardFeePercent > 0 && _applyCardFee
-                        ? 'Amount before fee'
-                        : tr('amount'),
-                    suffixIcon: IconButton(tooltip: 'Amount calculator', icon: const Icon(Icons.calculate_outlined),
-                      onPressed: _saving ? null : () async {
-                        final cents = await showAmountCalculator(context, initial: _amountController.text);
-                        if (cents != null && mounted) setState(() => _amountController.text = (cents / 100).toStringAsFixed(2));
-                      }),
-                    prefixText: '\$',
-                    border: const OutlineInputBorder(),
-                  ),
-                ),
-                if (cardFeePercent > 0) ...[
-                  const SizedBox(height: 4),
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: Text(
-                      'Add ${cardFeePercent.toStringAsFixed(cardFeePercent == cardFeePercent.roundToDouble() ? 0 : 2)}% credit card fee',
-                    ),
-                    subtitle: _applyCardFee ? ValueListenableBuilder<TextEditingValue>(
-                      valueListenable: _amountController,
-                      builder: (context, value, _) {
-                        final amount = num.tryParse(value.text.trim());
-                        if (amount == null || amount <= 0 || !(amount * 100).isFinite) {
-                          return const SizedBox.shrink();
-                        }
-                        final total = ReceiptCardFee.total(amount, cardFeePercent);
-                        final fee = total - ReceiptCardFee.total(amount, 0);
-                        return Text('Fee \$${fee.toStringAsFixed(2)} • Total \$${total.toStringAsFixed(2)}');
-                      },
-                    ) : const Text('Turn on if the amount excludes the fee.'),
-                    value: _applyCardFee,
-                    onChanged: _saving
-                        ? null
-                        : (value) => setState(() => _cardFeeOverride = value),
-                  ),
-                ],
-                const SizedBox(height: 12),
-                InkWell(
-                  borderRadius: BorderRadius.circular(4),
-                  onTap: _saving ? null : _selectPayrollEmployee ? _pickPayrollEmployee : _pickCounterparty,
-                  child: InputDecorator(
-                    decoration: InputDecoration(
-                      labelText: _selectPayrollEmployee ? 'Employee' : _direction == 'income'
-                          ? tr('payer')
-                          : tr('payee'),
-                      hintText: _selectPayrollEmployee ? 'Select employee' : _direction == 'income'
-                          ? tr('selectPayer')
-                          : tr('selectPayee'),
-                      border: const OutlineInputBorder(),
-                      suffixIcon: const Icon(Icons.search),
-                    ),
-                    child: Text(
-                      _counterpartyController.text.trim().isEmpty
-                          ? (_selectPayrollEmployee ? 'Select employee' : _direction == 'income'
-                                ? 'Select a payer'
-                                : 'Select a payee')
-                          : _counterpartyController.text.trim(),
-                      style: TextStyle(
-                        fontSize: 17,
-                        fontWeight: FontWeight.w700,
-                        color: _counterpartyController.text.trim().isEmpty
-                            ? Theme.of(context).hintColor
-                            : null,
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                InkWell(
-                  borderRadius: BorderRadius.circular(4),
-                  onTap: _saving ? null : _pickCategory,
-                  child: InputDecorator(
-                    decoration: InputDecoration(
-                      labelText: tr('category'),
-                      hintText: tr('selectCategory'),
-                      border: const OutlineInputBorder(),
-                      suffixIcon: const Icon(Icons.arrow_drop_down),
-                    ),
-                    child: Text(
-                      _categoryName(_categoryId),
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 17,
-                        fontWeight: FontWeight.w700,
-                        color: _categoryId == null
-                            ? Theme.of(context).hintColor
-                            : null,
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                DropdownButtonFormField<String>(
-                  initialValue: _accountId,
-                  isExpanded: true,
-                  decoration: InputDecoration(
-                    labelText: _direction == 'income'
-                        ? tr('depositedTo')
-                        : tr('paidFrom'),
-                    hintText: _direction == 'income'
-                        ? tr('selectDepositAccount')
-                        : tr('selectPaymentAccount'),
-                    border: const OutlineInputBorder(),
-                  ),
-                  items: _accounts
-                      .map(
-                        (item) => DropdownMenuItem<String>(
-                          value: item['id']?.toString(),
-                          child: Text(
-                            item['name']?.toString() ?? '',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          border: BorderDirectional(
+                            start: BorderSide(color: accent, width: 4),
                           ),
                         ),
-                      )
-                      .toList(),
-                  onChanged: _saving
-                      ? null
-                      : (value) {
-                          _counterpartyFocusNode.unfocus();
-                          setState(() => _accountId = value);
-                        },
-                ),
-                const SizedBox(height: 12),
-                ListTile(
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 4),
-                  leading: const Icon(Icons.calendar_today_outlined),
-                  title: Text(
-                    tr('transactionDate'),
-                    style: TextStyle(
-                      fontWeight: FontWeight.w800,
-                      color: Theme.of(context).colorScheme.onSurface,
+                        child: ListTile(
+                          leading: CircleAvatar(
+                            radius: 15,
+                            backgroundColor: ExpenseEntryStyle.tint(
+                              accent,
+                              colors.surface,
+                              .15,
+                            ),
+                            foregroundColor: accentInk,
+                            child: const Icon(Icons.link_outlined, size: 18),
+                          ),
+                          title: const Text(
+                            'Linked automatically',
+                            style: TextStyle(fontWeight: FontWeight.w700),
+                          ),
+                          subtitle: Text(
+                            _contextLabel!,
+                            style: TextStyle(
+                              fontWeight: FontWeight.w700,
+                              color: accentInk,
+                            ),
+                          ),
+                        ),
+                      ),
                     ),
-                  ),
-                  subtitle: Text(
-                    '${_date.month}/${_date.day}/${_date.year}',
-                    style: TextStyle(
-                      fontSize: 16,
-                      color: Theme.of(context).colorScheme.onSurface,
+                    const SizedBox(height: 14),
+                  ],
+                  SegmentedButton<String>(
+                    style: ButtonStyle(
+                      backgroundColor: WidgetStateProperty.resolveWith(
+                        (states) => states.contains(WidgetState.selected)
+                            ? ExpenseEntryStyle.tint(
+                                accent,
+                                colors.surface,
+                                .12,
+                              )
+                            : colors.surface,
+                      ),
+                      foregroundColor: WidgetStateProperty.resolveWith(
+                        (states) => states.contains(WidgetState.selected)
+                            ? accentInk
+                            : colors.onSurface,
+                      ),
+                      side: WidgetStatePropertyAll(
+                        BorderSide(color: colors.outlineVariant),
+                      ),
                     ),
-                  ),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: _saving ? null : _pickDate,
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  inputFormatters: const [FirstLetterCapitalizationFormatter()],
-                  controller: _remarksController,
-                  minLines: 2,
-                  maxLines: 5,
-                  textCapitalization: TextCapitalization.sentences,
-                  decoration: InputDecoration(
-                    labelText: tr('descriptionNotes'),
-                    border: const OutlineInputBorder(),
-                  ),
-                ),
-
-                if (widget.allowRecurring && !_linked && !_copying && !_localRecurring) ...[
-                  const SizedBox(height: 8),
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: Text(tr('repeatTransaction')),
-                    subtitle: const Text(
-                      'Repeating transactions also appear in the Recurring Transactions list.',
-                    ),
-                    value: _repeat,
-                    onChanged: _saving
+                    segments: [
+                      ButtonSegment<String>(
+                        value: 'expense',
+                        label: Text(
+                          'Expense',
+                          style: TextStyle(
+                            color: ExpenseEntryStyle.ink(
+                              ExpenseEntryStyle.expense,
+                              colors,
+                            ),
+                          ),
+                        ),
+                        icon: Icon(
+                          Icons.north_east,
+                          color: ExpenseEntryStyle.ink(
+                            ExpenseEntryStyle.expense,
+                            colors,
+                          ),
+                        ),
+                      ),
+                      ButtonSegment<String>(
+                        value: 'income',
+                        label: Text(
+                          'Income',
+                          style: TextStyle(
+                            color: ExpenseEntryStyle.ink(
+                              ExpenseEntryStyle.income,
+                              colors,
+                            ),
+                          ),
+                        ),
+                        icon: Icon(
+                          Icons.south_west,
+                          color: ExpenseEntryStyle.ink(
+                            ExpenseEntryStyle.income,
+                            colors,
+                          ),
+                        ),
+                      ),
+                    ],
+                    selected: {_direction},
+                    onSelectionChanged: _saving
                         ? null
                         : (value) => setState(() {
-                            _repeat = value;
-                            if (value) {
-                              _nextDate = _calculatedNextTransaction(
-                                _repeatPreset,
-                              );
+                            _direction = value.first;
+                            _categoryId = null;
+                            if (_linked && _direction == 'expense') {
+                              for (final item in _categories) {
+                                if ((item['name']
+                                            ?.toString()
+                                            .trim()
+                                            .toLowerCase() ??
+                                        '') ==
+                                    'customer parts') {
+                                  _categoryId = item['id']?.toString();
+                                  break;
+                                }
+                              }
                             }
                           }),
                   ),
-                  if (_repeat) ...[
-                    DropdownButtonFormField<String>(
-                      initialValue: _repeatPreset,
-                      decoration: const InputDecoration(
-                        labelText: 'Repeat',
-                        border: OutlineInputBorder(),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            backgroundColor: colors.surface,
+                            foregroundColor: scanInk,
+                            side: BorderSide(
+                              color: scanInk.withValues(alpha: .32),
+                            ),
+                            minimumSize: const Size.fromHeight(42),
+                            padding: const EdgeInsets.symmetric(horizontal: 8),
+                          ),
+                          onPressed: _saving || _readingReceipt
+                              ? null
+                              : () => _addReceipts(),
+                          icon: const Icon(Icons.add_a_photo_outlined),
+                          label: Text(
+                            _receipts.isEmpty
+                                ? tr('attachPhoto')
+                                : '${_receipts.length} ${tr('photosAttached')}',
+                          ),
+                        ),
                       ),
-                      items: const [
-                        DropdownMenuItem(value: 'daily', child: Text('Daily')),
-                        DropdownMenuItem(
-                          value: 'weekly',
-                          child: Text('Weekly'),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            backgroundColor: colors.surface,
+                            foregroundColor: scanInk,
+                            side: BorderSide(
+                              color: scanInk.withValues(alpha: .32),
+                            ),
+                            minimumSize: const Size.fromHeight(42),
+                            padding: const EdgeInsets.symmetric(horizontal: 8),
+                          ),
+                          onPressed: _saving || _readingReceipt
+                              ? null
+                              : () => _addReceipts(scanWithAi: true),
+                          icon: _readingReceipt
+                              ? const SizedBox(
+                                  width: 18,
+                                  height: 18,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : const Icon(Icons.document_scanner_outlined),
+                          label: Text(
+                            _readingReceipt
+                                ? tr('readingReceipt')
+                                : tr('scanWithAi'),
+                          ),
                         ),
-                        DropdownMenuItem(
-                          value: 'biweekly',
-                          child: Text('Every 2 weeks'),
+                      ),
+                    ],
+                  ),
+                  // Re-use the *already attached* photo after enrollment or
+                  // a transient failure, without adding a duplicate attachment.
+                  if (_receipts.isNotEmpty)
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: TextButton.icon(
+                        onPressed: _saving || _readingReceipt
+                            ? null
+                            : () => _readReceipt(_receipts.first),
+                        style: TextButton.styleFrom(foregroundColor: scanInk),
+                        icon: const Icon(
+                          Icons.auto_fix_high_outlined,
+                          size: 17,
                         ),
-                        DropdownMenuItem(
-                          value: 'monthly',
-                          child: Text('Monthly'),
+                        label: const Text('Scan attached receipt'),
+                      ),
+                    ),
+                  if ((_receiptReadMessage ?? '').isNotEmpty)
+                    Container(
+                      margin: const EdgeInsets.only(top: 8),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 9,
+                      ),
+                      decoration: BoxDecoration(
+                        color: ExpenseEntryStyle.tint(
+                          ExpenseEntryStyle.scan,
+                          colors.surface,
+                          .08,
                         ),
-                        DropdownMenuItem(
-                          value: 'yearly',
-                          child: Text('Yearly'),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Row(
+                        children: [
+                          if (_receiptReadMessage ==
+                              tr('receiptReadReview')) ...[
+                            Icon(Icons.check, size: 17, color: scanInk),
+                            const SizedBox(width: 7),
+                          ],
+                          Expanded(
+                            child: Text(
+                              _receiptReadMessage!,
+                              style: TextStyle(
+                                color: colors.onSurface,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  if ((_receiptReadMessage ?? '').isNotEmpty &&
+                      (_receiptReadMessage!.contains('could not') ||
+                          _receiptReadMessage!.contains('unavailable') ||
+                          _receiptReadMessage!.contains('expired') ||
+                          _receiptReadMessage!.contains('limit') ||
+                          _receiptReadMessage!.contains('did not return')))
+                    Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: Text(
+                        'No expense has been submitted by this failed scan. '
+                        'The attached receipt can be saved with manual details.',
+                        style: TextStyle(
+                          color: Theme.of(context).colorScheme.onSurfaceVariant,
+                          fontSize: 12,
                         ),
-                      ],
+                      ),
+                    ),
+                  if (_receipts.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: ExpenseReceiptAttachments(
+                        receipts: _receipts,
+                        enabled: !_saving && !_readingReceipt,
+                        onChanged: (receipts) => setState(() {
+                          _receipts = receipts;
+                        }),
+                      ),
+                    ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: _amountController,
+                    focusNode: _amountFocusNode,
+                    autofocus: false,
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                    ),
+                    textInputAction: TextInputAction.next,
+                    style: const TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w700,
+                    ),
+                    decoration: InputDecoration(
+                      labelText: cardFeePercent > 0 && _applyCardFee
+                          ? 'Amount before fee'
+                          : tr('amount'),
+                      suffixIcon: IconButton(
+                        tooltip: 'Amount calculator',
+                        icon: const Icon(Icons.calculate_outlined),
+                        onPressed: _saving
+                            ? null
+                            : () async {
+                                final cents = await showAmountCalculator(
+                                  context,
+                                  initial: _amountController.text,
+                                );
+                                if (cents != null && mounted)
+                                  setState(
+                                    () => _amountController.text = (cents / 100)
+                                        .toStringAsFixed(2),
+                                  );
+                              },
+                      ),
+                      prefixText: '\$',
+                    ),
+                  ),
+                  if (cardFeePercent > 0) ...[
+                    const SizedBox(height: 4),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(
+                        'Add ${cardFeePercent.toStringAsFixed(cardFeePercent == cardFeePercent.roundToDouble() ? 0 : 2)}% credit card fee',
+                      ),
+                      subtitle: _applyCardFee
+                          ? ValueListenableBuilder<TextEditingValue>(
+                              valueListenable: _amountController,
+                              builder: (context, value, _) {
+                                final amount = num.tryParse(value.text.trim());
+                                if (amount == null ||
+                                    amount <= 0 ||
+                                    !(amount * 100).isFinite) {
+                                  return const SizedBox.shrink();
+                                }
+                                final total = ReceiptCardFee.total(
+                                  amount,
+                                  cardFeePercent,
+                                );
+                                final fee =
+                                    total - ReceiptCardFee.total(amount, 0);
+                                return Text(
+                                  'Fee \$${fee.toStringAsFixed(2)} • Total \$${total.toStringAsFixed(2)}',
+                                );
+                              },
+                            )
+                          : const Text(
+                              'Turn on if the amount excludes the fee.',
+                            ),
+                      value: _applyCardFee,
                       onChanged: _saving
                           ? null
-                          : (value) {
-                              if (value != null) {
-                                setState(() {
-                                  _repeatPreset = value;
-                                  _nextDate = _calculatedNextTransaction(value);
-                                });
-                              }
-                            },
+                          : (value) => setState(() => _cardFeeOverride = value),
                     ),
-                    const SizedBox(height: 8),
-                    ListTile(
-                      contentPadding: const EdgeInsets.symmetric(horizontal: 4),
-                      leading: const Icon(Icons.event_repeat_outlined),
-                      title: const Text('Next transaction'),
-                      subtitle: Text(
-                        '${_nextDate.month}/${_nextDate.day}/${_nextDate.year}',
+                  ],
+                  const SizedBox(height: 12),
+                  InkWell(
+                    borderRadius: BorderRadius.circular(10),
+                    onTap: _saving
+                        ? null
+                        : _selectPayrollEmployee
+                        ? _pickPayrollEmployee
+                        : _pickCounterparty,
+                    child: InputDecorator(
+                      decoration: InputDecoration(
+                        labelText: _selectPayrollEmployee
+                            ? 'Employee'
+                            : _direction == 'income'
+                            ? tr('payer')
+                            : tr('payee'),
+                        hintText: _selectPayrollEmployee
+                            ? 'Select employee'
+                            : _direction == 'income'
+                            ? tr('selectPayer')
+                            : tr('selectPayee'),
+                        suffixIcon: const Icon(Icons.search),
                       ),
-                      trailing: const Icon(Icons.chevron_right),
-                      onTap: _saving ? null : _pickNextDate,
+                      child: Text(
+                        _counterpartyController.text.trim().isEmpty
+                            ? (_selectPayrollEmployee
+                                  ? 'Select employee'
+                                  : _direction == 'income'
+                                  ? 'Select a payer'
+                                  : 'Select a payee')
+                            : _counterpartyController.text.trim(),
+                        style: TextStyle(
+                          fontSize: 17,
+                          fontWeight: FontWeight.w700,
+                          color: _counterpartyController.text.trim().isEmpty
+                              ? Theme.of(context).hintColor
+                              : null,
+                        ),
+                      ),
                     ),
-                    ListTile(
-                      contentPadding: const EdgeInsets.symmetric(horizontal: 4),
-                      leading: const Icon(Icons.event_busy_outlined),
-                      title: const Text('End date'),
-                      subtitle: Text(
-                        _endDate == null
-                            ? 'No end date'
-                            : '${_endDate!.month}/${_endDate!.day}/${_endDate!.year}',
+                  ),
+                  const SizedBox(height: 12),
+                  InkWell(
+                    borderRadius: BorderRadius.circular(10),
+                    onTap: _saving ? null : _pickCategory,
+                    child: InputDecorator(
+                      decoration: InputDecoration(
+                        labelText: tr('category'),
+                        hintText: tr('selectCategory'),
+                        suffixIcon: const Icon(Icons.arrow_drop_down),
                       ),
-                      trailing: _endDate == null
-                          ? const Icon(Icons.chevron_right)
-                          : IconButton(
-                              tooltip: 'No end date',
-                              onPressed: _saving
-                                  ? null
-                                  : () => setState(() => _endDate = null),
-                              icon: const Icon(Icons.close),
+                      child: Text(
+                        _categoryName(_categoryId),
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 17,
+                          fontWeight: FontWeight.w700,
+                          color: _categoryId == null
+                              ? Theme.of(context).hintColor
+                              : null,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  DropdownButtonFormField<String>(
+                    initialValue: _accountId,
+                    isExpanded: true,
+                    decoration: InputDecoration(
+                      labelText: _direction == 'income'
+                          ? tr('depositedTo')
+                          : tr('paidFrom'),
+                      hintText: _direction == 'income'
+                          ? tr('selectDepositAccount')
+                          : tr('selectPaymentAccount'),
+                    ),
+                    items: _accounts
+                        .map(
+                          (item) => DropdownMenuItem<String>(
+                            value: item['id']?.toString(),
+                            child: Text(
+                              item['name']?.toString() ?? '',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
                             ),
-                      onTap: _saving ? null : _pickEndDate,
+                          ),
+                        )
+                        .toList(),
+                    onChanged: _saving
+                        ? null
+                        : (value) {
+                            _counterpartyFocusNode.unfocus();
+                            setState(() => _accountId = value);
+                          },
+                  ),
+                  const SizedBox(height: 12),
+                  ListTile(
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+                    leading: const Icon(Icons.calendar_today_outlined),
+                    title: Text(
+                      tr('transactionDate'),
+                      style: TextStyle(
+                        fontWeight: FontWeight.w800,
+                        color: Theme.of(context).colorScheme.onSurface,
+                      ),
+                    ),
+                    subtitle: Text(
+                      '${_date.month}/${_date.day}/${_date.year}',
+                      style: TextStyle(
+                        fontSize: 16,
+                        color: Theme.of(context).colorScheme.onSurface,
+                      ),
+                    ),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: _saving ? null : _pickDate,
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    inputFormatters: const [
+                      FirstLetterCapitalizationFormatter(),
+                    ],
+                    controller: _remarksController,
+                    minLines: 2,
+                    maxLines: 5,
+                    textCapitalization: TextCapitalization.sentences,
+                    decoration: InputDecoration(
+                      labelText: tr('descriptionNotes'),
+                    ),
+                  ),
+
+                  if (widget.allowRecurring &&
+                      !_linked &&
+                      !_copying &&
+                      !_localRecurring) ...[
+                    const SizedBox(height: 8),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(tr('repeatTransaction')),
+                      subtitle: const Text(
+                        'Repeating transactions also appear in the Recurring Transactions list.',
+                      ),
+                      value: _repeat,
+                      onChanged: _saving
+                          ? null
+                          : (value) => setState(() {
+                              _repeat = value;
+                              if (value) {
+                                _nextDate = _calculatedNextTransaction(
+                                  _repeatPreset,
+                                );
+                              }
+                            }),
+                    ),
+                    if (_repeat) ...[
+                      DropdownButtonFormField<String>(
+                        initialValue: _repeatPreset,
+                        decoration: const InputDecoration(labelText: 'Repeat'),
+                        items: const [
+                          DropdownMenuItem(
+                            value: 'daily',
+                            child: Text('Daily'),
+                          ),
+                          DropdownMenuItem(
+                            value: 'weekly',
+                            child: Text('Weekly'),
+                          ),
+                          DropdownMenuItem(
+                            value: 'biweekly',
+                            child: Text('Every 2 weeks'),
+                          ),
+                          DropdownMenuItem(
+                            value: 'monthly',
+                            child: Text('Monthly'),
+                          ),
+                          DropdownMenuItem(
+                            value: 'yearly',
+                            child: Text('Yearly'),
+                          ),
+                        ],
+                        onChanged: _saving
+                            ? null
+                            : (value) {
+                                if (value != null) {
+                                  setState(() {
+                                    _repeatPreset = value;
+                                    _nextDate = _calculatedNextTransaction(
+                                      value,
+                                    );
+                                  });
+                                }
+                              },
+                      ),
+                      const SizedBox(height: 8),
+                      ListTile(
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 4,
+                        ),
+                        leading: const Icon(Icons.event_repeat_outlined),
+                        title: const Text('Next transaction'),
+                        subtitle: Text(
+                          '${_nextDate.month}/${_nextDate.day}/${_nextDate.year}',
+                        ),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: _saving ? null : _pickNextDate,
+                      ),
+                      ListTile(
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 4,
+                        ),
+                        leading: const Icon(Icons.event_busy_outlined),
+                        title: const Text('End date'),
+                        subtitle: Text(
+                          _endDate == null
+                              ? 'No end date'
+                              : '${_endDate!.month}/${_endDate!.day}/${_endDate!.year}',
+                        ),
+                        trailing: _endDate == null
+                            ? const Icon(Icons.chevron_right)
+                            : IconButton(
+                                tooltip: 'No end date',
+                                onPressed: _saving
+                                    ? null
+                                    : () => setState(() => _endDate = null),
+                                icon: const Icon(Icons.close),
+                              ),
+                        onTap: _saving ? null : _pickEndDate,
+                      ),
+                    ],
+                  ],
+                  if (_error != null) ...[
+                    const SizedBox(height: 12),
+                    Text(
+                      _error!,
+                      style: TextStyle(
+                        color: Theme.of(context).colorScheme.error,
+                      ),
                     ),
                   ],
                 ],
-                if (_error != null) ...[
-                  const SizedBox(height: 12),
-                  Text(
-                    _error!,
-                    style: TextStyle(
-                      color: Theme.of(context).colorScheme.error,
-                    ),
-                  ),
-                ],
-              ],
+              ),
             ),
     );
   }

@@ -7,6 +7,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
 
 import '../../core/briskers_i18n.dart';
+import 'expense_entry_style.dart';
 
 /// Unsaved receipt selections only. Removing one never deletes a device file,
 /// a saved attachment, or anything already waiting in the offline sync queue.
@@ -236,8 +237,14 @@ class _ReceiptPhotoCardState extends State<_ReceiptPhotoCard>
     final colors = Theme.of(context).colorScheme;
     return Card(
       margin: const EdgeInsets.only(bottom: 8),
+      color: colors.surface,
+      surfaceTintColor: Colors.transparent,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: BorderSide(color: colors.outlineVariant),
+      ),
       child: Padding(
-        padding: const EdgeInsets.all(12),
+        padding: const EdgeInsets.all(10),
         child: FutureBuilder<_ReceiptPreview>(
           future: _preview,
           builder: (context, snapshot) {
@@ -276,7 +283,7 @@ class _ReceiptPhotoCardState extends State<_ReceiptPhotoCard>
                       child: ClipRRect(
                         borderRadius: BorderRadius.circular(8),
                         child: SizedBox.square(
-                          dimension: 64,
+                          dimension: 56,
                           child: previewReady
                               ? Image.memory(
                                   bytes,
@@ -334,9 +341,14 @@ class _ReceiptPhotoCardState extends State<_ReceiptPhotoCard>
               icon: const Icon(Icons.delete_outline),
               label: Text(tr('remove')),
               style: OutlinedButton.styleFrom(
-                foregroundColor: colors.error,
-                side: BorderSide(color: colors.error),
-                minimumSize: const Size(104, 48),
+                foregroundColor: ExpenseEntryStyle.ink(
+                  ExpenseEntryStyle.expense,
+                  colors,
+                ),
+                side: BorderSide(
+                  color: ExpenseEntryStyle.expense.withValues(alpha: .35),
+                ),
+                minimumSize: const Size(92, 44),
               ),
             );
             return LayoutBuilder(

@@ -28,6 +28,7 @@ void main() {
                   result(
                     await showModalBottomSheet<Map<String, dynamic>>(
                       context: context,
+                      showDragHandle: true,
                       isScrollControlled: true,
                       builder: (_) => ReceiptReviewSheet(
                         extraction: fields,
@@ -50,10 +51,17 @@ void main() {
   testWidgets(
     'review returns editable fields and preserves zero-prefixed invoice',
     (tester) async {
+      tester.view.physicalSize = const Size(360, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
       Map<String, dynamic>? reviewed;
       await open(tester, (value) => reviewed = value);
       expect(reviewed, isNull);
       expect(find.text('Review receipt'), findsOneWidget);
+      final date = find.widgetWithText(TextField, 'Receipt date');
+      final total = find.widgetWithText(TextField, 'Receipt total');
+      expect(tester.getTopLeft(date).dy, tester.getTopLeft(total).dy);
+      expect(tester.getTopLeft(date).dx, lessThan(tester.getTopLeft(total).dx));
       final included = find.text('Total already includes credit card fee');
       await tester.ensureVisible(included);
       await tester.tap(included);

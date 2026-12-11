@@ -36,6 +36,7 @@ import '../widgets/briskers_page_header.dart';
 import 'expenses/expense_detail_screen.dart';
 import 'jobs/job_document_screen.dart';
 import 'expenses/expense_entry_screen.dart';
+import 'expenses/expense_entry_style.dart';
 import 'settings/expense_settings_screen.dart';
 import 'settings/offline_recurring_screen.dart';
 
@@ -1760,32 +1761,76 @@ class _ExpensesScreenState extends State<ExpensesScreen>
     final choice = await showModalBottomSheet<String>(
       context: context,
       showDragHandle: true,
-      builder: (sheetContext) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              leading: const Icon(Icons.north_east),
-              title: const Text('Add expense'),
-              subtitle: const Text('General business expense'),
-              onTap: () => Navigator.pop(sheetContext, 'expense'),
+      useSafeArea: true,
+      isScrollControlled: true,
+      builder: (sheetContext) {
+        final colors = Theme.of(sheetContext).colorScheme;
+        const options = [
+          (
+            'expense',
+            'Add expense',
+            'General business expense',
+            Icons.north_east,
+            ExpenseEntryStyle.expense,
+          ),
+          (
+            'income',
+            'Add income',
+            'Refund, credit or other manual income',
+            Icons.south_west,
+            ExpenseEntryStyle.income,
+          ),
+          (
+            'quick',
+            'Quick transaction',
+            'Use a saved payee, account and category',
+            Icons.bolt,
+            ExpenseEntryStyle.quick,
+          ),
+        ];
+        return SafeArea(
+          top: false,
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(14, 0, 14, 12),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const ExpenseSheetHeader(
+                  title: 'New transaction',
+                  icon: Icons.add,
+                  closeTooltip: 'Close new transaction menu',
+                ),
+                const SizedBox(height: 6),
+                for (final (index, option) in options.indexed) ...[
+                  if (index > 0)
+                    const Divider(height: 1, indent: 8, endIndent: 8),
+                  ListTile(
+                    leading: CircleAvatar(
+                      radius: 17,
+                      backgroundColor: ExpenseEntryStyle.tint(
+                        option.$5,
+                        colors.surface,
+                        .12,
+                      ),
+                      foregroundColor: ExpenseEntryStyle.ink(option.$5, colors),
+                      child: Icon(option.$4, size: 20),
+                    ),
+                    title: Text(
+                      option.$2,
+                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                    subtitle: Text(option.$3),
+                    trailing: const Icon(Icons.chevron_right, size: 18),
+                    onTap: () => Navigator.pop(sheetContext, option.$1),
+                  ),
+                ],
+              ],
             ),
-            ListTile(
-              leading: const Icon(Icons.south_west),
-              title: const Text('Add income'),
-              subtitle: const Text('Refund, credit or other manual income'),
-              onTap: () => Navigator.pop(sheetContext, 'income'),
-            ),
-            ListTile(
-              leading: const Icon(Icons.bolt_outlined),
-              title: const Text('Quick transaction'),
-              subtitle: const Text('Use a saved payee/account/category preset'),
-              onTap: () => Navigator.pop(sheetContext, 'quick'),
-            ),
-          ],
-        ),
-      ),
+          ),
+        );
+      },
     );
+    if (!mounted) return;
 
     if (choice == 'expense') await _addTransaction('expense');
     if (choice == 'income') await _addTransaction('income');
