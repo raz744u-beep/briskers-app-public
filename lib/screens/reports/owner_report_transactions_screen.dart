@@ -857,11 +857,13 @@ class _OwnerReportTransactionsScreenState
     int retained(ReportPeriodEntry entry) => entry.retained!;
     int total(List<ReportPeriodEntry> entries, int Function(ReportPeriodEntry) amount) =>
         entries.fold(0, (sum, entry) => sum + amount(entry));
-    final gap = paid == null || verified == null ? null : verified - paid;
+    final matchedAdjustment = total(matchedDifferences, difference);
+    final gap = paid == null || verified == null
+        ? null : verified - paid - matchedAdjustment;
     final reviewCount = receipts.paymentsNeedingReview.length;
     final unexplained = gap == null ? null : gap - total(earlier, retained)
         - total(later, retained) - total(unassigned, retained)
-        - total(currentDifferences, difference) - total(matchedDifferences, difference);
+        - total(currentDifferences, difference);
     final detailTextStyle = theme.textTheme.bodyMedium;
     Widget group(String label, List<ReportPeriodEntry> entries,
         int Function(ReportPeriodEntry) amount, {
@@ -935,7 +937,10 @@ class _OwnerReportTransactionsScreenState
       ], gradientTitle: true),
       const SizedBox(height: 8),
       IntrinsicHeight(child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Expanded(child: _summaryTile('Difference', _money(gap), differenceAccent)),
+        Expanded(child: _summaryTile(
+          matchedDifferences.isEmpty ? 'Difference' : 'Difference after matches',
+          _money(gap), differenceAccent,
+        )),
         const SizedBox(width: 8),
         Expanded(child: _summaryTile('Balance due', _money(balance),
           balance == 0 ? BriskersColors.tabGreen : balanceAccent)),
@@ -977,14 +982,14 @@ class _OwnerReportTransactionsScreenState
           : ListTile(title: const Text('Unexplained difference'), trailing: Text(_money(unexplained),
             style: TextStyle(color: foreground(BriskersColors.destructive), fontWeight: FontWeight.w800)))),
       const SizedBox(height: 6),
-      if (matchedDifferences.isNotEmpty) ...[
-        group('Matched one-cent differences', matchedDifferences, difference,
-          accent: BriskersColors.tabGreen),
-        const SizedBox(height: 6),
-      ],
       group('Payments on earlier invoices', earlier, retained),
       group('Payments on later invoices', later, retained),
       group('Income without a dated invoice link', unassigned, retained),
+      if (matchedDifferences.isNotEmpty) ...[
+        const SizedBox(height: 6),
+        group('Matched one-cent differences', matchedDifferences, difference,
+          accent: BriskersColors.tabGreen),
+      ],
     ]);
   }
 

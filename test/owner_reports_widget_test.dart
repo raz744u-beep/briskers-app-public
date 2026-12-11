@@ -337,16 +337,31 @@ void main() {
       {'id': 'other', 'direction': 'income', 'document_id': 'open',
        'amount': 94.99, 'transaction_date': '2026-11-03'},
     ], jobs: [], expenses: [], labor: []);
-    await tester.pumpWidget(MaterialApp(home: OwnerReportTransactionsScreen(
-      businessId: 'shop', isOwner: true, data: data,
-      period: ReportPeriod(DateTime(2026, 10), DateTime(2026, 12)),
-      initialBasis: ReportTransactionBasis.payments, showReconciliation: true,
-    )));
+    Widget reconciliation(OwnerReportData snapshot) => MaterialApp(
+      home: OwnerReportTransactionsScreen(
+        key: ValueKey(snapshot),
+        businessId: 'shop',
+        isOwner: true,
+        data: snapshot,
+        period: ReportPeriod(DateTime(2026, 10), DateTime(2026, 12)),
+        initialBasis: ReportTransactionBasis.payments,
+        showReconciliation: true,
+      ),
+    );
+    Finder headlineAmount(String value) => find.descendant(
+      of: find.ancestor(
+        of: find.text('Difference after matches'),
+        matching: find.byType(InkWell),
+      ).first,
+      matching: find.text(value),
+    );
+    await tester.pumpWidget(reconciliation(data));
     await tester.pumpAndSettle();
 
     expect(find.text(r'$1,732.61'), findsOneWidget);
     expect(find.text(r'$1,732.63'), findsOneWidget);
-    expect(find.text(r'-$0.02'), findsOneWidget);
+    expect(headlineAmount(r'-$0.01'), findsOneWidget);
+    expect(find.text(r'-$0.02'), findsNothing);
     expect(find.text('Unexplained difference'), findsNothing);
     final current = find.text('Differences on invoices in this period');
     await tester.ensureVisible(current);
@@ -362,10 +377,26 @@ void main() {
       (tile.title as Text).style!.fontSize);
 
     final matched = find.text('Matched one-cent differences');
-    await tester.ensureVisible(matched);
+    await tester.scrollUntilVisible(matched, 150);
+    await tester.pumpAndSettle();
     await tester.tap(matched);
     await tester.pumpAndSettle();
     expect(find.text('#6357 · Matched customer'), findsOneWidget);
+
+    await tester.pumpWidget(reconciliation(OwnerReportData(
+      business: 'shop',
+      invoices: data.invoices,
+      transactions: [
+        data.transactions.first,
+        {...data.transactions.last, 'amount': 95},
+      ],
+      jobs: [],
+      expenses: [],
+      labor: [],
+    )));
+    await tester.pumpAndSettle();
+    expect(headlineAmount(r'$0.00'), findsOneWidget);
+    expect(find.text('#6357 · Matched customer'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
