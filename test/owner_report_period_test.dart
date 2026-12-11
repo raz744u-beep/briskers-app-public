@@ -358,13 +358,23 @@ void main() {
       expect(competing.every((row) => row['_report_payment_match_candidate'] == null), isTrue);
       expect(competing.last['_report_payment_match_blocker'],
         'More than one receipt on this invoice has this payment date.');
-      final differentAmount = merge(
-        [journal], [receipt('saved', amount: 110.02, state: 'local_finalized')],
-        docs: [closed],
-      );
-      expect(differentAmount.last['_report_payment_match_candidate'], isNull);
-      expect(differentAmount.last['_report_payment_match_blocker'],
-        'The receipt and older income entry differ by more than one cent.');
+      for (final amount in [109.98, 110.02]) {
+        final rows = merge(
+          [journal], [receipt('saved', amount: amount, state: 'local_finalized')],
+          docs: [closed],
+        );
+        expect(rows.last['_report_payment_match_candidate'], isNotNull);
+        expect(rows.last['_report_payment_review'], isTrue);
+      }
+      for (final amount in [109.97, 110.03]) {
+        final rows = merge(
+          [journal], [receipt('saved', amount: amount, state: 'local_finalized')],
+          docs: [closed],
+        );
+        expect(rows.last['_report_payment_match_candidate'], isNull);
+        expect(rows.last['_report_payment_match_blocker'],
+          'The receipt and older income entry differ by more than 2 cents.');
+      }
     },
   );
   test(

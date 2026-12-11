@@ -949,7 +949,8 @@ class _OwnerReportTransactionsScreenState
         if (match != null &&
             match.invoiceId == id &&
             payment.retained == match.ledgerCents &&
-            (match.ledgerCents - match.receiptCents).abs() == 1) {
+            (match.ledgerCents - match.receiptCents).abs() <=
+                ownerReportPaymentMatchToleranceCents) {
           final cent = match.ledgerCents - match.receiptCents;
           matchedCentDifferences.update(id, (amount) => amount + cent,
               ifAbsent: () => cent);
@@ -966,7 +967,7 @@ class _OwnerReportTransactionsScreenState
       if (delta == 0) continue;
       final id = entry.invoice!['id'].toString();
       if (entry.fullyPaid &&
-          delta.abs() == 1 &&
+          delta.abs() <= ownerReportPaymentMatchToleranceCents &&
           delta == matchedCentDifferences[id]) {
         matchedDifferences.add(entry);
       } else {

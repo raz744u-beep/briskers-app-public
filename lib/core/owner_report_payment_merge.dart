@@ -297,8 +297,8 @@ class OwnerReportPaymentMerge {
             'Briskers could not verify that this invoice is closed.',
           _ when receiptCountByInvoiceDay[(invoiceId, date)] != 1 =>
             'More than one receipt on this invoice has this payment date.',
-          _ when (ledgerCents - receiptCents).abs() > 1 =>
-            'The receipt and older income entry differ by more than one cent.',
+          _ when (ledgerCents - receiptCents).abs() > ownerReportPaymentMatchToleranceCents =>
+            'The receipt and older income entry differ by more than $ownerReportPaymentMatchToleranceCents cents.',
           _ => null,
         };
         if (blocker != null) {

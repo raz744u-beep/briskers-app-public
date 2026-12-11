@@ -406,7 +406,7 @@ void main() {
     expect(find.text(r'$0.00'), findsWidgets);
   });
 
-  testWidgets('reconciliation separates an already matched cent and keeps genuine differences', (tester) async {
+  testWidgets('reconciliation excludes a confirmed two-cent match and keeps genuine differences', (tester) async {
     tester.view.physicalSize = const Size(360, 850);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
@@ -420,10 +420,10 @@ void main() {
        'document_date': '2026-11-01', 'total_amount': 100, 'paid_amount': 95},
     ], transactions: [
       {'id': 'historic', 'direction': 'income', 'document_id': 'closed',
-       'amount': 1637.62, 'transaction_date': '2026-11-03',
+       'amount': 1637.61, 'transaction_date': '2026-11-03',
        '_report_confirmed_payment_match': (
           invoiceId: 'closed', receiptId: 'cash', transactionId: 'historic',
-          date: '2026-11-03', receiptCents: 163763, ledgerCents: 163762,
+          date: '2026-11-03', receiptCents: 163763, ledgerCents: 163761,
        )},
       {'id': 'other', 'direction': 'income', 'document_id': 'open',
        'amount': 94.99, 'transaction_date': '2026-11-03'},
@@ -449,10 +449,10 @@ void main() {
     await tester.pumpWidget(reconciliation(data));
     await tester.pumpAndSettle();
 
-    expect(find.text(r'$1,732.61'), findsOneWidget);
+    expect(find.text(r'$1,732.60'), findsOneWidget);
     expect(find.text(r'$1,732.63'), findsOneWidget);
     expect(headlineAmount(r'-$0.01'), findsOneWidget);
-    expect(find.text(r'-$0.02'), findsNothing);
+    expect(find.text(r'-$0.03'), findsNothing);
     expect(find.text('Unexplained difference'), findsNothing);
     final current = find.text('Differences on invoices in this period');
     await tester.ensureVisible(current);

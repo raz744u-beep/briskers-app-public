@@ -9,6 +9,8 @@ const _historicalLaborYear = 2026;
 const _historicalLaborBillingRate = 15000;
 const _historicalLaborCostRate = 4000;
 
+const ownerReportPaymentMatchToleranceCents = 2;
+
 typedef ReportPaymentMatch = ({
   String invoiceId,
   String receiptId,
