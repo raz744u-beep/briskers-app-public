@@ -1108,11 +1108,6 @@ class _OwnerReportTransactionsScreenState
       group('Payments on earlier invoices', earlier, retained),
       group('Payments on later invoices', later, retained),
       group('Income without a dated invoice link', unassigned, retained),
-      if (matchedDifferences.isNotEmpty) ...[
-        const SizedBox(height: 6),
-        group('Matched one-cent differences', matchedDifferences, difference,
-          accent: BriskersColors.tabGreen),
-      ],
     ]);
   }
 

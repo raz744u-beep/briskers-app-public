@@ -467,12 +467,12 @@ void main() {
     expect((tile.trailing as Text).style!.fontSize,
       (tile.title as Text).style!.fontSize);
 
-    final matched = find.text('Matched one-cent differences');
-    await tester.scrollUntilVisible(matched, 150);
+    final bottom = find.text('Income without a dated invoice link');
+    await tester.scrollUntilVisible(bottom, 150);
     await tester.pumpAndSettle();
-    await tester.tap(matched);
-    await tester.pumpAndSettle();
-    expect(find.text('#6357 · Matched customer'), findsOneWidget);
+    expect(bottom.hitTestable(), findsOneWidget);
+    expect(find.text('Matched one-cent differences'), findsNothing);
+    expect(find.text('#6357 · Matched customer'), findsNothing);
 
     await tester.pumpWidget(reconciliation(OwnerReportData(
       business: 'shop',
