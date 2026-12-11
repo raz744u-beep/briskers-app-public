@@ -155,9 +155,9 @@ class _OwnerReportTransactionsScreenState
     await widget.onPeriodChanged?.call(period);
   }
 
-  Future<void> _refresh({bool afterInvoice = false}) async {
+  Future<void> _refresh({bool afterDetails = false}) async {
     final load = widget.reload;
-    if (!widget.isOwner || load == null || (_loading && !afterInvoice)) return;
+    if (!widget.isOwner || load == null || (_loading && !afterDetails)) return;
     // An earlier manual refresh may have read the invoice before it was saved.
     final request = ++_refreshRequest;
     bool current() => mounted && request == _refreshRequest;
@@ -202,7 +202,7 @@ class _OwnerReportTransactionsScreenState
         ),
       ),
     );
-    if (mounted) await _refresh(afterInvoice: true);
+    if (mounted) await _refresh(afterDetails: true);
   }
 
   Future<void> _paymentReview(ReportPeriodEntry entry) async {
@@ -453,6 +453,23 @@ class _OwnerReportTransactionsScreenState
   }
 
   void _showBalanceDue() => _changeRegisterView(ReportTransactionBasis.balanceDue);
+
+  Future<void> _openBalanceDueRegister() async {
+    await Navigator.of(context).push<void>(MaterialPageRoute(
+      builder: (_) => OwnerReportTransactionsScreen(
+        businessId: widget.businessId,
+        isOwner: widget.isOwner,
+        data: _data,
+        period: _period,
+        initialBasis: ReportTransactionBasis.balanceDue,
+        reload: widget.reload,
+        sharedBottomNavigationBar: widget.sharedBottomNavigationBar,
+        onSetPaymentMatch: widget.onSetPaymentMatch,
+      ),
+    ));
+    if (mounted) await _refresh(afterDetails: true);
+  }
+
 
   void _changeRegisterView(ReportTransactionBasis basis) {
     _viewEdited = true;
@@ -942,8 +959,12 @@ class _OwnerReportTransactionsScreenState
           _money(gap), differenceAccent,
         )),
         const SizedBox(width: 8),
-        Expanded(child: _summaryTile('Balance due', _money(balance),
-          balance == 0 ? BriskersColors.tabGreen : balanceAccent)),
+        Expanded(child: _summaryTile(
+          'Balance due', _money(balance),
+          balance == 0 ? BriskersColors.tabGreen : balanceAccent,
+          onTap: _openBalanceDueRegister,
+          action: ('View invoices with a balance due', Icons.chevron_right),
+        )),
       ])),
       const SizedBox(height: 8),
       Card(
@@ -1169,26 +1190,48 @@ class _OwnerReportTransactionsScreenState
                 alignment: AlignmentDirectional.centerEnd,
                 child: _dateSortControl(),
               ),
-              Expanded(child: ListView.separated(
+              Expanded(child: ListView.builder(
                 key: ValueKey((_basis, _period.start, _period.end, _invoiceDateOrder)),
+                padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
                 itemCount: entries.length,
-                separatorBuilder: (_, _) => const Divider(height: 1),
                 itemBuilder: (context, index) {
                   final entry = entries[index];
                   final date = entry.date;
-                  return ListTile(
-                    title: Text(entry.invoiceNumber.isEmpty
-                        ? entry.name : '#${entry.invoiceNumber} · ${entry.name}'),
-                    subtitle: date == null ? null
-                        : Text(DateFormat.yMMMd().format(date)),
-                    trailing: Text(
-                      _money(entry.amountDue),
-                      style: const TextStyle(
-                        color: BriskersColors.destructive,
-                        fontWeight: FontWeight.w800,
+                  final theme = Theme.of(context);
+                  final ink = theme.brightness == Brightness.dark
+                      ? theme.colorScheme.error
+                      : BriskersColors.destructive;
+                  return Card(
+                    margin: const EdgeInsets.only(bottom: 8),
+                    color: theme.colorScheme.surface,
+                    surfaceTintColor: Colors.transparent,
+                    clipBehavior: Clip.antiAlias,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        border: BorderDirectional(
+                          start: BorderSide(color: ink, width: 4),
+                        ),
+                      ),
+                      child: ListTile(
+                        title: Text(
+                          entry.invoiceNumber.isEmpty
+                              ? entry.name : '#${entry.invoiceNumber} · ${entry.name}',
+                          style: const TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                        subtitle: date == null
+                            ? null : Text(DateFormat.yMMMd().format(date)),
+                        trailing: Text(
+                          _money(entry.amountDue),
+                          style: theme.textTheme.titleMedium?.copyWith(
+                            color: ink, fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                        onTap: () => _invoice(entry, showPayment: true),
                       ),
                     ),
-                    onTap: () => _invoice(entry, showPayment: true),
                   );
                 },
               )),

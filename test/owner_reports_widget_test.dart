@@ -315,6 +315,79 @@ void main() {
     expect(find.text('Historical payment'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+  testWidgets('reconciliation opens its balance list and refreshes after a write-off', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(360, 800));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final saved = fixture();
+    const dock = SizedBox(height: 40, key: ValueKey('reconciliation-dock'));
+    var writtenOff = false;
+    OwnerReportData snapshot() => OwnerReportData(
+      business: 'shop',
+      invoices: [
+        {
+          ...saved.invoices.single,
+          'paid_amount': 50,
+          if (writtenOff) ...{
+            'status': 'closed',
+            '_uncollectible_cents': 5800,
+            '_uncollectible_date': '2026-12-01',
+          },
+        },
+        {
+          ...saved.invoices.single,
+          'id': 'earlier-invoice',
+          'document_number': '6000',
+          'document_date': '2026-10-19',
+          'paid_amount': 0,
+        },
+      ],
+      transactions: saved.transactions,
+      jobs: [],
+      expenses: [],
+      labor: [],
+    );
+    await tester.pumpWidget(MaterialApp(
+      home: OwnerReportTransactionsScreen(
+        businessId: 'shop',
+        isOwner: true,
+        data: snapshot(),
+        period: ReportPeriod(DateTime(2026, 11), DateTime(2026, 11, 30)),
+        initialBasis: ReportTransactionBasis.payments,
+        showReconciliation: true,
+        reload: () async => snapshot(),
+        sharedBottomNavigationBar: dock,
+      ),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text(r'$58.00'), findsOneWidget);
+    await tester.tap(find.byTooltip('View invoices with a balance due'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Invoices with balance due'), findsOneWidget);
+    expect(find.text('Nov 1 – Nov 30, 2026'), findsOneWidget);
+    expect(find.byKey(const ValueKey('reconciliation-dock')), findsOneWidget);
+    expect(find.text('#6000 · Jennifer'), findsNothing);
+    final invoice = find.widgetWithText(ListTile, '#6380 · Jennifer');
+    expect(find.ancestor(of: invoice, matching: find.byType(Card)), findsOneWidget);
+    expect(find.text(r'$58.00'), findsNWidgets(2));
+    await tester.tap(invoice);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    final document = find.byType(JobDocumentScreen);
+    expect(tester.widget<JobDocumentScreen>(document).initialTab, 'payment');
+
+    writtenOff = true;
+    Navigator.of(tester.element(document)).pop();
+    await tester.pumpAndSettle();
+    expect(invoice, findsNothing);
+    expect(find.text('No invoices have a verified balance due in this period.'), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.text('Payment Reconciliation'), findsOneWidget);
+    expect(find.text(r'$58.00'), findsNothing);
+    expect(find.text(r'$0.00'), findsWidgets);
+  });
+
   testWidgets('reconciliation separates an already matched cent and keeps genuine differences', (tester) async {
     tester.view.physicalSize = const Size(360, 850);
     tester.view.devicePixelRatio = 1;
