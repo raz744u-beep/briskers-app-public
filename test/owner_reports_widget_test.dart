@@ -481,7 +481,10 @@ void main() {
     expect(find.text('Partial · 1 of 2 open jobs'), findsOneWidget);
     await tester.tap(find.text('Projected Net Income'));
     await tester.pumpAndSettle();
-    expect(find.textContaining('Partial projection for 1 of 2 open jobs'), findsOneWidget);
+    expect(find.text('1 of 2 open jobs included'), findsOneWidget);
+    expect(find.text('Projected net'), findsOneWidget);
+    expect(find.text('This job is excluded from the projection.'), findsOneWidget);
+    expect(find.byTooltip('Close Projected Net Income'), findsOneWidget);
     expect(find.text('Sales or tax details are not recorded.'), findsOneWidget);
     expect(find.text('Invoice total or tax details are missing.'), findsOneWidget);
     final problemInvoice = find.text('Invoice #6395');

@@ -8,6 +8,7 @@ import '../../core/owner_report_models.dart';
 import 'employee_reports_pane.dart';
 import 'owner_report_panel.dart';
 import 'owner_report_transactions_screen.dart';
+import 'projected_net_income_dialog.dart';
 import 'shop_closeout_screen.dart';
 import 'year_end_report_screen.dart';
 import '../../services/local_owner_reports.dart';
@@ -199,6 +200,27 @@ class OwnerReportsScreen extends StatefulWidget {
       return;
     }
     final money = _OwnerReportsScreenState._money;
+    Future<void> openJob(ReportRow job) => open(JobDetailScreen(
+      businessId: data.business, jobId: job['id'].toString(), roleCode: 'owner',
+      bottomNavigationBar: dock,
+    ));
+    Future<void> openInvoice(ReportRow invoice) => open(JobDocumentScreen(
+      businessId: data.business, documentId: invoice['id'].toString(),
+      isOwner: true, roleCode: 'owner', canManageExpenses: true,
+      initialDocumentSummary: invoice, sharedBottomNavigationBar: dock,
+    ));
+    if (metric == OwnerReportMetric.projected) {
+      await showDialog<void>(
+        context: context,
+        builder: (_) => ProjectedNetIncomeDialog(
+          data: data,
+          money: money,
+          onJob: (job) => unawaited(openJob(job)),
+          onInvoice: (invoice) => unawaited(openInvoice(invoice)),
+        ),
+      );
+      return;
+    }
     final jobFigures = metric.isJobProfitability ? data.jobProfitability(report.period) : null;
     await showDialog<void>(context: context, builder: (dialogContext) => BriskersDialog(
       title: metric.label,
@@ -209,18 +231,8 @@ class OwnerReportsScreen extends StatefulWidget {
         children: [
           Text(metric.description),
           const SizedBox(height: 12),
-          if (metric == OwnerReportMetric.projected || metric == OwnerReportMetric.openJobs)
-            ..._forecastDetails(data, metric, money,
-              onJob: (job) => open(JobDetailScreen(
-                businessId: data.business, jobId: job['id'].toString(), roleCode: 'owner',
-                bottomNavigationBar: dock,
-              )),
-              onInvoice: (invoice) => open(JobDocumentScreen(
-                businessId: data.business, documentId: invoice['id'].toString(),
-                isOwner: true, roleCode: 'owner', canManageExpenses: true,
-                initialDocumentSummary: invoice, sharedBottomNavigationBar: dock,
-              )),
-            )
+          if (metric == OwnerReportMetric.openJobs)
+            ..._forecastDetails(data, money, onJob: openJob, onInvoice: openInvoice)
           else if (jobFigures != null) ...[
             Text('${jobFigures.includedJobs} of ${jobFigures.invoicedJobs} invoiced jobs included'),
             ListTile(title: const Text('Sales'), trailing: Text(money(jobFigures.sales))),
@@ -262,18 +274,12 @@ class OwnerReportsScreen extends StatefulWidget {
 
 List<Widget> _forecastDetails(
   OwnerReportData data,
-  OwnerReportMetric metric,
   String Function(int?) money, {
   required Future<void> Function(ReportRow) onJob,
   required Future<void> Function(ReportRow) onInvoice,
 }) {
-  final forecast = data.openJobForecast;
   return [
     const Text('Current open jobs · independent of the date range', style: TextStyle(fontWeight: FontWeight.w700)),
-    if (metric == OwnerReportMetric.projected && forecast.included < forecast.total)
-      Text(forecast.subtotal == null
-        ? 'No open jobs have enough saved information to calculate a projection.'
-        : 'Partial projection for ${forecast.included} of ${forecast.total} open jobs. See the missing information below.'),
     const SizedBox(height: 8),
     for (final job in data.openJobs) Builder(builder: (context) {
       final figure = data.jobFigure(job, projected: true);
@@ -861,18 +867,25 @@ class _OwnerReportsScreenState extends State<OwnerReportsScreen>
         await open();
         if (context.mounted) updateDialog(() {});
       }
+      Future<void> openJob(ReportRow job) => inspect(() => _open(JobDetailScreen(
+        businessId: widget.businessId, jobId: job['id'].toString(),
+        roleCode: 'owner', bottomNavigationBar: widget.sharedBottomNavigationBar,
+      )));
+      Future<void> openInvoice(ReportRow invoice) => inspect(() => _invoice(invoice));
+      if (metric == OwnerReportMetric.projected) {
+        return ProjectedNetIncomeDialog(
+          data: data,
+          money: _money,
+          onJob: (job) => unawaited(openJob(job)),
+          onInvoice: (invoice) => unawaited(openInvoice(invoice)),
+        );
+      }
       return BriskersDialog(title: metric.label,
       icon: _style(metric).icon, content: SizedBox(width: 520, child: Column(mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Text(metric.description), const SizedBox(height: 12),
-          if (metric == OwnerReportMetric.projected || metric == OwnerReportMetric.openJobs) ...[
-            ..._forecastDetails(data, metric, _money,
-              onJob: (job) => inspect(() => _open(JobDetailScreen(
-                businessId: widget.businessId, jobId: job['id'].toString(),
-                roleCode: 'owner', bottomNavigationBar: widget.sharedBottomNavigationBar,
-              ))),
-              onInvoice: (doc) => inspect(() => _invoice(doc)),
-            ),
+          if (metric == OwnerReportMetric.openJobs) ...[
+            ..._forecastDetails(data, _money, onJob: openJob, onInvoice: openInvoice),
           ] else if (const {OwnerReportMetric.sales, OwnerReportMetric.salesTax, OwnerReportMetric.averageSale}.contains(metric)) ...[
             for (final doc in data.invoicesIn(_period)) ListTile(contentPadding: EdgeInsets.zero,
               title: Text('Invoice #${doc['document_number'] ?? ''} · ${doc['customer_name'] ?? 'Customer'}'),
