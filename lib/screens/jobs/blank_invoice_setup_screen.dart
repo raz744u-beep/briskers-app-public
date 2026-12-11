@@ -12,6 +12,7 @@ import '../../services/verified_local_conversion_repair.dart';
 import '../../services/device_owner_authorization.dart';
 import '../../services/local_owner_authorization.dart';
 import '../../local/local_database_provider.dart';
+import '../payroll/approved_tasks_ui.dart';
 
 class BlankInvoiceSetupScreen extends StatefulWidget {
   const BlankInvoiceSetupScreen({
@@ -56,6 +57,7 @@ class _BlankInvoiceSetupScreenState extends State<BlankInvoiceSetupScreen> {
   List<Map<String, dynamic>> _customers = const [];
   List<Map<String, dynamic>> _vehicles = const [];
   String? _customerId;
+  String? _estimateCustomerName;
   String? _vehicleId;
   bool _loading = true;
   bool _loadingVehicles = false;
@@ -135,7 +137,8 @@ class _BlankInvoiceSetupScreenState extends State<BlankInvoiceSetupScreen> {
         isExpanded: true,
         decoration: InputDecoration(
           labelText: label,
-          border: const OutlineInputBorder(),
+          border: estimate ? null : const OutlineInputBorder(),
+          prefixIcon: estimate ? const Icon(Icons.receipt_long_outlined) : null,
           contentPadding: const EdgeInsets.symmetric(
             horizontal: 14, vertical: 18,
           ),
@@ -167,6 +170,7 @@ class _BlankInvoiceSetupScreenState extends State<BlankInvoiceSetupScreen> {
     final selected = widget.initialCustomerId;
     if (selected != null) {
       _customerId = selected;
+      _estimateCustomerName = widget.initialCustomerName ?? 'Customer';
       _customers = [
         <String, dynamic>{
           'id': selected,
@@ -209,6 +213,8 @@ class _BlankInvoiceSetupScreenState extends State<BlankInvoiceSetupScreen> {
     final term = _customerSearch.text.trim();
     setState(() {
       _customerId = null;
+      _estimateCustomerName = null;
+      _loadingVehicles = false;
       _vehicleId = null;
       _vehicles = const [];
       _customers = const [];
@@ -387,11 +393,7 @@ class _BlankInvoiceSetupScreenState extends State<BlankInvoiceSetupScreen> {
                   reuseEstimateNumber: _reuseEstimate,
                   reuseGrant: reuseGrant,
                   customerId: customerId,
-                  customerName: widget.initialCustomerName ??
-                      _customers.where((row) => row['id']?.toString() == customerId)
-                          .map((row) => row['display_name']?.toString() ??
-                              row['name']?.toString() ?? 'Customer')
-                          .firstOrNull ?? 'Customer',
+                  customerName: _estimateCustomerName ?? 'Customer',
                   vehicleId: _vehicleId,
                   vehicleLabel: _vehicles.where((v) =>
                       v['id']?.toString() == _vehicleId).map(_vehicleName).firstOrNull,
@@ -436,19 +438,26 @@ class _BlankInvoiceSetupScreenState extends State<BlankInvoiceSetupScreen> {
       );
     }
 
-    return Scaffold(
-      appBar: AppBar(
-        backgroundColor: (widget.kind=='estimate'
-            ? BriskersColors.estimates : BriskersColors.invoices)
-            .withValues(alpha:0.10),
-        title: Text(widget.kind=='estimate' ? 'New Estimate' : 'New Invoice'),
-      ),
-      body: ListView(
+    final estimate = widget.kind == 'estimate';
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    const accent = BriskersColors.estimateAction;
+    final ink = theme.brightness == Brightness.dark ? colors.onSurface : accent;
+    final selectedStyle = theme.textTheme.bodyLarge?.copyWith(
+      color: colors.onSurface,
+      fontWeight: FontWeight.w700,
+    );
+    final fieldBorder = OutlineInputBorder(
+      borderRadius: BorderRadius.circular(12),
+      borderSide: BorderSide(color: colors.outlineVariant),
+    );
+
+    final form = ListView(
         padding: const EdgeInsets.all(16),
         children: [
           Text(
             widget.kind=='estimate'
-                ? 'Choose a customer and vehicle. Both are required before creating an estimate. The estimate does not create a Job until converted to an invoice.'
+                ? 'Choose a customer and vehicle. A job is created when the estimate is converted to an invoice.'
                 : 'Choose a customer and vehicle. Both are required before adding parts, labor, and other invoice items.',
             style: const TextStyle(color: Color(0xFF667085)),
           ),
@@ -456,12 +465,14 @@ class _BlankInvoiceSetupScreenState extends State<BlankInvoiceSetupScreen> {
           if (widget.initialCustomerId == null) ...[
             TextField(
               controller: _customerSearch,
+              style: estimate && _customerId != null ? selectedStyle : null,
               enabled: !_saving,
               onChanged: _onCustomerSearch,
               decoration: InputDecoration(
                 labelText: 'Customer',
                 hintText: 'Start typing name, phone, or email',
-                prefixIcon: const Icon(Icons.search),
+                prefixIcon: Icon(estimate && _customerId != null
+                    ? Icons.check_circle_outline : Icons.search),
                 suffixIcon: _customerSearch.text.isEmpty ? null
                     : IconButton(
                         tooltip: 'Clear customer',
@@ -486,26 +497,72 @@ class _BlankInvoiceSetupScreenState extends State<BlankInvoiceSetupScreen> {
                             : 'No matching customers.')
                     : ListView.builder(
                         shrinkWrap: true,
+                        primary: false,
                         itemCount: _customers.length,
                         itemBuilder: (context, index) {
                           final customer = _customers[index];
                           final id = customer['id']?.toString() ?? '';
                           final name = customer['display_name']?.toString() ??
                               customer['name']?.toString() ?? 'Customer';
-                          return ListTile(
-                            title: Text(name),
-                            onTap: _saving || id.isEmpty ? null : () {
-                              setState(() {
-                                _customerId = id;
-                                _customerSearch.text = name;
-                              });
-                              _loadVehicles(id);
-                            },
+                          void select() {
+                            if (estimate) {
+                              FocusScope.of(context).unfocus();
+                              ++_searchGeneration;
+                            }
+                            setState(() {
+                              _customerId = id;
+                              _customerSearch.text = name;
+                              if (estimate) _estimateCustomerName = name;
+                            });
+                            _loadVehicles(id);
+                          }
+
+                          final onTap = _saving || id.isEmpty ? null : select;
+                          if (!estimate) return ListTile(title: Text(name), onTap: onTap);
+                          return Padding(
+                            padding: const EdgeInsets.only(top: 8),
+                            child: Material(
+                              color: Color.alphaBlend(accent.withValues(alpha: .13), colors.surface),
+                              borderRadius: BorderRadius.circular(12),
+                              clipBehavior: Clip.antiAlias,
+                              child: Stack(
+                                children: [
+                                  ListTile(
+                                    minTileHeight: 64,
+                                    leading: CircleAvatar(
+                                      backgroundColor: accent.withValues(alpha: .13),
+                                      foregroundColor: ink,
+                                      child: const Icon(Icons.person_outline),
+                                    ),
+                                    title: Text(name, style: selectedStyle?.copyWith(fontSize: 18)),
+                                    trailing: Icon(Icons.chevron_right, color: ink),
+                                    onTap: onTap,
+                                  ),
+                                  const Positioned(
+                                    left: 0, top: 8, bottom: 8, width: 4,
+                                    child: IgnorePointer(child: DecoratedBox(
+                                      decoration: BoxDecoration(
+                                        color: BriskersColors.estimates,
+                                        borderRadius: BorderRadius.all(Radius.circular(4)),
+                                      ),
+                                    )),
+                                  ),
+                                ],
+                              ),
+                            ),
                           );
                         },
                       ),
               ),
-          ] else
+          ] else if (estimate)
+            InputDecorator(
+              decoration: const InputDecoration(
+                labelText: 'Customer',
+                prefixIcon: Icon(Icons.check_circle_outline),
+              ),
+              child: Text(_estimateCustomerName ?? 'Customer', style: selectedStyle),
+            )
+          else
             ListTile(
               leading: const Icon(Icons.person_outline),
               title: const Text('Customer'),
@@ -519,14 +576,15 @@ class _BlankInvoiceSetupScreenState extends State<BlankInvoiceSetupScreen> {
               key: ValueKey(_customerId),
               initialValue: _vehicleId,
               isExpanded: true,
+              style: estimate ? selectedStyle : null,
               decoration: const InputDecoration(
                 labelText: 'Vehicle',
                 prefixIcon: Icon(Icons.directions_car_outlined),
               ),
               items: [
-                const DropdownMenuItem<String?>(
+                DropdownMenuItem<String?>(
                   value: null,
-                  child: Text('No vehicle selected'),
+                  child: Text(estimate ? 'Select a vehicle' : 'No vehicle selected'),
                 ),
                 ..._vehicles.map(
                   (vehicle) => DropdownMenuItem<String?>(
@@ -572,8 +630,9 @@ class _BlankInvoiceSetupScreenState extends State<BlankInvoiceSetupScreen> {
           const SizedBox(height: 22),
           FilledButton.icon(
             style: FilledButton.styleFrom(
-              backgroundColor: widget.kind=='estimate'
-                  ? BriskersColors.estimates : BriskersColors.invoices,
+              backgroundColor: estimate ? accent : BriskersColors.invoices,
+              foregroundColor: estimate ? Colors.white : null,
+              minimumSize: estimate ? const Size(0, 50) : null,
               padding: const EdgeInsets.symmetric(vertical: 14),
             ),
             onPressed: _saving || _loadingVehicles || _loadingInvoiceNumbers ||
@@ -590,7 +649,30 @@ class _BlankInvoiceSetupScreenState extends State<BlankInvoiceSetupScreen> {
                 ? 'Create Estimate & Add Items' : 'Create Invoice & Add Items'),
           ),
         ],
-      ),
+    );
+    return Scaffold(
+      appBar: estimate
+          ? const ApprovedTasksHeader(title: 'New Estimate', titleMaxLines: 2)
+          : AppBar(
+              backgroundColor: BriskersColors.invoices.withValues(alpha: .10),
+              title: const Text('New Invoice'),
+            ),
+      body: estimate ? Theme(
+        data: theme.copyWith(
+          inputDecorationTheme: InputDecorationThemeData(
+            filled: true,
+            fillColor: colors.surface,
+            prefixIconColor: ink,
+            border: fieldBorder,
+            enabledBorder: fieldBorder,
+            focusedBorder: fieldBorder.copyWith(
+              borderSide: BorderSide(color: ink, width: 2),
+            ),
+            contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 18),
+          ),
+        ),
+        child: SafeArea(top: false, child: form),
+      ) : form,
     );
   }
 }

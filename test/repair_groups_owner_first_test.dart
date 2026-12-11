@@ -213,10 +213,17 @@ void main() {
       if (editable) {
         Navigator.of(tester.element(find.text('Copy Estimate'))).pop();
         await tester.pumpAndSettle();
+        await tester.tap(find.text('Send'));
+        await tester.pumpAndSettle();
+        expect(find.text('Send Estimate #E-2010'), findsOneWidget);
+        expect(find.text('Open in printer / PDF app'), findsOneWidget);
+        await tester.tap(find.byTooltip('Close'));
+        await tester.pumpAndSettle();
         final brakePads = find.text('Brake pads');
         await tester.ensureVisible(brakePads);
         await tester.longPress(brakePads);
         await tester.pumpAndSettle();
+        expect(find.text('Item actions'), findsOneWidget);
         expect(find.text('Add before'), findsOneWidget);
         await tester.ensureVisible(find.text('Add after'));
         await tester.tap(find.text('Add after'));

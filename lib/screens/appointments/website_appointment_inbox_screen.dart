@@ -12,6 +12,7 @@ import '../../services/website_appointment_alerts.dart';
 import '../../services/website_appointment_inbox.dart';
 import '../../services/offline_document_draft_service.dart';
 import '../../services/website_request_save.dart';
+import '../jobs/job_document_screen.dart';
 import '../payroll/approved_tasks_ui.dart';
 import 'appointment_manage_screen.dart';
 import 'website_request_customer_dialog.dart';
@@ -21,6 +22,8 @@ class WebsiteAppointmentInboxScreen extends StatefulWidget {
     super.key,
     required this.inbox,
     required this.onBooked,
+    required this.roleCode,
+    this.sharedBottomNavigationBar,
     this.requestId,
     this.onRemoved,
     this.onViewSchedule,
@@ -31,6 +34,8 @@ class WebsiteAppointmentInboxScreen extends StatefulWidget {
 
   final WebsiteAppointmentInbox inbox;
   final String? requestId;
+  final String roleCode;
+  final Widget? sharedBottomNavigationBar;
   final Future<void> Function() onBooked;
   final VoidCallback? onRemoved;
   final ValueChanged<DateTime>? onViewSchedule;
@@ -158,6 +163,7 @@ class _WebsiteAppointmentInboxScreenState
     final operationId = request.bookingOperationId;
     if (operationId == null || _booked.contains(operationId)) return;
     if (request.isEstimate) {
+      String? savedEstimateId;
       try {
         final saved = await confirmWebsiteRequestCustomer(context,
           WebsiteRequestSave(widget.inbox.businessId, request),
@@ -170,9 +176,13 @@ class _WebsiteAppointmentInboxScreenState
             await _appointmentSync.recordWebsiteEstimate(
               widget.inbox.businessId, operationId, estimateId,
             );
+            savedEstimateId = estimateId;
           },
         );
-        if (mounted && saved) setState(() => _booked.add(operationId));
+        if (!mounted || !saved || savedEstimateId == null) return;
+        setState(() => _booked.add(operationId));
+        unawaited(widget.onBooked().catchError((Object _) {}));
+        await _showEstimateSaved(savedEstimateId!);
       } catch (_) {
         if (mounted) setState(() => _errorKey = 'websiteRequestsUnavailable');
       }
@@ -198,6 +208,39 @@ class _WebsiteAppointmentInboxScreenState
       }
       await refresh();
     }
+  }
+
+  Future<void> _showEstimateSaved(String estimateId) async {
+    final view = await showModuleDialog<bool>(
+      context: context,
+      accent: BriskersColors.estimateAction,
+      barrierDismissible: false,
+      builder: (context) => AlertDialog(
+        title: const Text('Estimate saved'),
+        content: const Text('You can open the draft now and start working on it.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Dismiss'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('View Estimate'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || view != true) return;
+    await Navigator.of(context).push<void>(MaterialPageRoute(
+      builder: (_) => JobDocumentScreen(
+        businessId: widget.inbox.businessId,
+        documentId: estimateId,
+        roleCode: widget.roleCode,
+        isOwner: widget.roleCode == 'owner',
+        freshlyCreated: true,
+        sharedBottomNavigationBar: widget.sharedBottomNavigationBar,
+      ),
+    ));
   }
 
   Future<void> _remove(WebsiteAppointmentRequest request) async {

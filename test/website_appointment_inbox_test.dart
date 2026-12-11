@@ -193,6 +193,7 @@ void main() {
             MaterialApp(
               localizationsDelegates: GlobalMaterialLocalizations.delegates,
               home: WebsiteAppointmentInboxScreen(
+                roleCode: 'owner',
                 inbox: inbox,
                 requestId: 'focused',
                 onBooked: () async {},

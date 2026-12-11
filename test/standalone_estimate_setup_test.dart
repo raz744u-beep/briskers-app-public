@@ -47,7 +47,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('New Estimate'),findsOneWidget);
     expect(find.text('Create Estimate & Add Items'),findsOneWidget);
-    expect(find.textContaining('does not create a Job until converted'),findsOneWidget);
+    expect(find.textContaining('A job is created when the estimate is converted'),findsOneWidget);
     expect(find.text('Create Invoice & Add Items'),findsNothing);
   });
 

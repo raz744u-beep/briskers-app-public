@@ -105,6 +105,7 @@ class _AppointmentsScreenState extends State<AppointmentsScreen> {
     if (userId == null) return;
     Navigator.of(context).push(MaterialPageRoute<void>(
       builder: (_) => WebsiteAppointmentInboxScreen(
+        roleCode: widget.roleCode,
         inbox: WebsiteAppointmentInbox(
           businessId: widget.businessId,
           userId: userId,

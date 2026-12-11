@@ -53,6 +53,7 @@ class BriskersColors {
   // Permanent workflow colors used throughout Briskers.
   static const appointments = Color(0xFF1976D2);
   static const estimates = Color(0xFF7E57C2);
+  static const estimateAction = Color(0xFF6942A2);
   static const invoices = Color(0xFF2E7D32);
   static const vehicles = Color(0xFFEF6C00);
   static const notes = Color(0xFFD99A00);

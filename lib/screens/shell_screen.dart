@@ -201,6 +201,8 @@ class _ShellScreenState extends State<ShellScreen> with WidgetsBindingObserver {
         await Navigator.of(context, rootNavigator: true).push(
           MaterialPageRoute<void>(
             builder: (_) => WebsiteAppointmentInboxScreen(
+              roleCode: widget.roleCode,
+              sharedBottomNavigationBar: _shellNavigationBar(nested: true),
               inbox: inbox,
               requestId: requestId,
               onBooked: () async => _checkWebsiteRequests?.call(),
@@ -232,6 +234,7 @@ class _ShellScreenState extends State<ShellScreen> with WidgetsBindingObserver {
       try {
         if (!await inbox.isEnabled()) {
           _setWebsiteAppointmentCount(0);
+          await alerts.updateEstimateBadge(0);
           return;
         }
         final requests = await inbox.refresh();
@@ -246,9 +249,18 @@ class _ShellScreenState extends State<ShellScreen> with WidgetsBindingObserver {
             supabase.auth.currentUser?.id != userId) {
           return;
         }
-        _setWebsiteAppointmentCount(requests.where((request) =>
-            !request.isEstimate && !booked.contains(request.bookingOperationId)).length);
-        if (!await alerts.isEnabled()) return;
+        final pending = requests.where((request) =>
+            !booked.contains(request.bookingOperationId));
+        _setWebsiteAppointmentCount(pending.where((request) => !request.isEstimate).length);
+        final alertsEnabled = await alerts.isEnabled();
+        try {
+          await alerts.updateEstimateBadge(
+            alertsEnabled ? pending.where((request) => request.isEstimate).length : 0,
+          );
+        } catch (_) {
+          // In-app banners remain available if Android cannot post the badge.
+        }
+        if (!alertsEnabled) return;
         final preferences = await SharedPreferences.getInstance();
         final lastSeen = preferences.getInt(bannerKey) ?? 0;
         final shownKey = '${bannerKey}_request_ids';

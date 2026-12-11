@@ -4,6 +4,7 @@ import 'dart:math';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/supabase_config.dart';
@@ -78,6 +79,52 @@ class WebsiteAppointmentAlerts {
   Future<bool> isEnabled() async =>
       (await SharedPreferences.getInstance()).containsKey(_key);
 
+  static const _estimateBadgeId = -2147475500;
+  static const _estimateBadgeChannel = 'briskers_website_estimates';
+  int? _lastEstimateBadgeCount;
+
+  Future<void> updateEstimateBadge(int count) async {
+    if (!supportedPlatform || count == _lastEstimateBadgeCount) return;
+    final plugin = FlutterLocalNotificationsPlugin();
+    if (count == 0) {
+      await plugin.cancel(id: _estimateBadgeId);
+    } else {
+      final android = plugin.resolvePlatformSpecificImplementation<
+          AndroidFlutterLocalNotificationsPlugin>();
+      if (android == null ||
+          await android.areNotificationsEnabled() != true) return;
+      await android.createNotificationChannel(const AndroidNotificationChannel(
+        _estimateBadgeChannel,
+        'Website estimate requests',
+        description: 'Pending estimate requests from the Briskers website',
+        importance: Importance.low,
+        playSound: false,
+        enableVibration: false,
+        showBadge: true,
+      ));
+      await plugin.show(
+        id: _estimateBadgeId,
+        title: 'Briskers website estimates',
+        body: count == 1 ? '1 pending estimate request' : '$count pending estimate requests',
+        notificationDetails: NotificationDetails(
+          android: AndroidNotificationDetails(
+            _estimateBadgeChannel,
+            'Website estimate requests',
+            icon: 'ic_task_reminder',
+            importance: Importance.low,
+            priority: Priority.low,
+            playSound: false,
+            enableVibration: false,
+            channelShowBadge: true,
+            onlyAlertOnce: true,
+            number: count,
+          ),
+        ),
+      );
+    }
+    _lastEstimateBadgeCount = count;
+  }
+
   Future<void> _register(String deviceId, String token) async {
     if (supabase.auth.currentUser?.id != userId) {
       throw StateError('The signed-in account changed.');
@@ -138,6 +185,11 @@ class WebsiteAppointmentAlerts {
           .timeout(const Duration(seconds: 10)),
     );
     await preferences.remove(_key);
+    try {
+      await updateEstimateBadge(0);
+    } catch (_) {
+      // Disabling alerts succeeds independently of launcher support.
+    }
   }
 
   static String _newDeviceId() {
