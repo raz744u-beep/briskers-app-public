@@ -2379,7 +2379,9 @@ class _OwnerPayrollScreenState extends State<OwnerPayrollScreen> with WidgetsBin
     List<Map<String, dynamic>> rows, DateTime today, {required bool general}
   ) => rows.where((task) {
     if (task['status'] == 'done' || task['archived_labor'] == 1 ||
-        task['source_missing'] == 1) return false;
+        task['source_missing'] == 1) {
+      return false;
+    }
     final due = LocalPayrollRepository.dashboardTaskDueDate(task, general: general);
     return due != null && due.isBefore(today);
   }).toList();

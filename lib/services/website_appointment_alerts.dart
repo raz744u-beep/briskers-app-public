@@ -92,7 +92,9 @@ class WebsiteAppointmentAlerts {
       final android = plugin.resolvePlatformSpecificImplementation<
           AndroidFlutterLocalNotificationsPlugin>();
       if (android == null ||
-          await android.areNotificationsEnabled() != true) return;
+          await android.areNotificationsEnabled() != true) {
+        return;
+      }
       await android.createNotificationChannel(const AndroidNotificationChannel(
         _estimateBadgeChannel,
         'Website estimate requests',
