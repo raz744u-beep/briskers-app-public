@@ -1,0 +1,42 @@
+name: Expense design verification
+on:
+  push:
+    branches: [qa/approved-expense-entry-design]
+permissions:
+  contents: read
+env:
+  CI: 'true'
+  FLUTTER_SUPPRESS_ANALYTICS: 'true'
+  DASH__SUPPRESS_ANALYTICS: 'true'
+jobs:
+  expense-design:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.9'
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: bash tools/ci_sqlite_assets.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - run: >-
+          flutter analyze
+          lib/screens/expenses/expense_entry_style.dart
+          lib/screens/expenses/expense_entry_screen.dart
+          lib/screens/expenses/expense_receipt_attachments.dart
+          lib/screens/expenses/receipt_review_sheet.dart
+          lib/screens/expenses_screen.dart
+          test/receipt_review_sheet_test.dart
+          --no-fatal-infos
+      - run: >-
+          flutter test
+          test/receipt_review_sheet_test.dart
+          test/receipt_card_fee_test.dart
+          test/expense_receipt_attachments_test.dart
+          test/expense_receipt_entry_contract_test.dart
+          test/bugs26_receipt_preview_locale_test.dart
+          test/historical_expense_edit_guard_test.dart
