@@ -1,6 +1,7 @@
 import 'package:drift/drift.dart' show Variable;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:briskers_app/local/briskers_local_database.dart';
 import 'package:briskers_app/services/appointment_sync_service.dart';
@@ -176,6 +177,9 @@ class _FakeAppointmentApi extends BriskersApi {
 }
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  setUp(() => SharedPreferences.setMockInitialValues({}));
+
   test('check-in opens a local job and sync acknowledges the same identity', () async {
     final database = BriskersLocalDatabase(NativeDatabase.memory());
     addTearDown(database.close);
@@ -207,6 +211,12 @@ void main() {
     final sync = AppointmentSyncService(api: api, database: database);
     await sync.pull('business-1');
     await sync.queueCheckIn('business-1', 'appt-1');
+    await database.customStatement(
+      """UPDATE sync_outbox SET payload_json=json_remove(payload_json,'$.allow_server_job')
+         WHERE entity_type='appointment_checkin'""",
+    );
+    expect(await sync.flush('business-1', requireLocalJob: true), isEmpty);
+    expect(api.checkInOperationIds, isEmpty);
     await database.customStatement(
       """INSERT INTO local_jobs (id,business_id,access_scope,title,status,
          customer_id,vehicle_id,sync_state)

@@ -372,7 +372,9 @@ class _AppointmentsScreenState extends State<AppointmentsScreen> {
         await _appointmentSync.flushEdits(businessId);
       }
       await _appointmentSync.flushNoShows(businessId);
-      final appliedJobs = await _appointmentSync.flush(businessId);
+      final appliedJobs = await _appointmentSync.flush(
+        businessId, requireLocalJob: _canManage,
+      );
       if (appliedJobs.isNotEmpty) {
         try {
           await _jobSync.pull(businessId);
@@ -885,7 +887,6 @@ class _AppointmentsScreenState extends State<AppointmentsScreen> {
     final visibility = _jobVisibility;
     final generation = visibility.epoch;
     final appointmentId = item['id'].toString();
-    setState(() => _checkingInId = appointmentId);
 
     try {
       String? existingJobId;
@@ -931,9 +932,11 @@ class _AppointmentsScreenState extends State<AppointmentsScreen> {
         if (!confirmed) return;
       }
       if (!mounted || widget.businessId != businessId ||
-          !visibility.isCurrent(generation) || !_canCheckIn) {
+          !visibility.isCurrent(generation) || !_canCheckIn ||
+          _checkingInId != null) {
         return;
       }
+      setState(() => _checkingInId = appointmentId);
 
       if (_canManage) {
         final jobId = await _appointmentSync.queueLocalJobCheckIn(
@@ -1044,7 +1047,7 @@ class _AppointmentsScreenState extends State<AppointmentsScreen> {
     );
     if (mounted && widget.businessId == businessId &&
         visibility.isCurrent(generation)) {
-      await _load(afterMutation: true);
+      unawaited(_load(afterMutation: true));
     }
   }
 
@@ -1164,13 +1167,15 @@ class _AppointmentsScreenState extends State<AppointmentsScreen> {
                 subtitle: Text('The appointment changed on another device'),
               )
             else if (conflict)
-              const ListTile(
-                leading: Icon(
+              ListTile(
+                leading: const Icon(
                   Icons.warning_amber_rounded,
                   color: Colors.orange,
                 ),
-                title: Text('Check-in sync conflict'),
-                subtitle: Text('Reconnect and refresh before retrying'),
+                title: const Text('Check-in sync conflict'),
+                subtitle: Text(canOpenJob
+                    ? 'The local job is available. The appointment link needs review.'
+                    : 'Reconnect and refresh before retrying'),
               ),
             if (canCancel)
               ListTile(

@@ -517,7 +517,10 @@ class _BusinessGateState extends State<BusinessGate> with WidgetsBindingObserver
       await _appointmentSync.flushCancels(businessId);
       await _appointmentSync.flushNoShows(businessId);
       await _appointmentSync.flushDeletes(businessId);
-      await _appointmentSync.flush(businessId);
+      await _appointmentSync.flush(
+        businessId,
+        requireLocalJob: const {'owner', 'manager', 'office'}.contains(roleCode),
+      );
     } catch (_) {
       // Queued check-ins stay local and retry on the next sync.
     }
