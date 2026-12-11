@@ -164,7 +164,7 @@ class LocalShopCloseout {
           );
           continue;
         }
-        final carryover = date.isBefore(monday)
+        final carryover = date?.isBefore(monday) == true
             ? ' · Prior-week carryover'
             : '';
         labor.add(
