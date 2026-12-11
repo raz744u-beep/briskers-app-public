@@ -980,31 +980,79 @@ class _ExpenseEntryScreenState extends State<ExpenseEntryScreen>
 
   Future<void> _pickCategory() async {
     FocusScope.of(context).unfocus();
+    var query = '';
     final selected = await showModalBottomSheet<String>(
       context: context,
+      isScrollControlled: true,
       useSafeArea: true,
       showDragHandle: true,
-      builder: (sheetContext) => SafeArea(
-        child: ConstrainedBox(
-          constraints: BoxConstraints(
-            maxHeight: MediaQuery.sizeOf(sheetContext).height * 0.70,
-          ),
-          child: ListView(
-            shrinkWrap: true,
-            children: _orderedCategories
-                .map(
-                  (item) => ListTile(
-                    leading: item['id']?.toString() == _categoryId
-                        ? const Icon(Icons.check_circle)
-                        : const Icon(Icons.circle_outlined),
-                    title: Text(item['name']?.toString() ?? ''),
-                    onTap: () =>
-                        Navigator.pop(sheetContext, item['id']?.toString()),
-                  ),
-                )
-                .toList(),
-          ),
-        ),
+      builder: (sheetContext) => StatefulBuilder(
+        builder: (context, setSheetState) {
+          final matches = _orderedCategories.where((item) {
+            final name = item['name']?.toString() ?? '';
+            return name.toLowerCase().contains(query);
+          }).toList();
+
+          return Padding(
+            padding: EdgeInsets.only(
+              bottom: MediaQuery.viewInsetsOf(context).bottom,
+            ),
+            child: SafeArea(
+              top: false,
+              child: FractionallySizedBox(
+                heightFactor: 0.85,
+                child: Column(
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                      child: TextField(
+                        autofocus: true,
+                        textInputAction: TextInputAction.search,
+                        decoration: InputDecoration(
+                          labelText: tr('searchCategories'),
+                          prefixIcon: const Icon(Icons.search),
+                          border: const OutlineInputBorder(),
+                        ),
+                        onChanged: (value) => setSheetState(
+                          () => query = value.trim().toLowerCase(),
+                        ),
+                      ),
+                    ),
+                    Expanded(
+                      child: ListView.builder(
+                        key: ValueKey(query),
+                        primary: false,
+                        keyboardDismissBehavior:
+                            ScrollViewKeyboardDismissBehavior.onDrag,
+                        itemCount: matches.isEmpty ? 1 : matches.length,
+                        itemBuilder: (context, index) {
+                          if (matches.isEmpty) {
+                            return ListTile(
+                              title: Text(tr('noMatchingCategories')),
+                            );
+                          }
+                          final item = matches[index];
+                          final id = item['id']?.toString();
+                          final isSelected = id == _categoryId;
+                          return ListTile(
+                            selected: isSelected,
+                            leading: Icon(
+                              isSelected
+                                  ? Icons.check_circle
+                                  : Icons.circle_outlined,
+                            ),
+                            title: Text(item['name']?.toString() ?? ''),
+                            onTap: () => Navigator.pop(sheetContext, id),
+                          );
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        },
       ),
     );
 
@@ -2196,7 +2244,7 @@ class _ExpenseEntryScreenState extends State<ExpenseEntryScreen>
                       decoration: InputDecoration(
                         labelText: tr('category'),
                         hintText: tr('selectCategory'),
-                        suffixIcon: const Icon(Icons.arrow_drop_down),
+                        suffixIcon: const Icon(Icons.search),
                       ),
                       child: Text(
                         _categoryName(_categoryId),
