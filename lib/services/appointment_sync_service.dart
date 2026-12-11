@@ -1132,8 +1132,9 @@ class AppointmentSyncService {
 
   Future<void> queueCheckIn(
     String businessId,
-    String appointmentId,
-  ) async {
+    String appointmentId, {
+    bool allowServerJob = true,
+  }) async {
     await _database.transaction(() async {
       final rows = await _database.customSelect(
         '''
@@ -1195,6 +1196,13 @@ class AppointmentSyncService {
         ],
       ).get();
 
+      if (existing.isNotEmpty && !allowServerJob) {
+        await _database.customStatement(
+          """UPDATE sync_outbox SET payload_json=json_set(
+             payload_json,'$.allow_server_job',json('false')) WHERE id=?""",
+          [existing.single.read<int>('id')],
+        );
+      }
       if (existing.isEmpty) {
         if (syncState == 'pending') {
           final prerequisite = await _database.customSelect(
@@ -1225,7 +1233,7 @@ class AppointmentSyncService {
             jsonEncode({
               'operation_id': operationId,
               'appointment_id': appointmentId,
-              'allow_server_job': true,
+              'allow_server_job': allowServerJob,
             }),
             appointment.readNullable<int>('row_version'),
             _unix(DateTime.now().toUtc()),
@@ -1880,8 +1888,9 @@ class AppointmentSyncService {
             payload['appointment_id']?.toString() ?? '';
         final localJobId = payload['job_id']?.toString();
         final createJob = payload['create_job'] == true;
-        if (requireLocalJob && localJobId == null &&
-            payload['allow_server_job'] != true) {
+        final allowServerJob = payload['allow_server_job'];
+        if (localJobId == null && (allowServerJob == false ||
+            (requireLocalJob && allowServerJob != true))) {
           // Older staff check-ins need a local job selection before replay.
           continue;
         }

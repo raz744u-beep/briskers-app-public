@@ -3,6 +3,8 @@ import 'package:drift/drift.dart';
 import '../core/appointment_shop_time.dart';
 import '../local/briskers_local_database.dart';
 import '../local/local_database_provider.dart';
+import 'local_document_detail_cache.dart';
+import 'local_document_repository.dart';
 import 'local_job_repository.dart';
 
 class LocalAppointmentRepository {
@@ -226,6 +228,36 @@ class LocalAppointmentRepository {
         .toList()
       ..sort((a, b) => (b['created_at']?.toString() ?? '')
           .compareTo(a['created_at']?.toString() ?? ''));
+  }
+
+  Future<List<Map<String, dynamic>>> matchingEstimates(
+    String businessId,
+    Map<String, dynamic> appointment,
+    List<Map<String, dynamic>> matchingJobs,
+  ) async {
+    final customerId = appointment['customer_id']?.toString();
+    if (customerId == null || customerId.isEmpty) return const [];
+    final documents = await LocalDocumentRepository(database: _database)
+        .estimatesForCustomer(businessId, customerId);
+    final cache = LocalDocumentDetailCache(database: _database);
+    final jobIds = matchingJobs.map((job) => job['id']).toSet();
+    final estimates = <Map<String, dynamic>>[];
+    for (final document in documents) {
+      if (document['converted'] == true ||
+          const {'void', 'voided', 'cancelled', 'canceled'}.contains(document['status'])) {
+        continue;
+      }
+      final jobId = document['job_id'];
+      if (jobId != null) {
+        if (jobIds.contains(jobId)) estimates.add(document);
+        continue;
+      }
+      final detail = await cache.load(businessId, document['id'].toString());
+      if (detail != null && detail['vehicle_id'] == appointment['vehicle_id']) {
+        estimates.add(document);
+      }
+    }
+    return estimates;
   }
 
   Map<String, dynamic> _mapRow(QueryRow row) {

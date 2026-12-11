@@ -114,7 +114,11 @@ class _Sync extends AppointmentSyncService {
   Future<void> flushNoShows(String businessId) async {}
 
   @override
-  Future<void> queueCheckIn(String businessId, String appointmentId) async {
+  Future<void> queueCheckIn(
+    String businessId,
+    String appointmentId, {
+    bool allowServerJob = true,
+  }) async {
     checkIns++;
     onCheckIn?.call();
   }
@@ -477,7 +481,7 @@ void main() {
     await tester.tap(find.text('Saved today '));
     await tester.pumpAndSettle();
     expect(find.text('Checked in on this device'), findsOneWidget);
-    await tester.tap(find.text('Choose job'));
+    await tester.tap(find.text('Continue check-in'));
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(FilledButton, 'Open job'));
     await tester.pumpAndSettle();

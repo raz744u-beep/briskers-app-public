@@ -7,6 +7,7 @@ import 'package:briskers_app/local/briskers_local_database.dart';
 import 'package:briskers_app/services/appointment_sync_service.dart';
 import 'package:briskers_app/services/briskers_api.dart';
 import 'package:briskers_app/services/local_appointment_repository.dart';
+import 'package:briskers_app/services/local_document_detail_cache.dart';
 import 'package:briskers_app/services/local_job_repository.dart';
 
 class _FakeAppointmentApi extends BriskersApi {
@@ -234,6 +235,34 @@ void main() {
       variables: [const Variable('business-1')],
     ).getSingle();
     expect(row.read<String>('status'), 'completed');
+  });
+
+  test('choosing a saved estimate holds the check-in without creating a job', () async {
+    final database = BriskersLocalDatabase(NativeDatabase.memory());
+    addTearDown(database.close);
+    final api = _FakeAppointmentApi();
+    final sync = AppointmentSyncService(api: api, database: database);
+    final repository = LocalAppointmentRepository(database: database);
+    await sync.pull('business-1');
+    for (final (id, vehicle) in [('estimate-1', 'vehicle-1'), ('estimate-2', 'vehicle-2')]) {
+      await database.customStatement(
+        """INSERT INTO local_documents (id,business_id,customer_id,kind,status)
+           VALUES (?,'business-1','customer-1','estimate','draft')""",
+        [id],
+      );
+      await LocalDocumentDetailCache(database: database).save(
+        'business-1', id, {'id': id, 'kind': 'estimate', 'vehicle_id': vehicle},
+      );
+    }
+    final appointment = (await repository.appointment('business-1', 'appt-1'))!;
+    final estimates = await repository.matchingEstimates('business-1', appointment, []);
+    expect(estimates.map((estimate) => estimate['id']), ['estimate-1']);
+    await sync.queueCheckIn('business-1', 'appt-1', allowServerJob: false);
+    final arrived = await repository.appointment('business-1', 'appt-1');
+    expect(arrived?['check_in_pending'], true);
+    expect(arrived?['job_id'], isNull);
+    expect(await sync.flush('business-1'), isEmpty);
+    expect(api.checkInOperationIds, isEmpty);
   });
 
   test('appointment sync bootstraps local schedule', () async {
