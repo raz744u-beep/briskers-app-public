@@ -213,7 +213,7 @@ void main() {
     await sync.pull('business-1');
     await sync.queueCheckIn('business-1', 'appt-1');
     await database.customStatement(
-      """UPDATE sync_outbox SET payload_json=json_remove(payload_json,'$.allow_server_job')
+      r"""UPDATE sync_outbox SET payload_json=json_remove(payload_json,'$.allow_server_job')
          WHERE entity_type='appointment_checkin'""",
     );
     expect(await sync.flush('business-1', requireLocalJob: true), isEmpty);

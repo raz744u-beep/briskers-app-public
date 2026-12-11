@@ -1198,7 +1198,7 @@ class AppointmentSyncService {
 
       if (existing.isNotEmpty && !allowServerJob) {
         await _database.customStatement(
-          """UPDATE sync_outbox SET payload_json=json_set(
+          r"""UPDATE sync_outbox SET payload_json=json_set(
              payload_json,'$.allow_server_job',json('false')) WHERE id=?""",
           [existing.single.read<int>('id')],
         );
