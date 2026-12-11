@@ -2100,11 +2100,12 @@ class _ExpenseEntryScreenState extends State<ExpenseEntryScreen>
                                   context,
                                   initial: _amountController.text,
                                 );
-                                if (cents != null && mounted)
+                                if (cents != null && mounted) {
                                   setState(
                                     () => _amountController.text = (cents / 100)
                                         .toStringAsFixed(2),
                                   );
+                                }
                               },
                       ),
                       prefixText: '\$',

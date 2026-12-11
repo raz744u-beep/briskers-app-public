@@ -36,3 +36,7 @@ jobs:
           test/appointment_sync_service_test.dart
           test/appointments_screen_loading_test.dart
           test/offline_appointment_cancel_queue_test.dart
+          test/quarantine_work_replay_test.dart
+          test/module_action_color_regression_test.dart
+          test/expense_photo_attach_without_ai_test.dart
+          test/expense_receipt_entry_contract_test.dart

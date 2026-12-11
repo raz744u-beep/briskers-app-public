@@ -1737,6 +1737,10 @@ class AppointmentSyncService {
     final appliedJobs = <String, String>{};
 
     for (final queued in rows) {
+      final queueId = queued.read<int>('id');
+      await LocalJobQuarantine.assertReplayAllowed(
+        _database, businessId, outboxId: queueId,
+      );
       final fresh = await _database.customSelect(
         '''
         SELECT o.*
@@ -1753,7 +1757,7 @@ class AppointmentSyncService {
         LIMIT 1
         ''',
         variables: [
-          Variable<int>(queued.read<int>('id')),
+          Variable<int>(queueId),
         ],
       ).get();
 
@@ -1761,9 +1765,6 @@ class AppointmentSyncService {
       final row = fresh.first;
 
       try {
-        await LocalJobQuarantine.assertReplayAllowed(
-          _database, businessId, outboxId: row.read<int>('id'),
-        );
         final payload = Map<String, dynamic>.from(
           jsonDecode(row.read<String>('payload_json')) as Map,
         );

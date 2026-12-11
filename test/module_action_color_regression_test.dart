@@ -27,7 +27,9 @@ void main() {
         .readAsStringSync();
     final newCustomer = File('lib/screens/customers/new_customer_screen.dart')
         .readAsStringSync();
-    expect(expense, contains('backgroundColor: BriskersColors.expenses'));
+    expect(expense, contains('? ExpenseEntryStyle.income'));
+    expect(expense, contains(': ExpenseEntryStyle.expense'));
+    expect(expense, contains('backgroundColor: accent'));
     expect(job, contains('backgroundColor: BriskersColors.jobs'));
     expect(newCustomer, contains('backgroundColor: BriskersColors.customers'));
   });

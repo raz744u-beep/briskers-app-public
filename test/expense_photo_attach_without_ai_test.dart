@@ -18,7 +18,6 @@ void main() {
       expect(source, contains("tr('attachPhoto')"));
       expect(source, contains("tr('scanWithAi')"));
       expect(source, contains('_takeReceiptPhoto(scanWithAi: true)'));
-      expect(source, contains('backgroundColor: BriskersColors.expenses'));
     },
   );
 }
