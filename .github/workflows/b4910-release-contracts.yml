@@ -1,0 +1,78 @@
+name: APK 4910 appointment and closeout tests
+on:
+  push:
+    branches: [qa/b4910-release-contracts]
+permissions:
+  contents: read
+env:
+  CI: 'true'
+  FLUTTER_SUPPRESS_ANALYTICS: 'true'
+  DASH__SUPPRESS_ANALYTICS: 'true'
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.9'
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: bash tools/ci_sqlite_assets.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - run: >-
+          flutter test
+          test/appointment_permission_screen_parity_test.dart
+          test/appointment_sync_service_test.dart
+          test/appointments_four_filters_b2327_test.dart
+          test/appointments_screen_loading_test.dart
+          test/auto_sync_retry_policy_test.dart
+          test/b2356_loading_truthfulness_test.dart
+          test/b2425_record_firstpaint_regression_test.dart
+          test/b2456_invoice_closed_status_immediate_test.dart
+          test/b2478_crossmodule_local_first_regression_contract_test.dart
+          test/b2481_jobs_invoices_first_frame_regression_test.dart
+          test/bugs15_customer_overview_refresh_contract_test.dart
+          test/bugs33_history_recovery_integration_test.dart
+          test/bugs35_shared_design_test.dart
+          test/bugs36_service_history_test.dart
+          test/bugs39_estimate_conversion_projection_test.dart
+          test/bugs39_invoice_identity_test.dart
+          test/document_list_navigation_state_test.dart
+          test/estimate_job_number_offline_test.dart
+          test/home_closed_invoice_attention_test.dart
+          test/invoice_open_navigation_test.dart
+          test/jobs_views_screen_test.dart
+          test/local_customer_delete_test.dart
+          test/local_document_dates_test.dart
+          test/local_duplicate_number_correction_test.dart
+          test/local_invoice_closure_test.dart
+          test/local_job_purge_sync_fence_test.dart
+          test/local_job_repository_test.dart
+          test/local_number_snapshot_collision_test.dart
+          test/local_pending_close_attention_test.dart
+          test/longpress_discoverability_contract_test.dart
+          test/mileage_provisional_vehicle_profile_test.dart
+          test/oct15_copy_prefilled_local_draft_test.dart
+          test/oct15_owner_auto_close_service_test.dart
+          test/oct23_quick_edits_standard_note_fab_test.dart
+          test/offline_appointment_cancel_queue_test.dart
+          test/offline_appointment_create_queue_test.dart
+          test/offline_appointment_delete_tombstone_test.dart
+          test/offline_appointment_edit_queue_test.dart
+          test/offline_conversion_job_payment_remap_test.dart
+          test/offline_customer_vehicle_appointment_restart_test.dart
+          test/offline_estimate_to_invoice_create_test.dart
+          test/offline_invoice_idempotency_test.dart
+          test/offline_invoice_tax_ui_contract_test.dart
+          test/offline_standalone_estimate_test.dart
+          test/orphan_absence_reconciliation_test.dart
+          test/orphan_mock_appointment_owner_delete_test.dart
+          test/owner_job_retirement_read_guards_test.dart
+          test/quarantine_summary_visibility_test.dart
+          test/quarantine_work_replay_test.dart
+          test/shop_closeout_test.dart
+          test/website_appointment_inbox_test.dart
