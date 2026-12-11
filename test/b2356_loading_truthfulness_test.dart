@@ -36,7 +36,12 @@ void main() {
     expect(source,
         isNot(contains('if (_appointments == null)\n                  const Center(')));
     // Sync and local first-paint still run: hiding a spinner is not a sync fix.
-    expect(source, contains('await _appointmentSync.flush(businessId)'));
+    expect(
+      source,
+      matches(RegExp(
+        r'await _appointmentSync\.flush\(\s*businessId,\s*requireLocalJob: _canManage',
+      )),
+    );
     expect(source, contains('final localAvailable = !forceOnline && await _loadLocal();'));
   });
 }
