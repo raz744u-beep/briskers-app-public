@@ -98,6 +98,7 @@ class LocalShopCloseout {
       final names = await EmployeeNicknameStore(
         database: reports.db,
       ).all(business);
+      final ownerEmployeeId = data.ownerLaborProfile?.employeeId;
       work.sort(
         (a, b) =>
             _text(a['completed_date']).compareTo(_text(b['completed_date'])),
@@ -109,7 +110,8 @@ class LocalShopCloseout {
             LocalTaskSchedule.overdue(row, now: today)) {
           overdueJobs.add(jobId);
         }
-        if (row['state'] != 'Done' ||
+        if ((ownerEmployeeId != null && row['employee_id'] == ownerEmployeeId) ||
+            row['state'] != 'Done' ||
             row['paid'] == 1 ||
             row['owner_prior_paid'] == 1 ||
             row['archived_labor'] == 1 ||
@@ -139,8 +141,6 @@ class LocalShopCloseout {
         final payrollRate = reportInt(
           row['payment_rate_cents'] ?? row['rate_cents'],
         );
-        final ownerRateIsSeparate = data.ownerLaborProfile != null &&
-            row['employee_id'] == data.ownerLaborProfile?.employeeId;
         final issues = [
           if (date == null) 'Completion date missing',
           if (minutes <= 0) 'No completed hours recorded',
@@ -149,8 +149,6 @@ class LocalShopCloseout {
           if (minutes > 0 && reportInt(row['remaining_cents']) <= 0)
             if (payrollRate > 0)
               'Unpaid amount needs review'
-            else if (ownerRateIsSeparate)
-              'No payroll rate saved. The owner labor rate is for profitability'
             else
               'Payroll rate missing',
         ];

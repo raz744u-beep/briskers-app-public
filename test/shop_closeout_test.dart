@@ -75,7 +75,7 @@ void main() {
     },
   );
 
-  test('a profitability rate cannot stand in for a missing payroll rate', () async {
+  test('linked owner labor appears in neither closeout payroll section', () async {
     final db = BriskersLocalDatabase(NativeDatabase.memory());
     addTearDown(db.close);
     await _seedCloseout(db);
@@ -94,14 +94,21 @@ void main() {
       "UPDATE local_mechanic_work_credits_v1 SET employee_id='owner', rate_cents=0 "
       "WHERE allocation_id='check-allocation'",
     );
-    final result = await LocalShopCloseout(reports).load(
-      'shop', isOwner: true, now: DateTime.utc(2026, 11, 27, 21),
-    );
-    expect(
-      result.verify.singleWhere((item) => item.link?.id == 'check-task').detail,
-      'No payroll rate saved. The owner labor rate is for profitability.',
-    );
-    expect(result.labor.map((item) => item.link?.id), ['task']);
+    for (final rate in [0, 4000]) {
+      await db.customStatement(
+        "UPDATE local_mechanic_work_credits_v1 SET rate_cents=? "
+        "WHERE allocation_id='check-allocation'",
+        [rate],
+      );
+      final before = await reports.revision();
+      final result = await LocalShopCloseout(reports).load(
+        'shop', isOwner: true, now: DateTime.utc(2026, 11, 27, 21),
+      );
+      expect(result.verify.where((item) => item.link?.id == 'check-task'), isEmpty);
+      expect(result.labor.map((item) => item.link?.id), ['task']);
+      expect(result.jobs.map((item) => item.link?.id), ['job']);
+      expect(await reports.revision(), before);
+    }
   });
 
   test('uninitialized labor records are flagged for verification', () async {
