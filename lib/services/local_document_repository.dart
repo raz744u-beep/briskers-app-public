@@ -361,6 +361,17 @@ class LocalDocumentRepository {
   Future<List<Map<String, dynamic>>> listByKind(
     String businessId, {
     required String kind,
+  }) => _listByKind(businessId, kind: kind);
+
+  Future<List<Map<String, dynamic>>> estimatesForCustomer(
+    String businessId,
+    String customerId,
+  ) => _listByKind(businessId, kind: 'estimate', customerId: customerId);
+
+  Future<List<Map<String, dynamic>>> _listByKind(
+    String businessId, {
+    required String kind,
+    String? customerId,
   }) async {
     await LocalJobRetirement.ensureSchema(_database);
     await _ensureRecoveryAliasTable();
@@ -376,10 +387,15 @@ class LocalDocumentRepository {
       LEFT JOIN local_customers c ON c.business_id=d.business_id
         AND c.id=d.customer_id
       WHERE d.business_id = ? AND d.kind = ?
+        ${customerId == null ? '' : 'AND coalesce(d.customer_id,j.customer_id) = ?'}
         AND ${_visibleDocumentSql('d')}
       ORDER BY d.document_date DESC NULLS LAST, d.created_at DESC, d.id
       ''',
-          variables: [Variable<String>(businessId), Variable<String>(kind)],
+          variables: [
+            Variable<String>(businessId),
+            Variable<String>(kind),
+            if (customerId != null) Variable<String>(customerId),
+          ],
         )
         .get();
 

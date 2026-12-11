@@ -24,6 +24,7 @@ import '../services/website_appointment_inbox.dart';
 import 'appointments/appointment_manage_screen.dart';
 import 'appointments/website_appointment_inbox_screen.dart';
 import 'jobs/job_detail_screen.dart';
+import 'jobs/job_document_screen.dart';
 
 class AppointmentsScreen extends StatefulWidget {
   const AppointmentsScreen({
@@ -890,19 +891,29 @@ class _AppointmentsScreenState extends State<AppointmentsScreen> {
 
     try {
       String? existingJobId;
+      Map<String, dynamic>? selectedEstimate;
       final jobs = _canManage
           ? await _localAppointments.matchingJobs(businessId, item)
+          : const <Map<String, dynamic>>[];
+      final estimates = _canManage
+          ? await _localAppointments.matchingEstimates(businessId, item, jobs)
           : const <Map<String, dynamic>>[];
       if (!mounted || widget.businessId != businessId ||
           !visibility.isCurrent(generation)) {
         return;
       }
-      if (jobs.isNotEmpty) {
+      if (jobs.isNotEmpty || estimates.isNotEmpty) {
         final selected = await showDialog<String>(
           context: context,
           builder: (dialogContext) => SimpleDialog(
-            title: const Text('Choose a job for this appointment'),
+            title: const Text('Continue this appointment'),
             children: [
+              for (final estimate in estimates)
+                SimpleDialogOption(
+                  onPressed: () =>
+                      Navigator.pop(dialogContext, 'estimate:${estimate['id']}'),
+                  child: Text('Open estimate ${estimate['document_number'] ?? ''}'),
+                ),
               for (final job in jobs)
                 SimpleDialogOption(
                   onPressed: () => Navigator.pop(dialogContext, job['id']),
@@ -920,7 +931,14 @@ class _AppointmentsScreenState extends State<AppointmentsScreen> {
           ),
         );
         if (selected == null) return;
-        if (selected != 'new') existingJobId = selected;
+        if (selected.startsWith('estimate:')) {
+          selectedEstimate = estimates.firstWhere(
+            (estimate) => 'estimate:${estimate['id']}' == selected,
+          );
+          existingJobId = selectedEstimate['job_id']?.toString();
+        } else if (selected != 'new') {
+          existingJobId = selected;
+        }
       } else {
         final confirmed = await _confirm(
           title: needsLocalJob ? 'Open a job for this appointment?' : 'Check in vehicle?',
@@ -937,6 +955,43 @@ class _AppointmentsScreenState extends State<AppointmentsScreen> {
         return;
       }
       setState(() => _checkingInId = appointmentId);
+
+      if (selectedEstimate != null) {
+        if (existingJobId != null) {
+          await _appointmentSync.queueLocalJobCheckIn(
+            businessId, appointmentId, existingJobId: existingJobId,
+          );
+        } else {
+          await _appointmentSync.queueCheckIn(
+            businessId, appointmentId, allowServerJob: false,
+          );
+        }
+        if (!mounted || widget.businessId != businessId ||
+            !visibility.isCurrent(generation)) {
+          return;
+        }
+        final estimate = selectedEstimate;
+        await _loadLocal(reportError: true);
+        if (!mounted || widget.businessId != businessId ||
+            !visibility.isCurrent(generation)) {
+          return;
+        }
+        await Navigator.of(context).push<void>(MaterialPageRoute(
+          builder: (_) => JobDocumentScreen(
+            businessId: businessId,
+            documentId: estimate['id'].toString(),
+            initialDocumentSummary: estimate,
+            isOwner: widget.roleCode == 'owner',
+            roleCode: widget.roleCode,
+            canManageExpenses: _canManage,
+          ),
+        ));
+        if (mounted && widget.businessId == businessId &&
+            visibility.isCurrent(generation)) {
+          unawaited(_load(afterMutation: true));
+        }
+        return;
+      }
 
       if (_canManage) {
         final jobId = await _appointmentSync.queueLocalJobCheckIn(
@@ -1123,7 +1178,7 @@ class _AppointmentsScreenState extends State<AppointmentsScreen> {
                   Icons.login_outlined,
                   color: BriskersColors.appointments,
                 ),
-                title: Text(canChooseJob ? 'Choose job' : 'Check in'),
+                title: Text(canChooseJob ? 'Continue check-in' : 'Check in'),
                 onTap: () => Navigator.pop(sheetContext, 'checkin'),
               ),
             if (canOpenJob)
@@ -1151,7 +1206,7 @@ class _AppointmentsScreenState extends State<AppointmentsScreen> {
                 leading: const Icon(Icons.check_circle_outline),
                 title: const Text('Checked in on this device'),
                 subtitle: canChooseJob
-                    ? const Text('Choose an existing job or create one here')
+                    ? const Text('Open a saved estimate or choose a job')
                     : null,
               )
             else if (queued)

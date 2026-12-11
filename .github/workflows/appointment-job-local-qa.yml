@@ -27,6 +27,7 @@ jobs:
           flutter analyze
           lib/services/appointment_sync_service.dart
           lib/services/local_appointment_repository.dart
+          lib/services/local_document_repository.dart
           lib/screens/appointments_screen.dart
           lib/screens/business_gate.dart
           lib/services/briskers_api.dart
