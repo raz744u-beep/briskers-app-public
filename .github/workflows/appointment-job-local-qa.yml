@@ -1,0 +1,40 @@
+name: Appointment local job verification
+on:
+  push:
+    branches: [qa/appointment-job-local-first]
+permissions:
+  contents: read
+env:
+  CI: 'true'
+  FLUTTER_SUPPRESS_ANALYTICS: 'true'
+  DASH__SUPPRESS_ANALYTICS: 'true'
+jobs:
+  check-in:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.9'
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: bash tools/ci_sqlite_assets.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - run: >-
+          flutter analyze
+          lib/services/appointment_sync_service.dart
+          lib/services/local_appointment_repository.dart
+          lib/screens/appointments_screen.dart
+          lib/services/briskers_api.dart
+          test/appointment_sync_service_test.dart
+          test/appointments_screen_loading_test.dart
+      - run: >-
+          flutter test
+          test/appointment_sync_service_test.dart
+          test/appointments_screen_loading_test.dart
+          test/offline_appointment_cancel_queue_test.dart
+          test/quarantine_work_replay_test.dart
+          test/appointment_action_policy_local_first_test.dart
