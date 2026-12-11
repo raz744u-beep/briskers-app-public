@@ -28,6 +28,7 @@ jobs:
           lib/services/appointment_sync_service.dart
           lib/services/local_appointment_repository.dart
           lib/screens/appointments_screen.dart
+          lib/screens/business_gate.dart
           lib/services/briskers_api.dart
           test/appointment_sync_service_test.dart
           test/appointments_screen_loading_test.dart
@@ -38,3 +39,6 @@ jobs:
           test/offline_appointment_cancel_queue_test.dart
           test/quarantine_work_replay_test.dart
           test/appointment_action_policy_local_first_test.dart
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: tools/tests/customer_payment_category
+      - run: node tools/tests/customer_payment_category/appointment-job.mjs

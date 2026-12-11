@@ -10,6 +10,7 @@ import '../core/connection_mode.dart';
 import '../local/local_database_provider.dart';
 import 'briskers_api.dart';
 import 'local_job_quarantine.dart';
+import 'local_job_retirement.dart';
 import 'offline_job_admin_service.dart';
 
 class AppointmentSyncService {
@@ -1224,6 +1225,7 @@ class AppointmentSyncService {
             jsonEncode({
               'operation_id': operationId,
               'appointment_id': appointmentId,
+              'allow_server_job': true,
             }),
             appointment.readNullable<int>('row_version'),
             _unix(DateTime.now().toUtc()),
@@ -1268,7 +1270,7 @@ class AppointmentSyncService {
       final vehicleId = appointment.readNullable<String>('vehicle_id');
       final String jobId;
       if (existingJobId != null) {
-        if (await LocalJobQuarantine.isJobBlocked(
+        if (await LocalJobRetirement.isJobBlocked(
           _database, businessId, existingJobId,
         )) {
           throw StateError('This job is unavailable on this device.');
@@ -1824,7 +1826,10 @@ class AppointmentSyncService {
     }
   }
 
-  Future<Map<String, String>> flush(String businessId) async {
+  Future<Map<String, String>> flush(
+    String businessId, {
+    bool requireLocalJob = false,
+  }) async {
     final rows = await _database.customSelect(
       '''
       SELECT *
@@ -1875,6 +1880,11 @@ class AppointmentSyncService {
             payload['appointment_id']?.toString() ?? '';
         final localJobId = payload['job_id']?.toString();
         final createJob = payload['create_job'] == true;
+        if (requireLocalJob && localJobId == null &&
+            payload['allow_server_job'] != true) {
+          // Older staff check-ins need a local job selection before replay.
+          continue;
+        }
         if (localJobId != null && !createJob) {
           final jobCreate = await _database.customSelect(
             """SELECT 1 FROM sync_outbox WHERE business_id=? AND entity_id=?

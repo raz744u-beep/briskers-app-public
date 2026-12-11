@@ -120,7 +120,10 @@ class _Sync extends AppointmentSyncService {
   }
 
   @override
-  Future<Map<String, String>> flush(String businessId) async {
+  Future<Map<String, String>> flush(
+    String businessId, {
+    bool requireLocalJob = false,
+  }) async {
     flushes++;
     if (fail) throw StateError('Service unavailable');
     return {};
