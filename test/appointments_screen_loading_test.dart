@@ -4,11 +4,14 @@ import 'package:briskers_app/core/briskers_i18n.dart';
 import 'package:briskers_app/core/connection_mode.dart';
 import 'package:briskers_app/screens/appointments_screen.dart';
 import 'package:briskers_app/local/briskers_local_database.dart';
+import 'package:briskers_app/local/local_database_provider.dart';
+import 'package:briskers_app/screens/jobs/job_detail_screen.dart';
 import 'package:drift/native.dart';
 import 'package:briskers_app/services/appointment_sync_service.dart';
 import 'package:briskers_app/services/briskers_api.dart';
 import 'package:briskers_app/services/job_summary_visibility.dart';
 import 'package:briskers_app/services/local_appointment_repository.dart';
+import 'package:briskers_app/services/offline_job_admin_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -74,7 +77,8 @@ class _Appointments extends LocalAppointmentRepository {
 }
 
 class _Sync extends AppointmentSyncService {
-  _Sync(BriskersLocalDatabase db) : super(database: db);
+  _Sync(this.db) : super(database: db);
+  final BriskersLocalDatabase db;
   int flushes = 0;
   int pulls = 0;
   bool fail = false;
@@ -83,6 +87,24 @@ class _Sync extends AppointmentSyncService {
   VoidCallback? onCheckIn;
   int checkIns = 0;
   VoidCallback? onNoShow;
+  ValueChanged<String>? onLocalJob;
+
+  @override
+  Future<String> queueLocalJobCheckIn(
+    String businessId,
+    String appointmentId, {
+    String? existingJobId,
+  }) async {
+    await queueCheckIn(businessId, appointmentId);
+    final id = await OfflineJobAdminService(database: db).queueJobCreate(
+      businessId,
+      customerId: 'customer',
+      customerName: 'Saved customer',
+      title: 'Inspection',
+    );
+    onLocalJob?.call(id);
+    return id;
+  }
 
   @override
   Future<void> queueNoShow(String businessId, String appointmentId,
@@ -430,35 +452,39 @@ void main() {
     },
   );
 
-  testWidgets('a locally booked appointment can be checked in at phone width', (
+  testWidgets('a saved appointment immediately opens its local job at phone width', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
+    debugUseLocalDatabase(db);
+    addTearDown(() => debugUseLocalDatabase(null));
     await BriskersConnectionModeController.instance.setMode(
       BriskersConnectionMode.offline,
     );
     repository.localId = 'local-appointment-booked';
     repository.syncState = 'pending';
-    sync.onCheckIn = () => repository.checkInPending = true;
+    repository.checkInPending = true;
+    sync.onLocalJob = (jobId) {
+      repository.checkedInJob = jobId;
+      repository.status = 'arrived';
+    };
     await show(tester);
     await tester.tap(find.text('Saved today '));
     await tester.pumpAndSettle();
-    expect(find.text('Appointment changes saved locally'), findsOneWidget);
-    await tester.tap(find.text('Check in'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Check In'));
-    await tester.pumpAndSettle();
-    expect(find.text(tr('checkedIn')), findsOneWidget);
-    await tester.tap(find.text('Saved today '));
-    await tester.pumpAndSettle();
     expect(find.text('Checked in on this device'), findsOneWidget);
-    expect(find.text('Check in'), findsNothing);
-    expect(find.text(tr('noShow')), findsNothing);
+    await tester.tap(find.text('Choose job'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Open job'));
+    await tester.pumpAndSettle();
+    final job = tester.widget<JobDetailScreen>(find.byType(JobDetailScreen));
+    expect(job.jobId, repository.checkedInJob);
+    expect(find.text('Saved customer'), findsWidgets);
     expect(sync.checkIns, 1);
     expect(sync.flushes, 0);
     expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 
   testWidgets(

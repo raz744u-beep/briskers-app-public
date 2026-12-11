@@ -366,6 +366,26 @@ class BriskersApi {
     return Map<String, dynamic>.from(result as Map);
   }
 
+  Future<Map<String, dynamic>> syncLocalAppointmentJob(
+    String businessId,
+    String appointmentId, {
+    required String jobId,
+    required bool createJob,
+    required int? expectedRowVersion,
+  }) async {
+    final result = await networkSupabase.rpc(
+      'briskers_sync_local_appointment_job_v1',
+      params: {
+        'p_business_id': businessId,
+        'p_appointment_id': appointmentId,
+        'p_job_id': jobId,
+        'p_create_job': createJob,
+        'p_expected_row_version': expectedRowVersion,
+      },
+    );
+    return Map<String, dynamic>.from(result as Map);
+  }
+
   Future<Map<String, dynamic>> kioskSettings(
     String businessId,
   ) async {

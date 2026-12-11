@@ -6,6 +6,7 @@ import 'package:briskers_app/local/briskers_local_database.dart';
 import 'package:briskers_app/services/appointment_sync_service.dart';
 import 'package:briskers_app/services/briskers_api.dart';
 import 'package:briskers_app/services/local_appointment_repository.dart';
+import 'package:briskers_app/services/local_job_repository.dart';
 
 class _FakeAppointmentApi extends BriskersApi {
   _FakeAppointmentApi({
@@ -18,6 +19,27 @@ class _FakeAppointmentApi extends BriskersApi {
   var pullCalls = 0;
   int expectedCheckInVersion = 3;
   final checkInOperationIds = <String>[];
+  final linkedJobs = <({String appointment, String job, bool create})>[];
+
+  @override
+  Future<Map<String, dynamic>> syncLocalAppointmentJob(
+    String businessId,
+    String appointmentId, {
+    required String jobId,
+    required bool createJob,
+    required int? expectedRowVersion,
+  }) async {
+    linkedJobs.add((appointment: appointmentId, job: jobId, create: createJob));
+    final result = await syncCheckInAppointment(
+      businessId, appointmentId,
+      operationId: 'local-job',
+      expectedRowVersion: expectedRowVersion,
+    );
+    if (result['status'] == 'conflict') return result;
+    result['job_id'] = jobId;
+    (result['appointment'] as Map)['job_id'] = jobId;
+    return result;
+  }
 
   @override
   Future<Map<String, dynamic>> syncPullAppointments(
@@ -154,6 +176,56 @@ class _FakeAppointmentApi extends BriskersApi {
 }
 
 void main() {
+  test('check-in opens a local job and sync acknowledges the same identity', () async {
+    final database = BriskersLocalDatabase(NativeDatabase.memory());
+    addTearDown(database.close);
+    final api = _FakeAppointmentApi();
+    final sync = AppointmentSyncService(api: api, database: database);
+    final appointments = LocalAppointmentRepository(database: database);
+    await sync.pull('business-1');
+    final jobId = await sync.queueLocalJobCheckIn('business-1', 'appt-1');
+    expect(await sync.queueLocalJobCheckIn('business-1', 'appt-1'), jobId);
+    final appointment = await appointments.appointment('business-1', 'appt-1');
+    expect(appointment?['job_id'], jobId);
+    expect(appointment?['status'], 'arrived');
+    expect(appointment?['check_in_pending'], true);
+    final job = await LocalJobRepository(database: database).jobDetail(
+      'business-1', jobId,
+    );
+    expect(job?.job['title'], 'Brake inspection');
+    expect(job?.job['customer_name'], 'Jane Customer');
+    expect(api.linkedJobs, isEmpty);
+    expect(await sync.flush('business-1'), {'appt-1': jobId});
+    expect(api.linkedJobs.single, (appointment: 'appt-1', job: jobId, create: true));
+    expect((await appointments.appointment('business-1', 'appt-1'))?['job_id'], jobId);
+  });
+
+  test('a 4908 check-in can link the finished job already saved on the phone', () async {
+    final database = BriskersLocalDatabase(NativeDatabase.memory());
+    addTearDown(database.close);
+    final api = _FakeAppointmentApi();
+    final sync = AppointmentSyncService(api: api, database: database);
+    await sync.pull('business-1');
+    await sync.queueCheckIn('business-1', 'appt-1');
+    await database.customStatement(
+      """INSERT INTO local_jobs (id,business_id,access_scope,title,status,
+         customer_id,vehicle_id,sync_state)
+         VALUES ('existing','business-1','full','Finished work','completed',
+                 'customer-1','vehicle-1','synced')""",
+    );
+    final jobId = await sync.queueLocalJobCheckIn(
+      'business-1', 'appt-1', existingJobId: 'existing',
+    );
+    expect(jobId, 'existing');
+    expect(await sync.flush('business-1'), {'appt-1': 'existing'});
+    expect(api.linkedJobs.single, (appointment: 'appt-1', job: 'existing', create: false));
+    final row = await database.customSelect(
+      'SELECT status FROM local_jobs WHERE business_id=?',
+      variables: [const Variable('business-1')],
+    ).getSingle();
+    expect(row.read<String>('status'), 'completed');
+  });
+
   test('appointment sync bootstraps local schedule', () async {
     final database = BriskersLocalDatabase(NativeDatabase.memory());
     final sync = AppointmentSyncService(
@@ -293,8 +365,8 @@ void main() {
     );
     const id = 'local-appointment-booked';
     expect((await repository.appointment('business-1', id))?['check_in_pending'], false);
-    await sync.queueCheckIn('business-1', id);
-    await sync.queueCheckIn('business-1', id);
+    final jobId = await sync.queueLocalJobCheckIn('business-1', id);
+    expect(await sync.queueLocalJobCheckIn('business-1', id), jobId);
     expect((await repository.appointment('business-1', id))?['check_in_pending'], true);
     expect(await sync.flush('business-1'), isEmpty);
     expect(api.checkInOperationIds, isEmpty);
@@ -306,11 +378,11 @@ void main() {
     );
     expect(await repository.appointment('business-1', id), isNull);
     expect((await repository.appointment('business-1', 'appt-1'))?['check_in_pending'], true);
-    expect(await sync.flush('business-1'), {'appt-1': 'job-1'});
+    expect(await sync.flush('business-1'), {'appt-1': jobId});
     expect(api.checkInOperationIds, hasLength(1));
     final checkedIn = await repository.appointment('business-1', 'appt-1');
     expect(checkedIn?['status'], 'arrived');
-    expect(checkedIn?['job_id'], 'job-1');
+    expect(checkedIn?['job_id'], jobId);
     expect(checkedIn?['check_in_pending'], false);
   });
 

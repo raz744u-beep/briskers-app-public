@@ -874,27 +874,86 @@ class _AppointmentsScreenState extends State<AppointmentsScreen> {
   }
 
   Future<void> _checkIn(Map<String, dynamic> item) async {
-    if (!_canRequestCheckIn(item)) return;
-    if (_checkingInId != null || item['check_in_pending'] == true) return;
+    final needsLocalJob = _canManage && item['sync_state'] == 'pending' &&
+        item['check_in_pending'] == true && item['job_id'] == null;
+    if ((!_canRequestCheckIn(item) && !needsLocalJob) ||
+        _checkingInId != null) {
+      return;
+    }
 
     final businessId = widget.businessId;
     final visibility = _jobVisibility;
     final generation = visibility.epoch;
-    final confirmed = await _confirm(
-      title: 'Check in vehicle?',
-      message:
-          'Briskers will save the check-in on this device immediately. If offline, the linked job will be created when the connection returns.',
-      action: 'Check In',
-    );
-    if (!confirmed || !mounted || !_canCheckIn || _checkingInId != null ||
-        widget.businessId != businessId || !visibility.isCurrent(generation)) {
-      return;
-    }
-
     final appointmentId = item['id'].toString();
     setState(() => _checkingInId = appointmentId);
 
     try {
+      String? existingJobId;
+      final jobs = _canManage
+          ? await _localAppointments.matchingJobs(businessId, item)
+          : const <Map<String, dynamic>>[];
+      if (!mounted || widget.businessId != businessId ||
+          !visibility.isCurrent(generation)) {
+        return;
+      }
+      if (jobs.isNotEmpty) {
+        final selected = await showDialog<String>(
+          context: context,
+          builder: (dialogContext) => SimpleDialog(
+            title: const Text('Choose a job for this appointment'),
+            children: [
+              for (final job in jobs)
+                SimpleDialogOption(
+                  onPressed: () => Navigator.pop(dialogContext, job['id']),
+                  child: Text([
+                    job['job_number'],
+                    job['title'],
+                    job['status_name'] ?? job['status'],
+                  ].whereType<String>().where((value) => value.isNotEmpty).join(' · ')),
+                ),
+              SimpleDialogOption(
+                onPressed: () => Navigator.pop(dialogContext, 'new'),
+                child: const Text('Create a new job'),
+              ),
+            ],
+          ),
+        );
+        if (selected == null) return;
+        if (selected != 'new') existingJobId = selected;
+      } else {
+        final confirmed = await _confirm(
+          title: needsLocalJob ? 'Open a job for this appointment?' : 'Check in vehicle?',
+          message: _canManage
+              ? 'The job will open as soon as it is saved on this device.'
+              : 'Briskers will record the check-in on this device.',
+          action: needsLocalJob ? 'Open job' : 'Check In',
+        );
+        if (!confirmed) return;
+      }
+      if (!mounted || widget.businessId != businessId ||
+          !visibility.isCurrent(generation) || !_canCheckIn) {
+        return;
+      }
+
+      if (_canManage) {
+        final jobId = await _appointmentSync.queueLocalJobCheckIn(
+          businessId, appointmentId, existingJobId: existingJobId,
+        );
+        if (!mounted || widget.businessId != businessId ||
+            !visibility.isCurrent(generation)) {
+          return;
+        }
+        await _loadLocal(reportError: true);
+        if (!mounted || widget.businessId != businessId ||
+            !visibility.isCurrent(generation)) {
+          return;
+        }
+        if (!BriskersConnectionModeController.instance.forceOffline) {
+          unawaited(_load(afterMutation: true));
+        }
+        await _openCheckedInJob({'job_id': jobId});
+        return;
+      }
       await _appointmentSync.queueCheckIn(businessId, appointmentId);
       if (!mounted || widget.businessId != businessId ||
           !visibility.isCurrent(generation)) {
@@ -946,14 +1005,9 @@ class _AppointmentsScreenState extends State<AppointmentsScreen> {
         return;
       }
 
-      if (widget.roleCode == 'kiosk') {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Check-in completed.')),
-        );
-        return;
-      }
-
-      await _openCheckedInJob(local!);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Check-in completed.')),
+      );
     } catch (error) {
       if (mounted && widget.businessId == businessId) {
         setState(() => _error = error.toString());
@@ -1003,6 +1057,7 @@ class _AppointmentsScreenState extends State<AppointmentsScreen> {
     final conflict = syncState == 'conflict';
     final checkInPending = queued && item['check_in_pending'] == true;
     final canOpenJob = _canManage && item['job_id'] != null;
+    final canChooseJob = _canManage && checkInPending && !canOpenJob;
     final canEdit = !checkInPending && AppointmentActionPolicy.canEdit(
       canManage: _canManage,
       isOwner: widget.roleCode == 'owner',
@@ -1059,13 +1114,13 @@ class _AppointmentsScreenState extends State<AppointmentsScreen> {
                 title: const Text('Edit appointment'),
                 onTap: () => Navigator.pop(sheetContext, 'edit'),
               ),
-            if (canCheckIn)
+            if (canCheckIn || canChooseJob)
               ListTile(
                 leading: const Icon(
                   Icons.login_outlined,
                   color: BriskersColors.appointments,
                 ),
-                title: const Text('Check in'),
+                title: Text(canChooseJob ? 'Choose job' : 'Check in'),
                 onTap: () => Navigator.pop(sheetContext, 'checkin'),
               ),
             if (canOpenJob)
@@ -1089,10 +1144,12 @@ class _AppointmentsScreenState extends State<AppointmentsScreen> {
                 subtitle: Text('Waiting to sync'),
               )
             else if (checkInPending)
-              const ListTile(
-                leading: Icon(Icons.cloud_upload_outlined),
-                title: Text('Checked in on this device'),
-                subtitle: Text('Linked job will be available after sync'),
+              ListTile(
+                leading: const Icon(Icons.check_circle_outline),
+                title: const Text('Checked in on this device'),
+                subtitle: canChooseJob
+                    ? const Text('Choose an existing job or create one here')
+                    : null,
               )
             else if (queued)
               const ListTile(

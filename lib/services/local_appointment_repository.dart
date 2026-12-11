@@ -3,6 +3,7 @@ import 'package:drift/drift.dart';
 import '../core/appointment_shop_time.dart';
 import '../local/briskers_local_database.dart';
 import '../local/local_database_provider.dart';
+import 'local_job_repository.dart';
 
 class LocalAppointmentRepository {
   LocalAppointmentRepository({
@@ -211,6 +212,20 @@ class LocalAppointmentRepository {
     ).get();
 
     return rows.isEmpty ? null : _mapRow(rows.first);
+  }
+
+  Future<List<Map<String, dynamic>>> matchingJobs(
+    String businessId,
+    Map<String, dynamic> appointment,
+  ) async {
+    final customerId = appointment['customer_id']?.toString();
+    if (customerId == null || customerId.isEmpty) return const [];
+    final jobs = await LocalJobRepository(database: _database)
+        .forCustomer(businessId, customerId);
+    return jobs.where((job) => job['vehicle_id'] == appointment['vehicle_id'])
+        .toList()
+      ..sort((a, b) => (b['created_at']?.toString() ?? '')
+          .compareTo(a['created_at']?.toString() ?? ''));
   }
 
   Map<String, dynamic> _mapRow(QueryRow row) {

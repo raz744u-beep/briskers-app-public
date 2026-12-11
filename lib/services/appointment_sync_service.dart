@@ -10,6 +10,7 @@ import '../core/connection_mode.dart';
 import '../local/local_database_provider.dart';
 import 'briskers_api.dart';
 import 'local_job_quarantine.dart';
+import 'offline_job_admin_service.dart';
 
 class AppointmentSyncService {
   AppointmentSyncService({
@@ -1241,6 +1242,103 @@ class AppointmentSyncService {
     });
   }
 
+  /// Staff can open the linked job as soon as this transaction commits.
+  Future<String> queueLocalJobCheckIn(
+    String businessId,
+    String appointmentId, {
+    String? existingJobId,
+  }) async {
+    final jobId = await _database.transaction(() async {
+      final appointment = await _database.customSelect(
+        '''SELECT a.*, c.display_name, v.year, v.make, v.model
+           FROM local_appointments a
+           LEFT JOIN local_customers c ON c.business_id=a.business_id AND c.id=a.customer_id
+           LEFT JOIN local_vehicles v ON v.business_id=a.business_id AND v.id=a.vehicle_id
+           WHERE a.business_id=? AND a.id=?''',
+        variables: [Variable(businessId), Variable(appointmentId)],
+      ).getSingleOrNull();
+      if (appointment == null) {
+        throw StateError('Appointment is not available on this device.');
+      }
+      final linked = appointment.readNullable<String>('job_id');
+      if (linked != null && linked.isNotEmpty) return linked;
+
+      await queueCheckIn(businessId, appointmentId);
+      final customerId = appointment.read<String>('customer_id');
+      final vehicleId = appointment.readNullable<String>('vehicle_id');
+      final String jobId;
+      if (existingJobId != null) {
+        if (await LocalJobQuarantine.isJobBlocked(
+          _database, businessId, existingJobId,
+        )) {
+          throw StateError('This job is unavailable on this device.');
+        }
+        final existing = await _database.customSelect(
+          '''SELECT 1 FROM local_jobs WHERE business_id=? AND id=?
+             AND customer_id=? AND vehicle_id IS ? AND access_scope='full' ''',
+          variables: [Variable(businessId), Variable(existingJobId),
+            Variable(customerId), Variable<String>(vehicleId)],
+        ).getSingleOrNull();
+        if (existing == null) {
+          throw StateError('Choose a saved job for this customer and vehicle.');
+        }
+        jobId = existingJobId;
+      } else {
+        final vehicle = ['year', 'make', 'model']
+            .map((key) => appointment.data[key]?.toString().trim() ?? '')
+            .where((value) => value.isNotEmpty)
+            .join(' ');
+        jobId = await OfflineJobAdminService(database: _database).queueJobCreate(
+          businessId,
+          customerId: customerId,
+          customerName: appointment.readNullable<String>('display_name') ??
+              appointment.readNullable<String>('customer_name') ?? '',
+          vehicleId: vehicleId,
+          vehicleLabel: appointment.readNullable<String>('vehicle_label') ??
+              vehicle,
+          title: appointment.read<String>('title'),
+          requestedWork: appointment.readNullable<String>('description'),
+          employeeId: appointment.readNullable<String>('employee_id'),
+          employeeName: appointment.readNullable<String>('mechanic_name'),
+        );
+      }
+      final prior = await _database.customSelect(
+        """SELECT id,base_row_version FROM sync_outbox WHERE business_id=?
+           AND entity_id=? AND entity_type='appointment_checkin' AND state='pending'""",
+        variables: [Variable(businessId), Variable(appointmentId)],
+      ).getSingle();
+      await _database.customStatement(
+        '''INSERT INTO sync_outbox (
+             business_id,entity_type,entity_id,operation,payload_json,
+             base_row_version,state,attempt_count,created_at)
+           VALUES (?,'appointment_checkin',?,'checkin',?,?,'pending',0,?)''',
+        [businessId, appointmentId, jsonEncode({
+          'operation_id': _operationId('checkin-local-job'),
+          'appointment_id': appointmentId,
+          'job_id': jobId,
+          'create_job': existingJobId == null,
+        }), prior.readNullable<int>('base_row_version'),
+          _unix(DateTime.now().toUtc())],
+      );
+      // Isolate the replacement from a legacy request already in flight.
+      await _database.customStatement(
+        'DELETE FROM sync_outbox WHERE id=?', [prior.read<int>('id')],
+      );
+      await _database.customStatement(
+        """UPDATE local_appointments SET job_id=?,status='arrived',can_check_in=0
+           WHERE business_id=? AND id=?""",
+        [jobId, businessId, appointmentId],
+      );
+      return jobId;
+    });
+    _database.notifyUpdates({
+      const TableUpdate('local_appointments'),
+      const TableUpdate('local_jobs'),
+    });
+    _syncEvents.add(businessId);
+    return jobId;
+  }
+
   /// Atomically retain the acknowledged appointment in the local list.
   /// Kept separate so diagnostics can exercise the real SQLite transition.
   Future<void> acknowledgeCreatedAppointment(
@@ -1301,9 +1399,14 @@ class AppointmentSyncService {
                WHERE id=?""",
             [serverId, jsonEncode(payload), serverVersion, checkIn.read<int>('id')],
           );
+          final jobId = payload['job_id']?.toString();
           await _database.customStatement(
-            "UPDATE local_appointments SET sync_state='pending' "
-            'WHERE business_id=? AND id=?', [businessId, serverId],
+            """UPDATE local_appointments SET sync_state='pending',
+               job_id=coalesce(?,job_id),
+               status=CASE WHEN ? IS NOT NULL THEN 'arrived' ELSE status END,
+               can_check_in=CASE WHEN ? IS NOT NULL THEN 0 ELSE can_check_in END
+               WHERE business_id=? AND id=?""",
+            [jobId, jobId, jobId, businessId, serverId],
           );
         }
       }
@@ -1770,20 +1873,36 @@ class AppointmentSyncService {
         );
         final appointmentId =
             payload['appointment_id']?.toString() ?? '';
+        final localJobId = payload['job_id']?.toString();
+        final createJob = payload['create_job'] == true;
+        if (localJobId != null && !createJob) {
+          final jobCreate = await _database.customSelect(
+            """SELECT 1 FROM sync_outbox WHERE business_id=? AND entity_id=?
+               AND entity_type='job_create' AND state IN ('pending','inflight') LIMIT 1""",
+            variables: [Variable(businessId), Variable(localJobId)],
+          ).getSingleOrNull();
+          if (jobCreate != null) continue;
+        }
         final response = await LocalJobQuarantine.guardReplay(
           _database,
           businessId,
-          () => _api.syncCheckInAppointment(
+          () => localJobId == null ? _api.syncCheckInAppointment(
             businessId,
             appointmentId,
             operationId:
                 payload['operation_id']?.toString() ?? '',
             expectedRowVersion:
                 row.readNullable<int>('base_row_version'),
+          ) : _api.syncLocalAppointmentJob(
+            businessId, appointmentId,
+            jobId: localJobId,
+            createJob: createJob,
+            expectedRowVersion: row.readNullable<int>('base_row_version'),
           ),
           outboxId: row.read<int>('id'),
         );
 
+        if (response['status'] == 'deferred') continue;
         if (response['status']?.toString() == 'conflict') {
           await _database.transaction(() async {
             await LocalJobQuarantine.assertReplayAllowed(
@@ -1793,9 +1912,11 @@ class AppointmentSyncService {
               '''
               UPDATE local_appointments
               SET sync_state = 'conflict'
-              WHERE business_id = ? AND id = ?
+              WHERE business_id = ? AND id = ? AND EXISTS (
+                SELECT 1 FROM sync_outbox WHERE id = ? AND state='pending'
+              )
               ''',
-              [businessId, appointmentId],
+              [businessId, appointmentId, queueId],
             );
             await _database.customStatement(
               '''
@@ -1813,7 +1934,7 @@ class AppointmentSyncService {
               ],
             );
           });
-          break;
+          continue;
         }
 
         final rawAppointment = response['appointment'];
@@ -1824,23 +1945,40 @@ class AppointmentSyncService {
         }
 
         final jobId = response['job_id']?.toString() ?? '';
-        await _database.transaction(() async {
+        if (localJobId != null && jobId != localJobId) {
+          throw StateError('The appointment job was not acknowledged.');
+        }
+        final applied = await _database.transaction(() async {
           await LocalJobQuarantine.assertReplayAllowed(
             _database, businessId, outboxId: row.read<int>('id'),
           );
+          final current = await _database.customSelect(
+            "SELECT 1 FROM sync_outbox WHERE id=? AND state='pending'",
+            variables: [Variable(queueId)],
+          ).getSingleOrNull();
+          if (current == null) return false;
           await _applyBundle(
             businessId,
             Map<String, dynamic>.from(rawAppointment),
             force: true,
           );
+          if (createJob) {
+            await _database.customStatement(
+              """DELETE FROM sync_outbox WHERE business_id=? AND entity_id=?
+                 AND entity_type='job_create' AND state='pending'""",
+              [businessId, jobId],
+            );
+          }
           await _database.customStatement(
             'DELETE FROM sync_outbox WHERE id = ?',
             [row.read<int>('id')],
           );
+          return true;
         });
 
-        if (jobId.isNotEmpty) {
+        if (applied && jobId.isNotEmpty) {
           appliedJobs[appointmentId] = jobId;
+          _syncEvents.add(businessId);
         }
       } catch (error) {
         if (error is LocalJobQuarantineException) rethrow;
