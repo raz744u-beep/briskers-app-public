@@ -65,9 +65,44 @@ void main() {
             .link,
         (destination: CloseoutDestination.task, id: 'check-task', jobId: 'job'),
       );
+      expect(
+        result.verify
+            .singleWhere((row) => row.title.contains('Replace drive belt'))
+            .detail,
+        'Completion date missing.',
+      );
       expect(await reports.revision(), before);
     },
   );
+
+  test('a profitability rate cannot stand in for a missing payroll rate', () async {
+    final db = BriskersLocalDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+    await _seedCloseout(db);
+    final reports = LocalOwnerReports(database: db);
+    await reports.saveOwnerLaborProfile(
+      'shop', 'owner', 4000, assertOwnerGrant: () {},
+    );
+    await db.customStatement(
+      "INSERT INTO regular_payroll_employees VALUES ('shop','owner','Owner',0,0)",
+    );
+    await db.customStatement(
+      "UPDATE regular_payroll_portions SET employee_id='owner', completed_date='2026-11-27' "
+      "WHERE id='check-allocation'",
+    );
+    await db.customStatement(
+      "UPDATE local_mechanic_work_credits_v1 SET employee_id='owner', rate_cents=0 "
+      "WHERE allocation_id='check-allocation'",
+    );
+    final result = await LocalShopCloseout(reports).load(
+      'shop', isOwner: true, now: DateTime.utc(2026, 11, 27, 21),
+    );
+    expect(
+      result.verify.singleWhere((item) => item.link?.id == 'check-task').detail,
+      'No payroll rate saved. The owner labor rate is for profitability.',
+    );
+    expect(result.labor.map((item) => item.link?.id), ['task']);
+  });
 
   test('uninitialized labor records are flagged for verification', () async {
     final db = BriskersLocalDatabase(NativeDatabase.memory());
@@ -120,6 +155,7 @@ void main() {
         await tester.pump(const Duration(milliseconds: 10));
       }
       expect(verification, findsOneWidget);
+      expect(find.text('Completion date missing.'), findsOneWidget);
       expect(find.text('In progress'), findsOneWidget);
       expect(tester.takeException(), isNull);
 

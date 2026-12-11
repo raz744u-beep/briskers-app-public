@@ -136,16 +136,29 @@ class LocalShopCloseout {
         final link = taskId.isEmpty
             ? _link(CloseoutDestination.job, jobId)
             : _link(CloseoutDestination.task, taskId, jobId: jobId);
-        if (date == null ||
-            minutes <= 0 ||
-            row['assignment_conflict'] == 1 ||
-            row['payroll_treatment'] == 'review' ||
-            reportInt(row['remaining_cents']) <= 0) {
+        final payrollRate = reportInt(
+          row['payment_rate_cents'] ?? row['rate_cents'],
+        );
+        final ownerRateIsSeparate = data.ownerLaborProfile != null &&
+            row['employee_id'] == data.ownerLaborProfile?.employeeId;
+        final issues = [
+          if (date == null) 'Completion date missing',
+          if (minutes <= 0) 'No completed hours recorded',
+          if (row['assignment_conflict'] == 1) 'Mechanic assignment needs review',
+          if (row['payroll_treatment'] == 'review') 'Task marked for payroll review',
+          if (minutes > 0 && reportInt(row['remaining_cents']) <= 0)
+            if (payrollRate > 0)
+              'Unpaid amount needs review'
+            else if (ownerRateIsSeparate)
+              'No payroll rate saved. The owner labor rate is for profitability'
+            else
+              'Payroll rate missing',
+        ];
+        if (issues.isNotEmpty) {
           laborIssues.add(
             _item(
               title,
-              detail:
-                  'Verify the completion date, hours, assignment and pay rate.',
+              detail: '${issues.join(' · ')}.',
               link: link,
             ),
           );
