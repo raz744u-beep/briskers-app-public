@@ -88,7 +88,15 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
-    final snapshot = OwnerReportsScreen.prepareQuickView(fixture(), [
+    final data = fixture();
+    data.transactions.add({
+      'id': 'second-expense',
+      'direction': 'expense',
+      'counterparty': 'Second vendor',
+      'amount': 12.5,
+      'transaction_date': '2026-11-21',
+    });
+    final snapshot = OwnerReportsScreen.prepareQuickView(data, [
       OwnerReportMetric.billedGross, OwnerReportMetric.expenses,
       OwnerReportMetric.net, OwnerReportMetric.projected,
     ], ReportPeriod(DateTime(2026, 11), DateTime(2026, 11, 30)));
@@ -106,6 +114,16 @@ void main() {
     await tester.tap(find.text('Close'));
     await tester.pumpAndSettle();
     expect(find.byTooltip('Close Quick View'), findsOneWidget);
+    await tester.tap(find.text('Total Expenses'));
+    await tester.pumpAndSettle();
+    final pink = tester.widget<ListTile>(find.byKey(const ValueKey(('striped-expense', 0))));
+    final white = tester.widget<ListTile>(find.byKey(const ValueKey(('striped-expense', 1))));
+    expect(pink.tileColor, BriskersColors.ownerAttentionSurface);
+    expect(white.tileColor, isNull);
+    expect(find.text('Nov 21, 2026'), findsOneWidget);
+    expect(find.text(r'$12.50'), findsOneWidget);
+    await tester.tap(find.text('Close'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Invoiced Total'));
     await tester.pumpAndSettle();
     expect(find.text('Sales Register'), findsOneWidget);
@@ -1226,6 +1244,10 @@ void main() {
 
       await tester.tap(find.byKey(const ValueKey('report-transaction-basis')));
       await tester.pumpAndSettle();
+      expect(find.text('Show in Sales Register'), findsOneWidget);
+      final selected = tester.widget<ListTile>(find.widgetWithText(ListTile, 'Sales register'));
+      expect(selected.selected, isTrue);
+      expect(find.byTooltip('Close register menu'), findsOneWidget);
       await tester.tap(find.text('Unpaid / Needs Review').last);
       await tester.pumpAndSettle();
       expect(rowY('#6200'), lessThan(rowY('#6010')));

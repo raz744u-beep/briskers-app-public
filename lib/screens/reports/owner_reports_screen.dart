@@ -240,6 +240,12 @@ class OwnerReportsScreen extends StatefulWidget {
             Text('${jobFigures.includedJobs} of ${jobFigures.invoicedJobs} invoiced jobs included'),
             ListTile(title: const Text('Sales'), trailing: Text(money(jobFigures.sales))),
             ListTile(title: const Text('Profit'), trailing: Text(money(jobFigures.profit))),
+          ] else if (metric == OwnerReportMetric.expenses) ...[
+            Text(_quickViewDates(report.period), style: const TextStyle(fontWeight: FontWeight.w700)),
+            const SizedBox(height: 10),
+            ..._stripedExpenseRows(
+              data, report.period, money, (row) => reportCents(row['amount']),
+            ),
           ] else ...[
             Text(_quickViewDates(report.period)),
             for (final row in data.transactions.where((row) =>
@@ -273,6 +279,47 @@ class OwnerReportsScreen extends StatefulWidget {
 
   @override
   State<OwnerReportsScreen> createState() => _OwnerReportsScreenState();
+}
+
+Iterable<Widget> _stripedExpenseRows(
+  OwnerReportData data,
+  ReportPeriod period,
+  String Function(int?) money,
+  int? Function(ReportRow) amount,
+) {
+  final expenses = data.transactions.where(
+    (row) =>
+        row['direction'] == 'expense' &&
+        data.inPeriod(period, row['transaction_date']),
+  );
+  final dateFormat = DateFormat.yMMMd();
+  return expenses.indexed.map((entry) {
+    final (index, row) = entry;
+    final date = data.dateOf(row['transaction_date']);
+    return Material(
+      color: Colors.transparent,
+      child: ListTile(
+        key: ValueKey(('striped-expense', index)),
+        dense: true,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9)),
+        tileColor: index.isEven ? BriskersColors.ownerAttentionSurface : null,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 10),
+        title: Text(
+          row['counterparty']?.toString() ?? 'Expense',
+          style: const TextStyle(fontWeight: FontWeight.w700),
+        ),
+        subtitle: date == null ? null : Text(dateFormat.format(date)),
+        trailing: Text(
+          money(amount(row)),
+          style: const TextStyle(
+            color: BriskersColors.destructive,
+            fontWeight: FontWeight.w800,
+            fontSize: 15,
+          ),
+        ),
+      ),
+    );
+  });
 }
 
 List<Widget> _forecastDetails(
@@ -894,6 +941,12 @@ class _OwnerReportsScreenState extends State<OwnerReportsScreen>
               title: Text('Invoice #${doc['document_number'] ?? ''} · ${doc['customer_name'] ?? 'Customer'}'),
               trailing: Text(_money(metric == OwnerReportMetric.salesTax ? reportCents(doc['tax_amount']) : OwnerReportData.salesOf(doc))),
               onTap: () { Navigator.pop(context); unawaited(_invoice(doc)); }),
+          ] else if (metric == OwnerReportMetric.expenses) ...[
+            Text(OwnerReportsScreen._quickViewDates(_period), style: const TextStyle(fontWeight: FontWeight.w700)),
+            const SizedBox(height: 10),
+            ..._stripedExpenseRows(data, _period, _money, (row) => reportCents(
+              row['reporting_status'] == 'verified' ? row['reporting_amount'] ?? row['amount'] : row['amount'],
+            )),
           ] else ...[
             for (final row in data.transactions.where((r) => _period.contains(r['transaction_date']) &&
               (metric == OwnerReportMetric.net || r['direction'] == (metric == OwnerReportMetric.income ? 'income' : 'expense'))))

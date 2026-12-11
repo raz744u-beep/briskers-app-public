@@ -471,6 +471,108 @@ class _OwnerReportTransactionsScreenState
   }
 
 
+  static const _registerViews = {
+    ReportTransactionBasis.invoices: (
+      label: 'Sales register',
+      icon: Icons.receipt_long_outlined,
+      color: BriskersColors.reports,
+    ),
+    ReportTransactionBasis.payments: (
+      label: 'Payments received',
+      icon: Icons.payments_outlined,
+      color: BriskersColors.tabGreen,
+    ),
+    ReportTransactionBasis.balanceDue: (
+      label: 'Invoices with balance due',
+      icon: Icons.account_balance_wallet_outlined,
+      color: Color(0xFF935219),
+    ),
+    ReportTransactionBasis.unpaid: (
+      label: 'Unpaid / Needs Review',
+      icon: Icons.fact_check_outlined,
+      color: BriskersColors.tabPurple,
+    ),
+  };
+
+  Future<void> _chooseRegisterView() async {
+    final theme = moduleModalTheme(Theme.of(context), BriskersColors.reports);
+    final colors = theme.colorScheme;
+    final selected = await showModalBottomSheet<ReportTransactionBasis>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: colors.surface,
+      builder: (sheetContext) => Theme(
+        data: theme,
+        child: SafeArea(
+          top: false,
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                ListTile(
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  tileColor: Color.alphaBlend(
+                    BriskersColors.appointments.withValues(alpha: .13),
+                    colors.surface,
+                  ),
+                  leading: const Icon(Icons.tune),
+                  title: const Text(
+                    'Show in Sales Register',
+                    style: TextStyle(fontWeight: FontWeight.w800),
+                  ),
+                  trailing: IconButton(
+                    tooltip: 'Close register menu',
+                    icon: const Icon(Icons.close),
+                    onPressed: () => Navigator.of(sheetContext).pop(),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                for (final entry in _registerViews.entries)
+                  ListTile(
+                    selected: entry.key == _basis,
+                    selectedColor: colors.onSurface,
+                    selectedTileColor: Color.alphaBlend(
+                      BriskersColors.appointments.withValues(alpha: .10),
+                      colors.surface,
+                    ),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    leading: CircleAvatar(
+                      radius: 17,
+                      backgroundColor: entry.value.color.withValues(alpha: .13),
+                      foregroundColor: colors.brightness == Brightness.dark
+                          ? colors.onSurface
+                          : entry.value.color,
+                      child: Icon(entry.value.icon, size: 19),
+                    ),
+                    title: Text(
+                      entry.value.label,
+                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                    trailing: entry.key == _basis
+                        ? const Icon(
+                            Icons.check_circle,
+                            color: BriskersColors.appointments,
+                          )
+                        : null,
+                    onTap: () => Navigator.of(sheetContext).pop(entry.key),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    if (!mounted || selected == null) return;
+    _changeRegisterView(selected);
+  }
+
   void _changeRegisterView(ReportTransactionBasis basis) {
     _viewEdited = true;
     setState(() {
@@ -1061,36 +1163,31 @@ class _OwnerReportTransactionsScreenState
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                DropdownButtonFormField<ReportTransactionBasis>(
+                OutlinedButton(
                   key: const ValueKey('report-transaction-basis'),
-                  initialValue: _basis,
-                  isExpanded: true,
-                  decoration: const InputDecoration(
-                    labelText: 'Show',
-                    border: OutlineInputBorder(),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: Theme.of(context).colorScheme.onSurface,
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                   ),
-                  items: const [
-                    DropdownMenuItem(
-                      value: ReportTransactionBasis.invoices,
-                      child: Text('Sales register'),
-                    ),
-                    DropdownMenuItem(
-                      value: ReportTransactionBasis.payments,
-                      child: Text('Payments received'),
-                    ),
-                    DropdownMenuItem(
-                      value: ReportTransactionBasis.balanceDue,
-                      child: Text('Invoices with balance due'),
-                    ),
-                    DropdownMenuItem(
-                      value: ReportTransactionBasis.unpaid,
-                      child: Text('Unpaid / Needs Review'),
-                    ),
-                  ],
-                  onChanged: (v) {
-                    if (v == null) return;
-                    _changeRegisterView(v);
-                  },
+                  onPressed: _chooseRegisterView,
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text('Show', style: TextStyle(fontSize: 12)),
+                            Text(
+                              _registerViews[_basis]!.label,
+                              style: const TextStyle(fontWeight: FontWeight.w700),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const Icon(Icons.expand_more),
+                    ],
+                  ),
                 ),
                 const SizedBox(height: 10),
                 Text(
