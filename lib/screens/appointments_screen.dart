@@ -988,7 +988,23 @@ class _AppointmentsScreenState extends State<AppointmentsScreen> {
         ));
         if (mounted && widget.businessId == businessId &&
             visibility.isCurrent(generation)) {
-          unawaited(_load(afterMutation: true));
+          if (existingJobId == null) {
+            final convertedJob = await _localAppointments.jobForConvertedEstimate(
+              businessId, estimate['id'].toString(),
+            );
+            if (!mounted || widget.businessId != businessId ||
+                !visibility.isCurrent(generation)) {
+              return;
+            }
+            if (convertedJob != null && convertedJob.isNotEmpty) {
+              await _appointmentSync.queueLocalJobCheckIn(
+                businessId, appointmentId, existingJobId: convertedJob,
+              );
+            }
+          }
+          if (mounted && widget.businessId == businessId) {
+            unawaited(_load(afterMutation: true));
+          }
         }
         return;
       }

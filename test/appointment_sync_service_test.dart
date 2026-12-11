@@ -263,6 +263,35 @@ void main() {
     expect(arrived?['job_id'], isNull);
     expect(await sync.flush('business-1'), isEmpty);
     expect(api.checkInOperationIds, isEmpty);
+
+    const provisionalJob = 'local-conversion-job-1';
+    final cache = LocalDocumentDetailCache(database: database);
+    await database.customStatement(
+      """INSERT INTO local_jobs (id,business_id,access_scope,title,status,
+         customer_id,vehicle_id,sync_state)
+         VALUES (?,'business-1','full','Converted work','open',
+                 'customer-1','vehicle-1','pending')""",
+      [provisionalJob],
+    );
+    await cache.save('business-1', 'invoice-1', {
+      'id': 'invoice-1', 'kind': 'invoice', 'job_id': provisionalJob,
+    });
+    await cache.save('business-1', 'estimate-1', {
+      'id': 'estimate-1', 'kind': 'estimate',
+      'converted': true, 'converted_invoice_id': 'invoice-1',
+    });
+    final convertedJob = await repository.jobForConvertedEstimate(
+      'business-1', 'estimate-1',
+    );
+    expect(convertedJob, provisionalJob);
+    await sync.queueLocalJobCheckIn('business-1', 'appt-1', existingJobId: convertedJob);
+    expect((await repository.appointment('business-1', 'appt-1'))?['job_id'], provisionalJob);
+    expect(await sync.flush('business-1'), isEmpty);
+    await LocalJobRepository(database: database).remapProvisionalJob(
+      'business-1', provisionalJob, 'permanent-job',
+    );
+    expect(await sync.flush('business-1'), {'appt-1': 'permanent-job'});
+    expect(api.linkedJobs.single, (appointment: 'appt-1', job: 'permanent-job', create: false));
   });
 
   test('appointment sync bootstraps local schedule', () async {

@@ -1889,6 +1889,9 @@ class AppointmentSyncService {
         final localJobId = payload['job_id']?.toString();
         final createJob = payload['create_job'] == true;
         final allowServerJob = payload['allow_server_job'];
+        // Estimate conversion keeps the provisional job usable until its
+        // normal replay remaps both the appointment and the queued link.
+        if (localJobId?.startsWith('local-') == true) continue;
         if (localJobId == null && (allowServerJob == false ||
             (requireLocalJob && allowServerJob != true))) {
           // Older staff check-ins need a local job selection before replay.

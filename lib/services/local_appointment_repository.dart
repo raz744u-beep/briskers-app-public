@@ -260,6 +260,15 @@ class LocalAppointmentRepository {
     return estimates;
   }
 
+  Future<String?> jobForConvertedEstimate(String businessId, String estimateId) async {
+    final cache = LocalDocumentDetailCache(database: _database);
+    final estimate = await cache.load(businessId, estimateId);
+    final invoiceId = estimate?['converted_invoice_id']?.toString();
+    if (invoiceId == null || invoiceId.isEmpty) return null;
+    final invoice = await cache.load(businessId, invoiceId);
+    return invoice?['job_id']?.toString();
+  }
+
   Map<String, dynamic> _mapRow(QueryRow row) {
     return <String, dynamic>{
       'id': row.read<String>('id'),
