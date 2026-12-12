@@ -12,6 +12,7 @@ import 'package:briskers_app/services/briskers_api.dart';
 import 'package:briskers_app/services/job_summary_visibility.dart';
 import 'package:briskers_app/services/local_appointment_repository.dart';
 import 'package:briskers_app/services/offline_job_admin_service.dart';
+import 'package:briskers_app/widgets/briskers_dialog.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -37,6 +38,14 @@ class _Appointments extends LocalAppointmentRepository {
   String syncState = 'synced';
   String status = 'confirmed';
   String? checkedInJob;
+  List<Map<String, dynamic>> savedEstimates = const [];
+
+  @override
+  Future<List<Map<String, dynamic>>> matchingEstimates(
+    String businessId,
+    Map<String, dynamic> appointment,
+    List<Map<String, dynamic>> matchingJobs,
+  ) async => savedEstimates;
 
   @override
   Future<Map<String, dynamic>?> appointment(
@@ -458,6 +467,44 @@ void main() {
       expect(sync.pulls, 3);
     },
   );
+
+  testWidgets('appointment options show the saved estimate at phone width', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await BriskersConnectionModeController.instance.setMode(
+      BriskersConnectionMode.offline,
+    );
+    repository.localId = 'local-appointment-booked';
+    repository.syncState = 'pending';
+    repository.checkInPending = true;
+    repository.savedEstimates = [
+      {'id': 'saved-estimate', 'document_number': 'E-101'},
+    ];
+    await show(tester);
+    await tester.tap(find.text('Saved today '));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Continue check-in'));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(BriskersDialog), findsOneWidget);
+    final estimate = find.widgetWithText(ListTile, 'Open estimate E-101');
+    final create = find.widgetWithText(OutlinedButton, 'Create a new job');
+    expect(estimate.hitTestable(), findsOneWidget);
+    expect(create.hitTestable(), findsOneWidget);
+    expect(
+      tester.getBottomLeft(estimate).dy,
+      lessThan(tester.getTopLeft(create).dy),
+    );
+    await tester.tap(find.widgetWithText(OutlinedButton, 'Cancel'));
+    await tester.pumpAndSettle();
+    expect(find.byType(BriskersDialog), findsNothing);
+    expect(sync.checkIns, 0);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 
   testWidgets('a saved appointment immediately opens its local job at phone width', (
     tester,
