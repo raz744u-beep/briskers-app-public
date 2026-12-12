@@ -127,10 +127,19 @@ void main() {
     await tester.pump();
     expect(payroll, findsNothing);
     expect(history, findsNothing);
+    final hint = find.text('Long press for options');
+    for (var i = 0; i < 200 && hint.evaluate().isEmpty; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 25)));
+      await tester.pump(const Duration(milliseconds: 25));
+    }
+    expect(hint, findsOneWidget);
     final receipt = find.text('Test customer 101');
-    await tester.ensureVisible(receipt);
-    await tester.pump();
-    expect(find.textContaining(RegExp('long.press', caseSensitive: false)), findsOneWidget);
+    await tester.scrollUntilVisible(receipt, 140,
+        maxScrolls: 10,
+        scrollable: find.byWidgetPredicate((widget) =>
+            widget is Scrollable && widget.axisDirection == AxisDirection.down).first);
+    await tester.pumpAndSettle();
+    expect(receipt.hitTestable(), findsOneWidget);
     await tester.longPress(receipt);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 500));
