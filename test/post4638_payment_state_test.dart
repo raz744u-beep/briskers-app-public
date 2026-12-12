@@ -208,6 +208,10 @@ void main() {
       'legacy_read_only': false,
       'closed_at': '2026-12-07T20:00:00Z',
       'vehicle_id': 'fixture-vehicle',
+      'vehicle_vin': 'SYNTHETIC12345678',
+      'vehicle_license_plate': 'TEST123',
+      'vehicle_license_state': 'LA',
+      'vehicle_color': 'Silver',
       'mileage_schema_version': 2,
       'mileage_out': null,
     };
@@ -219,6 +223,42 @@ void main() {
     await tester.pumpAndSettle();
     final mileage = find.byKey(const ValueKey('invoice-header-mileage'));
     expect(find.text('Miles Out: Not entered'), findsOneWidget);
+    final vehicleRows = [
+      find.text('2016 Mercedes E350'),
+      find.text('VIN: SYNTHETIC12345678'),
+      find.text('Color: Silver'),
+      find.text('Plate: LA TEST123'),
+      mileage,
+    ];
+    for (var index = 1; index < vehicleRows.length; index++) {
+      expect(
+        tester.getTopLeft(vehicleRows[index]).dy,
+        greaterThan(tester.getTopLeft(vehicleRows[index - 1]).dy),
+      );
+    }
+
+    await tester.tap(find.text('Send'));
+    await tester.pumpAndSettle();
+    final menu = find.byType(BottomSheet);
+    expect(find.descendant(of: menu, matching: find.text('Send Invoice #6402')),
+        findsOneWidget);
+    for (final label in [
+      'Customer signature',
+      'Email',
+      'Print PDF',
+      'Open in printer / PDF app',
+      'Share PDF',
+    ]) {
+      final tile = find.widgetWithText(ListTile, label);
+      expect(tile.hitTestable(), findsOneWidget);
+      final badge = tester.widget<ListTile>(tile).leading! as CircleAvatar;
+      expect(badge.foregroundColor, BriskersColors.invoices);
+    }
+    await tester.tap(find.descendant(of: menu, matching: find.byTooltip('Close')));
+    await tester.pumpAndSettle();
+    expect(menu, findsNothing);
+    expect(tester.takeException(), isNull);
+
     await tester.tap(mileage);
     await tester.pumpAndSettle();
     expect(find.text(tr('forceReopenInvoiceTitle')), findsOneWidget);

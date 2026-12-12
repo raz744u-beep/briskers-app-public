@@ -315,6 +315,13 @@ class DocumentPdfService {
     final vehicle = detail['vehicle']?.toString().trim() ?? '';
     final vin = detail['vehicle_vin']?.toString().trim() ?? '';
     final odometerRows = MileageWorkflow.printableReadings(detail);
+    final odometerLines = [
+      for (final entry in odometerRows)
+        pw.Text(
+          '${entry.$1}: ${_quantity(entry.$2)}',
+          style: const pw.TextStyle(fontSize: 9),
+        ),
+    ];
     final color = detail['vehicle_color']?.toString().trim() ?? '';
     final plate = detail['vehicle_license_plate']?.toString().trim() ?? '';
     final plateState = detail['vehicle_license_state']?.toString().trim() ?? '';
@@ -517,11 +524,7 @@ class DocumentPdfService {
                       ),
                     if (vin.isNotEmpty)
                       pw.Text('VIN: $vin', style: const pw.TextStyle(fontSize: 9)),
-                    for (final entry in odometerRows)
-                      pw.Text(
-                        '${entry.$1}: ${_quantity(entry.$2)}',
-                        style: const pw.TextStyle(fontSize: 9),
-                      ),
+                    if (kind != 'INVOICE') ...odometerLines,
                     if (color.isNotEmpty)
                       pw.Text(
                         'Color: $color',
@@ -532,6 +535,7 @@ class DocumentPdfService {
                         'License: ${plateState.isEmpty ? plate : '$plateState $plate'}',
                         style: const pw.TextStyle(fontSize: 9),
                       ),
+                    if (kind == 'INVOICE') ...odometerLines,
                   ],
                 ),
               ),
