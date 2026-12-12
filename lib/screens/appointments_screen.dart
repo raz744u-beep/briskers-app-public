@@ -1,4 +1,3 @@
-import '../widgets/briskers_curved_tabs.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -21,6 +20,8 @@ import '../services/job_sync_service.dart';
 import '../services/job_summary_visibility.dart';
 import '../services/local_appointment_repository.dart';
 import '../services/website_appointment_inbox.dart';
+import '../widgets/briskers_curved_tabs.dart';
+import '../widgets/briskers_dialog.dart';
 import 'appointments/appointment_manage_screen.dart';
 import 'appointments/website_appointment_inbox_screen.dart';
 import 'jobs/job_detail_screen.dart';
@@ -903,29 +904,78 @@ class _AppointmentsScreenState extends State<AppointmentsScreen> {
         return;
       }
       if (jobs.isNotEmpty || estimates.isNotEmpty) {
+        final accent =
+            BriskersPageAccent.of(context) ?? BriskersColors.appointments;
         final selected = await showDialog<String>(
           context: context,
-          builder: (dialogContext) => SimpleDialog(
-            title: const Text('Continue this appointment'),
-            children: [
-              for (final estimate in estimates)
-                SimpleDialogOption(
-                  onPressed: () =>
-                      Navigator.pop(dialogContext, 'estimate:${estimate['id']}'),
-                  child: Text('Open estimate ${estimate['document_number'] ?? ''}'),
+          builder: (dialogContext) => BriskersDialog(
+            title: 'Continue appointment',
+            icon: Icons.event_available_outlined,
+            content: ListTileTheme(
+              data: ListTileThemeData(
+                minTileHeight: 52,
+                contentPadding: const EdgeInsets.symmetric(horizontal: 12),
+                tileColor: Color.alphaBlend(
+                  accent.withValues(alpha: .08),
+                  BriskersColors.surface,
                 ),
-              for (final job in jobs)
-                SimpleDialogOption(
-                  onPressed: () => Navigator.pop(dialogContext, job['id']),
-                  child: Text([
-                    job['job_number'],
-                    job['title'],
-                    job['status_name'] ?? job['status'],
-                  ].whereType<String>().where((value) => value.isNotEmpty).join(' · ')),
+                textColor: BriskersColors.text,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
                 ),
-              SimpleDialogOption(
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (final estimate in estimates)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: ListTile(
+                        leading: const Icon(
+                          Icons.description_outlined,
+                          color: BriskersColors.estimateAction,
+                        ),
+                        title: Text(
+                          'Open estimate ${estimate['document_number'] ?? ''}'
+                              .trimRight(),
+                        ),
+                        trailing: Icon(Icons.chevron_right, color: accent),
+                        onTap: () => Navigator.pop(
+                          dialogContext, 'estimate:${estimate['id']}',
+                        ),
+                      ),
+                    ),
+                  for (final job in jobs)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: ListTile(
+                        leading: const Icon(
+                          Icons.build_outlined, color: BriskersColors.jobs,
+                        ),
+                        title: Text([
+                          job['job_number'],
+                          job['title'],
+                          job['status_name'] ?? job['status'],
+                        ].whereType<String>().where((value) => value.isNotEmpty)
+                            .join(' · ')),
+                        trailing: Icon(Icons.chevron_right, color: accent),
+                        onTap: () => Navigator.pop(dialogContext, job['id']),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            actions: [
+              OutlinedButton(
+                style: BriskersDialog.cancelStyle,
+                onPressed: () => Navigator.pop(dialogContext),
+                child: const Text('Cancel'),
+              ),
+              OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(foregroundColor: accent),
                 onPressed: () => Navigator.pop(dialogContext, 'new'),
-                child: const Text('Create a new job'),
+                icon: const Icon(Icons.add),
+                label: const Text('Create a new job'),
               ),
             ],
           ),
