@@ -3,12 +3,49 @@ import 'package:briskers_app/local/briskers_local_database.dart' show BriskersLo
 import 'package:briskers_app/local/local_database_provider.dart';
 import 'package:briskers_app/screens/expenses_screen.dart';
 import 'package:briskers_app/services/expense_filter_preferences.dart';
+import 'package:briskers_app/services/invoice_payment_feed.dart';
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+class _ReviewFeed extends InvoicePaymentFeed {
+  @override
+  Future<List<Map<String, dynamic>>> load(String businessId) async => [
+    for (final id in ['101', '102'])
+      {
+        'receipt_id': 'receipt-$id',
+        'customer_name': 'Test customer $id',
+        'invoice_id': 'invoice-$id',
+        'document_number': id,
+        'job_number': 'J-$id',
+        'receipt_state': 'posted',
+        'payment_method': 'Cash',
+        'amount': 125.0,
+        'invoice_total': 125.0,
+        'transaction_date': DateTime.now().toIso8601String().split('T').first,
+      },
+  ];
+}
+
 void main() {
+  testWidgets('expense notes take priority and stay on one line', (tester) async {
+    Future<void> show(String notes) => tester.pumpWidget(MaterialApp(
+      home: Scaffold(body: SizedBox(width: 150,
+        child: ExpensePreviewLine(notes: notes, category: 'Customer Parts'))),
+    ));
+    await show('  Brake pads,\n rotors and front wheel bearings  ');
+    final preview = find.text('Brake pads, rotors and front wheel bearings');
+    expect(tester.widget<Text>(preview).maxLines, 1);
+    expect(tester.widget<Text>(preview).overflow, TextOverflow.ellipsis);
+    expect(find.text('Customer Parts'), findsNothing);
+    for (final notes in ['', '  \n ', 'S36 Active Screen, Snap TBL-12']) {
+      await show(notes);
+      expect(find.text('Customer Parts'), findsOneWidget);
+    }
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('Expense date choice survives screen destruction and cold preferences offline', (tester) async {
     await tester.binding.setSurfaceSize(const Size(390, 844));
     addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -69,8 +106,8 @@ void main() {
       await db.close();
       await mode.setMode(BriskersConnectionMode.auto);
     });
-    await tester.pumpWidget(const MaterialApp(
-      home: ExpensesScreen(businessId: 'shop', roleCode: 'owner'),
+    await tester.pumpWidget(MaterialApp(
+      home: ExpensesScreen(businessId: 'shop', roleCode: 'owner', invoiceFeed: _ReviewFeed()),
     ));
     for (var i = 0; i < 30; i++) {
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
@@ -90,6 +127,19 @@ void main() {
     await tester.pump();
     expect(payroll, findsNothing);
     expect(history, findsNothing);
+    final receipt = find.text('Test customer 101');
+    await tester.ensureVisible(receipt);
+    await tester.pump();
+    expect(find.textContaining(RegExp('long.press', caseSensitive: false)), findsOneWidget);
+    await tester.longPress(receipt);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump();
+    expect(find.text('Open invoice'), findsOneWidget);
+    expect(find.text('Payment method: Cash'), findsOneWidget);
+    expect(find.text('Delete transaction'), findsNothing);
+    await tester.tap(find.text('Close'));
+    await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });
