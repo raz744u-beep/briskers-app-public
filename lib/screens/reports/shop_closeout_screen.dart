@@ -218,18 +218,21 @@ class _ShopCloseoutScreenState extends State<ShopCloseoutScreen> {
           excludeSemantics: true,
           child: Container(
             constraints: const BoxConstraints(minWidth: 36, minHeight: 29),
-            alignment: Alignment.center,
             padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
             decoration: BoxDecoration(
               color: Colors.white,
               borderRadius: BorderRadius.circular(16),
             ),
-            child: Text(
-              '$count',
-              style: const TextStyle(
-                color: taskNavy,
-                fontSize: 16,
-                fontWeight: FontWeight.w800,
+            child: Center(
+              widthFactor: 1,
+              heightFactor: 1,
+              child: Text(
+                '$count',
+                style: const TextStyle(
+                  color: taskNavy,
+                  fontSize: 16,
+                  fontWeight: FontWeight.w800,
+                ),
               ),
             ),
           ),
