@@ -228,6 +228,11 @@ void main() {
       'business-1', 'appt-1', existingJobId: 'existing',
     );
     expect(jobId, 'existing');
+    final repository = LocalAppointmentRepository(database: database);
+    final saved = (await repository.appointments('business-1')).single;
+    expect(saved['linked_job_status'], 'completed');
+    expect(saved['check_in_pending'], isTrue);
+    expect(saved['status'], 'arrived');
     expect(await sync.flush('business-1'), {'appt-1': 'existing'});
     expect(api.linkedJobs.single, (appointment: 'appt-1', job: 'existing', create: false));
     final row = await database.customSelect(
