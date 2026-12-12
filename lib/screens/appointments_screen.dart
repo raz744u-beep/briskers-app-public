@@ -1182,6 +1182,28 @@ class _AppointmentsScreenState extends State<AppointmentsScreen> {
     }
   }
 
+  String _vehicleLabel(Map<String, dynamic> item) {
+    final vehicle = [
+      item['vehicle_year'],
+      item['vehicle_make'],
+      item['vehicle_model'],
+    ].map((part) => part?.toString().trim() ?? '')
+        .where((part) => part.isNotEmpty)
+        .join(' ');
+    return vehicle.isEmpty ? item['vehicle']?.toString().trim() ?? '' : vehicle;
+  }
+
+  String _requestedWork(Map<String, dynamic> item) {
+    final title = item['title']?.toString().trim() ?? '';
+    final description = item['description']?.toString().trim() ?? '';
+    if (description.isEmpty || widget.roleCode == 'kiosk') return title;
+    if (title.isEmpty || title.toLowerCase() == 'service appointment' ||
+        title.toLowerCase() == description.toLowerCase()) {
+      return description;
+    }
+    return '$title — $description';
+  }
+
   Future<void> _showOptions(Map<String, dynamic> item) async {
     if (!_canManage && !_canCheckIn) return;
 
@@ -1215,6 +1237,7 @@ class _AppointmentsScreenState extends State<AppointmentsScreen> {
       conflict: false,
     );
 
+    final work = _requestedWork(item);
     final sheetTheme = moduleModalTheme(
       Theme.of(context),
       BriskersColors.appointments,
@@ -1268,11 +1291,21 @@ class _AppointmentsScreenState extends State<AppointmentsScreen> {
                       DateFormat.MMMd().add_jm().format(
                         appointmentShopTime(start),
                       ),
-                    item['title']?.toString() ?? '',
-                    item['vehicle']?.toString() ?? '',
+                    _vehicleLabel(item),
                   ].where((value) => value.isNotEmpty).join(' • '),
                 ),
               ),
+              if (work.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 14),
+                  child: Text(
+                    work,
+                    style: sheetTheme.textTheme.bodyLarge?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              const Divider(height: 1),
               if (canEdit)
                 ListTile(
                   leading: const Icon(
@@ -1812,13 +1845,8 @@ class _AppointmentsScreenState extends State<AppointmentsScreen> {
                     final start = timestamp == null
                         ? null
                         : appointmentShopTime(timestamp);
-                    final make = item['vehicle_make']?.toString() ?? '';
-                    final year = item['vehicle_year']?.toString() ?? '';
-                    final model = item['vehicle_model']?.toString() ?? '';
-                    final vehicle = <String>[year, make, model]
-                        .where((value) => value.trim().isNotEmpty)
-                        .join(' ');
-                    final service = item['title']?.toString() ?? '';
+                    final vehicle = _vehicleLabel(item);
+                    final service = _requestedWork(item).replaceAll(RegExp(r'\s+'), ' ');
                     final checking = _checkingInId == item['id']?.toString();
 
                     return Card(
@@ -1885,20 +1913,6 @@ class _AppointmentsScreenState extends State<AppointmentsScreen> {
                                                     ),
                                                   ),
                                                 ],
-                                                if (service.isNotEmpty) ...[
-                                                  const SizedBox(height: 2),
-                                                  Text(
-                                                    service,
-                                                    maxLines: 1,
-                                                    overflow: TextOverflow.ellipsis,
-                                                    style: TextStyle(
-                                                      fontSize: 14.5,
-                                                      color: Theme.of(context)
-                                                                .colorScheme
-                                                                .onSurfaceVariant,
-                                                    ),
-                                                  ),
-                                                ],
                                         ],
                                       ),
                                     ),
@@ -1913,6 +1927,15 @@ class _AppointmentsScreenState extends State<AppointmentsScreen> {
                                       _statusPill(item),
                                   ],
                                 ),
+                                    if (service.isNotEmpty) ...[
+                                      const SizedBox(height: 4),
+                                      Text(
+                                        service,
+                                        maxLines: _canManage ? 2 : null,
+                                        overflow: _canManage ? TextOverflow.ellipsis : null,
+                                        style: Theme.of(context).textTheme.bodyMedium,
+                                      ),
+                                    ],
                                     if (_canManage || _canCheckIn) ...[
                                       const SizedBox(height: 3),
                                       Align(
