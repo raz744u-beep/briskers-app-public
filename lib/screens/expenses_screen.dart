@@ -2487,8 +2487,6 @@ class _ExpensesScreenState extends State<ExpensesScreen>
                     controller: _searchController,
                     hintText: 'Search transactions…',
                     leading: const Icon(Icons.search),
-                    elevation: const WidgetStatePropertyAll<double>(3),
-                    shadowColor: const WidgetStatePropertyAll<Color>(Colors.black26),
                     onChanged: _searchChanged,
                     onSubmitted: (_) => _applySearch(),
                     trailing: [
