@@ -2481,7 +2481,21 @@ class _ExpensesScreenState extends State<ExpensesScreen>
                         ),
                       ),
                     ),
-                  // Search uses the former blank area beneath the totals.
+                  if (_showFinancialSummary && receiptsUnverified)
+                    ExpansionTile(
+                      dense: true,
+                      tilePadding: EdgeInsets.zero,
+                      leading: const Icon(Icons.info_outline, size: 18),
+                      title: Text(unverifiedCount == null
+                          ? 'Some receipt details unverified'
+                          : '$unverifiedCount income receipt${unverifiedCount == 1 ? '' : 's'} with unverified details'),
+                      childrenPadding: const EdgeInsets.only(bottom: 12),
+                      children: const [
+                        Text('The period totals include these receipts at their full amount, without deducting fees. '
+                            'The app could not verify the invoice, payment or fee details. '
+                            'This count does not indicate an unpaid balance.'),
+                      ],
+                    ),
                   // A full-width input makes transaction lookup practical.
                   const SizedBox(height: 10),
                   SearchBar(
@@ -2607,7 +2621,7 @@ class _ExpensesScreenState extends State<ExpensesScreen>
                           style: const TextStyle(fontSize: 12,
                             color: Color(0xFF526171))),
                       ),
-                    if (_owner && Platform.isAndroid) ...[
+                    if (Platform.isAndroid) ...[
                       const SizedBox(height: 10),
                       Card(
                         margin: EdgeInsets.zero,
@@ -2773,21 +2787,6 @@ class _ExpensesScreenState extends State<ExpensesScreen>
                     ),
                   ],
                   const SizedBox(height: 12),
-                  if (receiptsUnverified)
-                    ExpansionTile(
-                      dense: true,
-                      tilePadding: EdgeInsets.zero,
-                      leading: const Icon(Icons.info_outline, size: 18),
-                      title: Text(unverifiedCount == null
-                          ? 'Some receipts shown at gross'
-                          : '$unverifiedCount income receipt${unverifiedCount == 1 ? '' : 's'} shown at gross'),
-                      childrenPadding: const EdgeInsets.only(bottom: 12),
-                      children: const [
-                        Text('For this period, the app could not verify all invoice, '
-                            'payment or fee details for these receipts. No fee was '
-                            'deducted from them. This does not indicate an unpaid balance.'),
-                      ],
-                    ),
                   if (_loading && visible.isEmpty)
                     const Card(
                       child: Padding(
