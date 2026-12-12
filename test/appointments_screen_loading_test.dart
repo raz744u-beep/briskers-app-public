@@ -40,6 +40,8 @@ class _Appointments extends LocalAppointmentRepository {
   String status = 'confirmed';
   String? checkedInJob;
   String? linkedJobStatus;
+  String title = 'Inspection';
+  String? description;
   List<Map<String, dynamic>> savedEstimates = const [];
 
   @override
@@ -76,6 +78,8 @@ class _Appointments extends LocalAppointmentRepository {
         ...appointmentRow(
           '${fresh ? 'Fresh' : 'Saved'} $filter ${search ?? ''}',
         ),
+        'title': title,
+        'description': description,
         'can_check_in': canCheckIn,
         'check_in_pending': checkInPending,
         if (localId != null) 'id': localId,
@@ -505,6 +509,32 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(BriskersDialog), findsNothing);
     expect(sync.checkIns, 0);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('offline schedule previews work and opens the full description', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await BriskersConnectionModeController.instance.setMode(
+      BriskersConnectionMode.offline,
+    );
+    const work = 'Check front brakes for noise on cold starts.\n'
+        'Inspect the left front wheel and call before replacing parts.';
+    repository
+      ..title = 'Service appointment'
+      ..description = work;
+    await show(tester);
+    final preview = find.text(work.replaceAll('\n', ' '));
+    expect(tester.widget<Text>(preview).maxLines, 2);
+    expect(find.text('Service appointment'), findsNothing);
+    await tester.tap(preview);
+    await tester.pumpAndSettle();
+    expect(tester.widget<Text>(find.text(work)).maxLines, isNull);
+    expect(find.text(work).hitTestable(), findsOneWidget);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });
