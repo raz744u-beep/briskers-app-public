@@ -22,6 +22,7 @@ import '../core/owner_report_models.dart';
 import '../services/friday_closeout_preferences.dart';
 import '../services/local_job_repository.dart';
 import '../services/local_owner_reports.dart';
+import '../services/local_shop_closeout.dart';
 import '../services/local_payroll_repository.dart';
 import '../services/owner_report_preferences.dart';
 import '../services/local_document_repository.dart';
@@ -73,6 +74,7 @@ class HomeScreen extends StatefulWidget {
     this.estimatesNavigationBar,
     this.onOpenOwnerSection,
     this.dashboardReports,
+    this.closeoutNow = DateTime.now,
     this.dashboardTasks,
     this.navigationColors = const {},
   });
@@ -96,6 +98,7 @@ class HomeScreen extends StatefulWidget {
   final Widget? estimatesNavigationBar;
   final ValueChanged<ShopNavigationSection>? onOpenOwnerSection;
   final LocalOwnerReports? dashboardReports;
+  final DateTime Function() closeoutNow;
   final ValueListenable<DashboardTaskCounts?>? dashboardTasks;
   final Map<ShopNavigationSection, Color> navigationColors;
 
@@ -126,7 +129,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   bool _dashboardScrolling = false;
   int _dashboardReviewRequest = 0;
   int? _paymentsToReview;
+  int? _invoiceCloseoutCount;
   int? _invoicesMissingExpenses;
+
+  bool get _showFridayCloseout =>
+      widget.roleCode == 'owner' && _closeoutFriday != null &&
+      _regularFriday != _closeoutFriday;
 
   Future<void> _loadCloseoutPreferences() async {
     final request = ++_closeoutPreferencesRequest;
@@ -146,9 +154,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   void _updateCloseoutWindow() {
     _closeoutTimer?.cancel();
-    final now = DateTime.now();
+    final now = widget.closeoutNow();
     final window = _closeoutSchedule.window(now);
+    final wasShowing = _showFridayCloseout;
     setState(() => _closeoutFriday = window.friday);
+    if (wasShowing != _showFridayCloseout) {
+      _dashboardScrolling = false;
+      _scheduleHomeRefresh();
+    }
     final nextChange = window.nextChange;
     if (nextChange != null) {
       _closeoutTimer = Timer(nextChange.difference(now), _updateCloseoutWindow);
@@ -156,7 +169,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _chooseDashboard({required bool regular}) async {
-    final friday = _closeoutSchedule.window(DateTime.now()).friday;
+    final friday = _closeoutSchedule.window(widget.closeoutNow()).friday;
     if (friday == null) {
       _updateCloseoutWindow();
       return;
@@ -164,6 +177,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     final preferences = FridayCloseoutPreferences(widget.businessId);
     final selection = regular ? friday : null;
     setState(() => _regularFriday = selection);
+    _dashboardScrolling = false;
+    _scheduleHomeRefresh();
     try {
       await preferences.showRegularFor(selection);
     } catch (_) {
@@ -444,6 +459,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       _quickViewCached = null;
       _quickViewRefresh = null;
       _paymentsToReview = null;
+      _invoiceCloseoutCount = null;
       _invoicesMissingExpenses = null;
     }
     if (oldWidget.businessId != widget.businessId ||
@@ -1405,14 +1421,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   void _scheduleHomeRefresh() {
     _homeRefreshTimer?.cancel();
-    if (!mounted || !_dashboardVisible || _dashboardScrolling) return;
+    if (!mounted || !_dashboardVisible || _dashboardScrolling || _showFridayCloseout) return;
     final attentionReady = _attentionRefreshQueued && !_attentionLoading;
     final financialReady = _dashboardReviewWork == null && _dashboardReviewPending;
     if (!attentionReady && !financialReady && !_weatherRefreshQueued) return;
     // Returning Home can queue several database reads together. Give the
     // restored list time to respond before running any of those reads.
     _homeRefreshTimer = Timer(const Duration(milliseconds: 350), () {
-      if (!_dashboardVisible || _dashboardScrolling) return;
+      if (!_dashboardVisible || _dashboardScrolling || _showFridayCloseout) return;
       if (_attentionRefreshQueued && !_attentionLoading) {
         unawaited(_loadAttention());
       }
@@ -1490,15 +1506,32 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       }
     }
 
-    final counts = await Future.wait([payments(), expenses()]);
-    if (!mounted || request != _dashboardReviewRequest) return;
-    if (counts[0] == _paymentsToReview && counts[1] == _invoicesMissingExpenses) {
-      return;
+    Future<void> invoiceCloseout() async {
+      int? count;
+      try {
+        final data = await report;
+        final review = await LocalShopCloseout(_closeoutReports)
+            .reviewInvoices(data, isOwner: true);
+        if (review.available) count = review.ready.length + review.verify.length;
+      } catch (_) {
+        // Unreadable saved coverage is represented by an unavailable badge.
+      }
+      if (mounted && request == _dashboardReviewRequest &&
+          _invoiceCloseoutCount != count) {
+        setState(() => _invoiceCloseoutCount = count);
+      }
     }
-    setState(() {
-      _paymentsToReview = counts[0];
-      _invoicesMissingExpenses = counts[1];
-    });
+
+    final review = invoiceCloseout();
+    final (paymentCount, expenseCount) = await (payments(), expenses()).wait;
+    if (mounted && request == _dashboardReviewRequest &&
+        (paymentCount != _paymentsToReview || expenseCount != _invoicesMissingExpenses)) {
+      setState(() {
+        _paymentsToReview = paymentCount;
+        _invoicesMissingExpenses = expenseCount;
+      });
+    }
+    await review;
   }
 
   Future<OwnerQuickViewSnapshot?> _prepareDashboardQuickView(
@@ -1579,6 +1612,20 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         ),
       ),
     );
+    if (mounted) _scheduleDashboardReview();
+  }
+
+  Future<void> _openInvoiceCloseout() async {
+    if (widget.roleCode != 'owner') return;
+    await Navigator.of(context).push<void>(MaterialPageRoute(
+      builder: (_) => ShopCloseoutScreen(
+        businessId: widget.businessId,
+        isOwner: true,
+        reports: _closeoutReports,
+        bottomNavigationBar: widget.estimatesNavigationBar,
+        invoicesOnly: true,
+      ),
+    ));
     if (mounted) _scheduleDashboardReview();
   }
 
@@ -1675,20 +1722,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 
   List<Widget> _ownerDashboardSections() {
-    final friday = _closeoutFriday;
-    if (friday != null && _regularFriday != friday) {
-      return [
-        ShopCloseoutScreen(
-          key: ValueKey(friday),
-          businessId: widget.businessId,
-          isOwner: true,
-          reports: _closeoutReports,
-          refreshToken: widget.attentionRefreshToken,
-          bottomNavigationBar: widget.estimatesNavigationBar,
-          onBackToDashboard: () => unawaited(_chooseDashboard(regular: true)),
-        ),
-      ];
-    }
     final theme = Theme.of(context);
     final rowStyle = theme.textTheme.titleMedium?.copyWith(
       color: theme.colorScheme.onSurface,
@@ -1840,6 +1873,20 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     final now = DateTime.now();
     final owner = widget.roleCode == 'owner';
+    final friday = _closeoutFriday;
+    if (_showFridayCloseout) {
+      return Material(
+        child: ShopCloseoutScreen(
+          key: ValueKey((widget.businessId, friday)),
+          businessId: widget.businessId,
+          isOwner: true,
+          reports: _closeoutReports,
+          refreshToken: widget.attentionRefreshToken,
+          bottomNavigationBar: widget.estimatesNavigationBar,
+          onBackToDashboard: () => unawaited(_chooseDashboard(regular: true)),
+        ),
+      );
+    }
 
     return Material(
       color: Colors.white,
@@ -1983,8 +2030,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               onOverdueTasks: () => _openDashboardTasks(overdue: true),
               appointmentRequests:
                   _attentionCount('appointment_requests') + widget.websiteAppointmentCount,
-              pendingCloseInvoices:
-                  _attentionCount('pending_close_invoices'),
+              pendingCloseInvoices: owner
+                  ? _invoiceCloseoutCount
+                  : _attentionCount('pending_close_invoices'),
               unassignedJobs:
                   _attentionCount('unassigned_jobs'),
               unreadMessages:
@@ -1992,8 +2040,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               onAppointmentRequests: widget.websiteAppointmentCount > 0
                   ? widget.onWebsiteAppointmentsTap ?? () => _showAttentionCategory('appointment_requests')
                   : () => _showAttentionCategory('appointment_requests'),
-              onPendingCloseInvoices: () =>
-                  _showAttentionCategory('pending_close_invoices'),
+              onPendingCloseInvoices: owner
+                  ? _openInvoiceCloseout
+                  : () => _showAttentionCategory('pending_close_invoices'),
               onUnassignedJobs: () =>
                   _showAttentionCategory('unassigned_jobs'),
               onUnreadMessages: () =>
@@ -2276,7 +2325,7 @@ class _NeedsAttentionPanel extends StatelessWidget {
   final ValueListenable<DashboardTaskCounts?>? taskCounts;
   final VoidCallback onOverdueTasks;
   final int appointmentRequests;
-  final int pendingCloseInvoices;
+  final int? pendingCloseInvoices;
   final int unassignedJobs;
   final int unreadMessages;
   final VoidCallback onAppointmentRequests;
@@ -2292,7 +2341,7 @@ class _NeedsAttentionPanel extends StatelessWidget {
       IconData icon,
       Color accent,
       String label,
-      int count,
+      int? count,
       VoidCallback onTap, {
       String? accessibilityLabel,
     }) => InkWell(
@@ -2339,7 +2388,7 @@ class _NeedsAttentionPanel extends StatelessWidget {
                 'Requests', appointmentRequests, onAppointmentRequests,
                 accessibilityLabel: 'Appointment Requests'),
               shortcut(Icons.receipt_long_outlined, BriskersColors.invoices,
-                'Ready to close', pendingCloseInvoices, onPendingCloseInvoices),
+                'Invoice Closeout', pendingCloseInvoices, onPendingCloseInvoices),
             ]),
             TableRow(children: [
               shortcut(Icons.build_outlined, BriskersColors.jobs,
@@ -2450,7 +2499,7 @@ class _NeedsAttentionPanel extends StatelessWidget {
               ),
               item(
                 Icons.receipt_long_outlined,
-                pendingCloseInvoices,
+                pendingCloseInvoices ?? 0,
                 'Ready to\nClose',
                 onPendingCloseInvoices,
               ),

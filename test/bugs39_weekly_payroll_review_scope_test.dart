@@ -53,6 +53,54 @@ void main() {
     'completed_date': null,
     'payroll_treatment': 'review',
   };
+  testWidgets('closeout starts unselected and selects only remaining labor hours', (tester) async {
+    tester.view.physicalSize = const Size(360, 820);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final completed = [
+      {
+        ...historical('partial', 'Earlier task label', 180),
+        'archived_labor': 0, 'paid': 0, 'paid_minutes': 60,
+        'remaining_minutes': 120, 'closeout_label': 'Updated invoice labor',
+      },
+      {
+        ...historical('balance', 'Brake repair', 60),
+        'archived_labor': 0, 'paid': 0, 'paid_minutes': 0, 'remaining_minutes': 60,
+      },
+    ];
+    var writes = 0;
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: WeeklyLaborReview(
+          employeeId: 'employee', employeeName: 'Mac', tasks: completed,
+          week: week, embedded: true, profileLayout: true, closeoutReview: true,
+          advancePanel: (_) => const SizedBox.shrink(),
+          advanceBalance: () async => 0,
+          recordPayment: (_, _, _, _, _, _, _, _, _) async => writes++,
+        ),
+      ),
+    ));
+    final all = find.text('Select All');
+    expect(find.text('Friday Closeout payroll'), findsOneWidget);
+    expect(find.text('0 selected · 0.00 hrs'), findsOneWidget);
+    expect(find.text('Updated invoice labor'), findsOneWidget);
+    await tester.ensureVisible(all);
+    await tester.tap(all);
+    await tester.pump();
+    expect(find.text('2 selected · 3.00 hrs'), findsOneWidget);
+    final partial = find.descendant(
+      of: find.byKey(const ValueKey('payable-partial')),
+      matching: find.byType(Checkbox),
+    );
+    await tester.ensureVisible(partial);
+    await tester.tap(partial);
+    await tester.pump();
+    expect(find.text('1 selected · 1.00 hrs'), findsOneWidget);
+    expect(writes, 0);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   int rate(Map<String, dynamic> row) => row['rate_cents'] as int? ?? 0;
   List<Map<String, dynamic>> review(
     List<Map<String, dynamic>> rows,
