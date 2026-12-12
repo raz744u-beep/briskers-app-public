@@ -17,6 +17,7 @@ import '../core/appointment_action_policy.dart';
 import '../core/appointment_shop_time.dart';
 import '../services/appointment_sync_service.dart';
 import '../services/briskers_api.dart';
+import '../services/job_status_local_events.dart';
 import '../services/job_sync_service.dart';
 import '../services/job_summary_visibility.dart';
 import '../services/local_appointment_repository.dart';
@@ -85,6 +86,7 @@ class _AppointmentsScreenState extends State<AppointmentsScreen> {
   int _connectionGeneration = 0;
   Future<void>? _refreshFuture;
   late final StreamSubscription<String> _syncSubscription;
+  late final StreamSubscription<LocalJobStatusChanged> _jobStatusChanges;
 
   bool get _canManage =>
       widget.roleCode == 'owner' ||
@@ -127,6 +129,7 @@ class _AppointmentsScreenState extends State<AppointmentsScreen> {
       _onConnectionModeChanged,
     );
     unawaited(_syncSubscription.cancel());
+    unawaited(_jobStatusChanges.cancel());
     _jobVisibility.dispose();
     _search.dispose();
     super.dispose();
@@ -137,6 +140,12 @@ class _AppointmentsScreenState extends State<AppointmentsScreen> {
     super.initState();
     _scheduleDay = widget.bookedDay;
     _listenForQuarantine();
+    _jobStatusChanges = LocalJobStatusEvents.changes.listen((event) {
+      if (mounted && event.businessId == widget.businessId &&
+          (_appointments?.any((row) => row['job_id'] == event.jobId) ?? false)) {
+        unawaited(_loadLocal());
+      }
+    });
     _syncSubscription = AppointmentSyncService.syncEvents.listen((businessId) {
       if (mounted && businessId == widget.businessId) {
         unawaited(_loadLocal());
@@ -1312,7 +1321,9 @@ class _AppointmentsScreenState extends State<AppointmentsScreen> {
                     Icons.check_circle_outline,
                     color: BriskersColors.tabGreen,
                   ),
-                  title: const Text('Checked in on this device'),
+                  title: _displayStatus(item) == 'finished'
+                      ? Text(tr('finished'))
+                      : const Text('Checked in on this device'),
                   subtitle: canChooseJob
                       ? const Text('Open a saved estimate or choose a job')
                       : null,
@@ -1474,12 +1485,25 @@ class _AppointmentsScreenState extends State<AppointmentsScreen> {
     }
   }
 
+  String _displayStatus(Map<String, dynamic> item) {
+    final status = item['status']?.toString() ?? 'confirmed';
+    if (const {'finished', 'cancelled', 'no_show'}.contains(status)) {
+      return status;
+    }
+    // A queued arrival can outlive the repair while the shop is offline.
+    final jobStatus = item['linked_job_status']?.toString().toLowerCase();
+    if (item['job_id'] != null &&
+        const {'completed', 'closed'}.contains(jobStatus)) {
+      return 'finished';
+    }
+    if (item['sync_state'] == 'pending' && item['check_in_pending'] == true) {
+      return 'arrived';
+    }
+    return status;
+  }
+
   Widget _statusPill(Map<String, dynamic> item) {
-    final locallyCheckedIn = item['sync_state'] == 'pending' &&
-        item['check_in_pending'] == true;
-    final status = locallyCheckedIn
-        ? 'arrived'
-        : item['status']?.toString() ?? 'confirmed';
+    final status = _displayStatus(item);
     final color = _statusColor(status);
     final locked =
         item['job_id'] != null || {'arrived', 'finished'}.contains(status);
