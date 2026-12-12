@@ -109,7 +109,14 @@ void main() {
   });
 
   test('estimate workflow labels are retained independently', () {
-    for (final status in estimateListStatusFilters) {
+    for (final status in [
+      ...estimateListStatusFilters,
+      'Draft',
+      'Issued',
+      'Declined',
+      'Expired',
+      'Void',
+    ]) {
       expect(
         documentListStage({
           'kind': 'estimate',
@@ -124,6 +131,33 @@ void main() {
       documentListStage({'display_status': 'Converted'}, estimate: true),
       'Converted',
     );
+  });
+
+  test('conversion evidence takes priority over an accepted status', () {
+    final approved = {
+      'status': 'accepted',
+      'display_status': 'Accepted',
+      'job_id': 'shared-job',
+    };
+    expect(documentListStage(approved, estimate: true), 'Accepted');
+    expect(documentListStage({
+      ...approved,
+      'converted': true,
+    }, estimate: true), 'Converted');
+    expect(documentListStage({
+      ...approved,
+      'converted_invoice_id': 'saved-invoice',
+    }, estimate: true), 'Converted');
+    expect(documentListStage({
+      ...approved,
+      'converted': false,
+      'display_status': 'Converted',
+    }, estimate: true), 'Accepted');
+    expect(documentListStage({
+      ...approved,
+      'status': 'void',
+      'converted': true,
+    }, estimate: true), 'Void');
   });
 
   test('filter values remain stable across Spanish language changes', () async {
