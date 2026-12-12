@@ -2645,13 +2645,13 @@ class _JobDocumentScreenState extends State<JobDocumentScreen>
     }
   }
 
-  Widget _estimateMenuHeading(
+  Widget _documentMenuHeading(
     BuildContext context,
     String title,
-    IconData icon,
-  ) {
+    IconData icon, {
+    Color accent = BriskersColors.estimateAction,
+  }) {
     final colors = Theme.of(context).colorScheme;
-    const accent = BriskersColors.estimateAction;
     final ink = colors.brightness == Brightness.dark ? colors.onSurface : accent;
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
@@ -2669,7 +2669,7 @@ class _JobDocumentScreenState extends State<JobDocumentScreen>
     );
   }
 
-  Widget _estimateMenuTile(
+  Widget _documentMenuTile(
     BuildContext context, {
     required IconData icon,
     required Color color,
@@ -2678,6 +2678,7 @@ class _JobDocumentScreenState extends State<JobDocumentScreen>
     String? subtitle,
     bool chevron = false,
     bool destructive = false,
+    bool styled = true,
   }) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
@@ -2688,13 +2689,13 @@ class _JobDocumentScreenState extends State<JobDocumentScreen>
             : color;
     return ListTile(
       enabled: onTap != null,
-      shape: _estimate
+      shape: styled
           ? RoundedRectangleBorder(borderRadius: BorderRadius.circular(10))
           : null,
-      tileColor: _estimate && destructive
+      tileColor: styled && destructive
           ? Color.alphaBlend(color.withValues(alpha: .09), colors.surface)
           : null,
-      leading: _estimate
+      leading: styled
           ? CircleAvatar(
               radius: 16,
               backgroundColor: color.withValues(alpha: onTap == null ? .06 : .13),
@@ -2702,12 +2703,12 @@ class _JobDocumentScreenState extends State<JobDocumentScreen>
               child: Icon(icon, size: 19),
             )
           : Icon(icon),
-      title: Text(title, style: _estimate
+      title: Text(title, style: styled
           ? TextStyle(fontWeight: FontWeight.w700, color: destructive ? ink : null)
           : null),
       subtitle: subtitle == null ? null : Text(subtitle),
-      trailing: _estimate || chevron
-          ? Icon(Icons.chevron_right, color: _estimate && destructive ? ink : null)
+      trailing: (styled && onTap != null) || chevron
+          ? Icon(Icons.chevron_right, color: destructive ? ink : null)
           : null,
       onTap: onTap,
     );
@@ -2721,6 +2722,9 @@ class _JobDocumentScreenState extends State<JobDocumentScreen>
     if (_readOnly || _busy) return;
     final anchorId = line['id']?.toString() ?? '';
     final canInsert = anchorId.trim().isNotEmpty;
+    final accent = _estimate
+        ? BriskersColors.estimateAction
+        : _documentActionColor;
     final action = await showModalBottomSheet<String>(
       context: context,
       showDragHandle: true,
@@ -2729,61 +2733,64 @@ class _JobDocumentScreenState extends State<JobDocumentScreen>
       builder: (sheetContext) => SafeArea(
         child: ListView(
           shrinkWrap: true,
-          padding: _estimate ? const EdgeInsets.fromLTRB(12, 0, 12, 12) : null,
+          padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
           children: [
-            if (_estimate)
-              _estimateMenuHeading(sheetContext, 'Item actions', Icons.tune),
-            _estimateMenuTile(
+            _documentMenuHeading(
+              sheetContext, 'Item actions', Icons.tune, accent: accent,
+            ),
+            _documentMenuTile(
               sheetContext,
               icon: Icons.edit_outlined,
-              color: BriskersColors.estimateAction,
+              color: accent,
               title: 'Edit item',
               onTap: () => Navigator.pop(sheetContext, 'edit'),
             ),
-            _estimateMenuTile(
+            _documentMenuTile(
               sheetContext,
               icon: Icons.copy_outlined,
-              color: BriskersColors.appointments,
+              color: _estimate ? BriskersColors.appointments : accent,
               title: 'Copy item',
               onTap: () => Navigator.pop(sheetContext, 'copy'),
             ),
             if (_estimate && widget.isOwner &&
                 !RepairGroup.isGeneralCharge(line) &&
                 (line['id']?.toString().trim().isNotEmpty ?? false))
-              _estimateMenuTile(
+              _documentMenuTile(
                 sheetContext,
                 icon: Icons.drive_file_move_outline,
                 color: BriskersColors.jobs,
                 title: 'Move to repair group',
                 onTap: () => Navigator.pop(sheetContext, 'repair_group'),
               ),
-            _estimateMenuTile(
+            if (!_estimate) const Divider(height: 8),
+            _documentMenuTile(
               sheetContext,
               icon: Icons.arrow_upward,
-              color: BriskersColors.jobs,
+              color: _estimate ? BriskersColors.jobs : accent,
               title: 'Move up',
               onTap: canMoveUp
                   ? () => Navigator.pop(sheetContext, 'up')
                   : null,
             ),
-            _estimateMenuTile(
+            _documentMenuTile(
               sheetContext,
               icon: Icons.arrow_downward,
-              color: BriskersColors.jobs,
+              color: _estimate ? BriskersColors.jobs : accent,
               title: 'Move down',
               onTap: canMoveDown
                   ? () => Navigator.pop(sheetContext, 'down')
                   : null,
             ),
             if (canInsert) ...[
-              _estimateMenuTile(
+              if (!_estimate) const Divider(height: 8),
+              _documentMenuTile(
                 sheetContext,
                 icon: Icons.add_circle_outline,
                 color: BriskersColors.invoices,
                 title: 'Add before',
                 onTap: () => Navigator.pop(sheetContext, 'before'),
               ),
-              _estimateMenuTile(
+              _documentMenuTile(
                 sheetContext,
                 icon: Icons.add_circle_outline,
                 color: BriskersColors.invoices,
@@ -2791,11 +2798,11 @@ class _JobDocumentScreenState extends State<JobDocumentScreen>
                 onTap: () => Navigator.pop(sheetContext, 'after'),
               ),
             ],
-            Divider(height: _estimate ? 12 : 1),
-            _estimateMenuTile(
+            const Divider(height: 12),
+            _documentMenuTile(
               sheetContext,
               icon: Icons.delete_outline,
-              color: const Color(0xFFB91C1C),
+              color: BriskersColors.destructive,
               title: 'Delete item',
               destructive: true,
               onTap: () => Navigator.pop(sheetContext, 'delete'),
@@ -5146,7 +5153,7 @@ class _JobDocumentScreenState extends State<JobDocumentScreen>
             mainAxisSize: MainAxisSize.min,
             children: [
               if (_estimate)
-                _estimateMenuHeading(sheetContext, title, Icons.send_outlined)
+                _documentMenuHeading(sheetContext, title, Icons.send_outlined)
               else
                 Align(
                 alignment: Alignment.centerLeft,
@@ -5191,8 +5198,9 @@ class _JobDocumentScreenState extends State<JobDocumentScreen>
               if (!_estimate &&
                   _warrantyDetail['extended_warranty'] == true)
                 const Divider(height: 1),
-              _estimateMenuTile(
+              _documentMenuTile(
                 sheetContext,
+                styled: _estimate,
                 icon: Icons.email_outlined,
                 color: BriskersColors.appointments,
                 title: 'Email',
@@ -5201,8 +5209,9 @@ class _JobDocumentScreenState extends State<JobDocumentScreen>
                 onTap: () => Navigator.pop(sheetContext, 'email'),
               ),
               const Divider(height: 1),
-              _estimateMenuTile(
+              _documentMenuTile(
                 sheetContext,
+                styled: _estimate,
                 icon: Icons.print_outlined,
                 color: BriskersColors.estimateAction,
                 title: 'Print PDF',
@@ -5211,8 +5220,9 @@ class _JobDocumentScreenState extends State<JobDocumentScreen>
                 onTap: () => Navigator.pop(sheetContext, 'print'),
               ),
               const Divider(height: 1),
-              _estimateMenuTile(
+              _documentMenuTile(
                 sheetContext,
+                styled: _estimate,
                 icon: Icons.picture_as_pdf_outlined,
                 color: const Color(0xFFA75408),
                 title: 'Open in printer / PDF app',
@@ -5221,8 +5231,9 @@ class _JobDocumentScreenState extends State<JobDocumentScreen>
                 onTap: () => Navigator.pop(sheetContext, 'open_app'),
               ),
               const Divider(height: 1),
-              _estimateMenuTile(
+              _documentMenuTile(
                 sheetContext,
+                styled: _estimate,
                 icon: Icons.share_outlined,
                 color: BriskersColors.jobs,
                 title: 'Share PDF',
