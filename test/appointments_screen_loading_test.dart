@@ -9,6 +9,7 @@ import 'package:briskers_app/screens/jobs/job_detail_screen.dart';
 import 'package:drift/native.dart';
 import 'package:briskers_app/services/appointment_sync_service.dart';
 import 'package:briskers_app/services/briskers_api.dart';
+import 'package:briskers_app/services/job_status_local_events.dart';
 import 'package:briskers_app/services/job_summary_visibility.dart';
 import 'package:briskers_app/services/local_appointment_repository.dart';
 import 'package:briskers_app/services/offline_job_admin_service.dart';
@@ -38,6 +39,7 @@ class _Appointments extends LocalAppointmentRepository {
   String syncState = 'synced';
   String status = 'confirmed';
   String? checkedInJob;
+  String? linkedJobStatus;
   List<Map<String, dynamic>> savedEstimates = const [];
 
   @override
@@ -80,6 +82,7 @@ class _Appointments extends LocalAppointmentRepository {
         'status': status,
         'sync_state': syncState,
         'job_id': checkedInJob,
+        'linked_job_status': linkedJobStatus,
       },
     ];
   }
@@ -503,6 +506,35 @@ void main() {
     expect(find.byType(BriskersDialog), findsNothing);
     expect(sync.checkIns, 0);
     expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('offline job completion supersedes a queued arrival', (tester) async {
+    await BriskersConnectionModeController.instance.setMode(
+      BriskersConnectionMode.offline,
+    );
+    repository
+      ..syncState = 'pending'
+      ..checkInPending = true
+      ..status = 'arrived'
+      ..checkedInJob = 'job-1'
+      ..linkedJobStatus = 'open';
+    await show(tester);
+    expect(find.text('Checked in'), findsOneWidget);
+
+    for (final code in ['completed', 'open', 'closed']) {
+      repository.linkedJobStatus = code;
+      LocalJobStatusEvents.committed(LocalJobStatusChanged(
+        businessId: businessId, jobId: 'job-1', code: code, name: code,
+      ));
+      await tester.pumpAndSettle();
+      expect(find.text(code == 'open' ? 'Checked in' : 'Finished'), findsOneWidget);
+    }
+    await tester.tap(find.text('Saved today '));
+    await tester.pumpAndSettle();
+    expect(find.text('Checked in on this device'), findsNothing);
+    expect(find.text('Open job'), findsOneWidget);
+    expect(sync.flushes, 0);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
