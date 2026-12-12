@@ -866,31 +866,23 @@ class _TasksWorkspaceState extends State<TasksWorkspace> {
               Row(
                 children: [
                   Expanded(
-                    child: TextField(
-                      controller: _search,
+                    child: TapRegion(
                       onTapOutside: (_) =>
                           FocusManager.instance.primaryFocus?.unfocus(),
-                      decoration: InputDecoration(
-                        filled: true,
-                        fillColor: Colors.white,
-                        isDense: true,
-                        contentPadding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 10,
-                        ),
+                      child: SearchBar(
+                        controller: _search,
                         hintText: _general
                             ? 'Search general tasks, jobs, customers...'
                             : 'Search service tasks, jobs, customers...',
-                        prefixIcon: const Icon(Icons.search, size: 21),
-                        suffixIcon: _search.text.isEmpty
-                            ? null
-                            : IconButton(
-                                icon: const Icon(Icons.close, size: 19),
-                                onPressed: _search.clear,
-                              ),
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(22),
-                        ),
+                        leading: const Icon(Icons.search),
+                        trailing: [
+                          if (_search.text.isNotEmpty)
+                            IconButton(
+                              tooltip: 'Clear',
+                              onPressed: _search.clear,
+                              icon: const Icon(Icons.close),
+                            ),
+                        ],
                       ),
                     ),
                   ),
