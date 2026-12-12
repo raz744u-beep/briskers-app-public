@@ -79,6 +79,7 @@ class OwnerPayrollScreen extends StatefulWidget {
     this.jobInvoiceLabor = const {},
     this.reportsOnly = false,
     this.employeeId,
+    this.closeoutLabor,
     this.employeeName,
     this.employeeLegalName,
     this.employeeRole,
@@ -104,6 +105,8 @@ class OwnerPayrollScreen extends StatefulWidget {
   final bool reportsOnly;
   final Widget? sharedBottomNavigationBar;
   final String? employeeId;
+  // Allocation IDs confirmed by Friday Closeout, with their invoice labels.
+  final Map<String, String>? closeoutLabor;
   final String? employeeName;
   final String? employeeLegalName;
   final String? employeeRole;
@@ -1441,7 +1444,8 @@ class _OwnerPayrollScreenState extends State<OwnerPayrollScreen> with WidgetsBin
       builder: (_) => WeeklyLaborReview(
         sharedBottomNavigationBar: widget.sharedBottomNavigationBar,
         employeeId: employee, employeeName: _employeeLabel(employee),
-        tasks: _work, week: _week,
+        tasks: _payrollReviewWork, week: _week,
+        closeoutReview: widget.closeoutLabor != null,
         weeklyBaseCents: (base * 100).round(),
         weeklyAdjustmentCents: (adjustment * 100).round(),
         settlementRateCents: additional ? (rate * 100).round() : 0,
@@ -1557,18 +1561,65 @@ class _OwnerPayrollScreenState extends State<OwnerPayrollScreen> with WidgetsBin
     ),);
   }
 
+  List<Map<String, dynamic>> get _payrollReviewWork {
+    final scoped = widget.closeoutLabor;
+    if (scoped == null) return _work;
+    return [
+      for (final row in _work)
+        if (row['state'] == 'Done' &&
+            row['employee_id'] == widget.employeeId &&
+            scoped.containsKey(row['id']))
+          {...row, 'closeout_label': scoped[row['id']]},
+    ];
+  }
+
   Widget _payrollTab() {
     final person=_employees.where((r)=>r['id']==_employee).firstOrNull;
     final base=person?['base_enabled']==1;
-    if(base) { return ListView(padding:const EdgeInsets.all(12),children:[
-      Row(children:[IconButton(tooltip:'Previous payroll week',onPressed:()=>setState(()=>_week=_week.subtract(const Duration(days:7)),),icon:const Icon(Icons.chevron_left),),Expanded(child:Text('Week of ${DateFormat.yMMMd().format(EmployeeWorkReview.monday(_week))}',textAlign:TextAlign.center,),),IconButton(tooltip:'Next payroll week',onPressed:()=>setState(()=>_week=_week.add(const Duration(days:7))),icon:const Icon(Icons.chevron_right),),],),
-      _flexibleWeeklyPreview(_currentPayrollWork.fold<double>(0,(n,r)=>n+(r['actual_minutes'] as int)/60,),),
-      _advancePanel(),
-    ],); }
+    if (base) {
+      final closeout = widget.closeoutLabor != null;
+      return ListView(
+        padding: const EdgeInsets.all(12),
+        children: [
+          Row(children: [
+            if (!closeout)
+              IconButton(
+                tooltip: 'Previous payroll week',
+                onPressed: () => setState(() => _week = _week.subtract(const Duration(days: 7))),
+                icon: const Icon(Icons.chevron_left),
+              ),
+            Expanded(child: Text(
+              'Week of ${DateFormat.yMMMd().format(EmployeeWorkReview.monday(_week))}',
+              textAlign: TextAlign.center,
+            )),
+            if (!closeout)
+              IconButton(
+                tooltip: 'Next payroll week',
+                onPressed: () => setState(() => _week = _week.add(const Duration(days: 7))),
+                icon: const Icon(Icons.chevron_right),
+              ),
+          ]),
+          if (closeout)
+            for (final row in _payrollReviewWork)
+              if ((row['remaining_minutes'] as int? ?? 0) > 0)
+                ListTile(
+                  title: Text("${row['job_number'] ?? 'Job'} · ${row['closeout_label']}"),
+                  subtitle: Text("${((row['remaining_minutes'] as int) / 60).toStringAsFixed(2)} unpaid hrs"),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => _openTaskDetails({...row, 'line_id': row['task_id']}, false),
+                ),
+          _flexibleWeeklyPreview(_currentPayrollWork.fold<double>(
+            0, (hours, row) => hours + (row['actual_minutes'] as int) / 60,
+          )),
+          _advancePanel(),
+        ],
+      );
+    }
     return WeeklyLaborReview(
       key:ValueKey('employee-payroll-${widget.employeeId}'),
       employeeId:widget.employeeId!,employeeName:_employeeLabel(widget.employeeId),
-      tasks:_work,week:_week,embedded:true,profileLayout:true,
+      tasks: _payrollReviewWork, week: _week, embedded: true, profileLayout: true,
+      closeoutReview: widget.closeoutLabor != null,
       onOpenJob: (id) => _openRecordedWork(id, invoice: false),
       onOpenTask: (task) => _openTaskDetails({...task,'line_id':task['task_id']},false),
       paymentHistory: _history.where((row) => row['reversed_at'] == null).toList(),
@@ -1576,11 +1627,13 @@ class _OwnerPayrollScreenState extends State<OwnerPayrollScreen> with WidgetsBin
       advanceBalance:()=>_viewRepository.advance(widget.employeeId!),
       recordPayment:_recordWeekly,onPaymentSaved:_load,
       onWeekChanged:(week)=>setState(()=>_week=week),
-      saveDraft:(week,selected,adjustment,repayment,reason) async {
+      saveDraft: widget.closeoutLabor != null ? null :
+          (week, selected, adjustment, repayment, reason) async {
         await _taskEditRepository.savePayrollDraft(widget.employeeId!,_date(week),selected,adjustment:adjustment,repayment:repayment,reason:reason,);
         if (mounted) setState(() => _draftRevision++);
       },
-      loadDraft:(week)=>_viewRepository.payrollDraftDetails(widget.employeeId!,_date(week)),
+      loadDraft: widget.closeoutLabor != null ? null :
+          (week) => _viewRepository.payrollDraftDetails(widget.employeeId!, _date(week)),
       profileAdvanceBalance: _advanceBalance,
       advancePanel: _advancePanel,
     );

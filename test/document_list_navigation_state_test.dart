@@ -315,6 +315,92 @@ void main() {
     },
   );
 
+  testWidgets('estimates separate approved and converted rows at phone width', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(360, 800);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    documents.rows = [
+      {
+        'id': 'accepted-estimate',
+        'kind': 'estimate',
+        'document_number': '501',
+        'customer_name': 'Approved only',
+        'status': 'accepted',
+        'display_status': 'Accepted',
+        'total_amount': 50,
+      },
+      {
+        'id': 'converted-estimate',
+        'kind': 'estimate',
+        'document_number': '502',
+        'customer_name': 'Invoice created',
+        'status': 'accepted',
+        'display_status': 'Accepted',
+        'converted': true,
+        'total_amount': 60,
+      },
+    ];
+    await tester.pumpWidget(MaterialApp(
+      home: DocumentsScreen(
+        businessId: 'synthetic-estimate-filter-shop',
+        kind: 'estimate',
+        roleCode: 'owner',
+        isOwner: true,
+        showAppBar: false,
+        dockDefaultsToOpen: true,
+        localDocuments: documents,
+        paymentFeed: payments,
+      ),
+    ));
+    await tester.pump();
+    expect(find.text('Approved only'), findsNothing);
+    expect(find.text('Invoice created'), findsNothing);
+
+    final filterButton = find.byType(PopupMenuButton<String>);
+    Finder option(String label) => find.descendant(
+      of: find.byType(PopupMenuItem<String>),
+      matching: find.text(label),
+    );
+    await tester.tap(filterButton);
+    await tester.pumpAndSettle();
+    final accepted = option('Accepted');
+    final converted = option('Converted');
+    expect(option('Draft'), findsNothing);
+    expect(option('Other statuses'), findsOneWidget);
+    for (final entry in [accepted, converted]) {
+      final row = find.ancestor(
+        of: entry,
+        matching: find.byType(PopupMenuItem<String>),
+      );
+      expect(find.descendant(of: row, matching: find.text('1')), findsOneWidget);
+    }
+    await tester.tap(accepted);
+    await tester.pumpAndSettle();
+    expect(find.text('Approved only'), findsOneWidget);
+    expect(find.text('Invoice created'), findsNothing);
+
+    await tester.tap(filterButton);
+    await tester.pumpAndSettle();
+    await tester.tap(converted);
+    await tester.pumpAndSettle();
+    expect(find.text('Approved only'), findsNothing);
+    expect(find.text('Invoice created'), findsOneWidget);
+
+    await tester.tap(filterButton);
+    await tester.pumpAndSettle();
+    await tester.tap(option('Other statuses'));
+    await tester.pumpAndSettle();
+    expect(find.text('Void'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(find.text('Invoice created'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   for (final estimate in [true, false]) {
     testWidgets(
       '${estimate ? 'Estimate status' : 'Invoice future-date'} filter and search '
@@ -340,6 +426,10 @@ void main() {
         final state = tester.state(find.byType(DocumentsScreen));
         await tester.tap(find.byType(PopupMenuButton<String>));
         await tester.pumpAndSettle();
+        if (estimate) {
+          await tester.tap(find.text('Other statuses'));
+          await tester.pumpAndSettle();
+        }
         final filter = estimate ? 'Issued' : 'Future-dated';
         await tester.tap(find.text(filter).last);
         await tester.pumpAndSettle();

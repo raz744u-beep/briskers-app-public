@@ -55,10 +55,27 @@ import 'jobs/job_document_screen.dart';
 import 'jobs/job_detail_screen.dart';
 import 'expenses/expense_detail_screen.dart';
 
+bool _hasEstimateConversion(Map<String, dynamic> row) =>
+    row['converted'] == true ||
+    (row['converted_invoice_id']?.toString().trim().isNotEmpty ?? false);
+
 /// Stable, language-independent values shared by filters, counts and cards.
 /// Estimate statuses retain their independent workflow and display names.
 String documentListStage(Map<String, dynamic> row, {required bool estimate}) {
-  if (estimate) return row['display_status']?.toString() ?? '';
+  if (estimate) {
+    final raw = row['status']?.toString().trim().toLowerCase();
+    final display = row['display_status']?.toString() ?? '';
+    if (raw == 'void' || display == 'Void') return 'Void';
+    if (_hasEstimateConversion(row)) return 'Converted';
+    return switch (raw) {
+      'draft' => 'Draft',
+      'issued' => 'Issued',
+      'accepted' => 'Accepted',
+      'declined' => 'Declined',
+      'expired' => 'Expired',
+      _ => display,
+    };
+  }
   final presentation = DocumentPresentation({...row, 'kind': 'invoice'});
   switch (presentation.statusCode) {
     case 'closed':
@@ -96,15 +113,15 @@ const invoiceListStatusFilters = [
   'Paid',
   'Closed',
  ];
-const estimateListStatusFilters = [
-  'Open',
+const estimateListStatusFilters = ['Open', 'Accepted', 'Converted'];
+const _otherEstimateStatusFilters = [
   'Draft',
   'Issued',
-  'Accepted',
   'Declined',
   'Expired',
   'Void',
 ];
+const _otherEstimateStatuses = '__other_estimate_statuses__';
 
 /// The local index supplies placeholder zeroes, not payment aggregates. Keep
 /// unavailable financial details unknown so they cannot contradict a server
@@ -268,12 +285,17 @@ class _DocumentsScreenState extends State<DocumentsScreen>
   }
 
   bool _matchesStatus(Map<String, dynamic> row, String status) {
+    final stage = _invoiceStage(row);
     if (_estimate && status == 'Open') {
-      final raw = row['status']?.toString().toLowerCase() ?? '';
-      return row['converted'] != true &&
-          !const {'accepted','declined','expired','void'}.contains(raw);
+      return !const {
+        'Accepted',
+        'Converted',
+        'Declined',
+        'Expired',
+        'Void',
+      }.contains(stage);
     }
-    return _invoiceStage(row) == status;
+    return stage == status;
   }
 
   Future<void> _refreshReceiptTotals(
@@ -321,6 +343,8 @@ class _DocumentsScreenState extends State<DocumentsScreen>
         return tr('documentIssued');
       case 'Accepted':
         return tr('documentAccepted');
+      case 'Converted':
+        return tr('documentConverted');
       case 'Declined':
         return tr('documentDeclined');
       case 'Expired':
@@ -378,7 +402,7 @@ class _DocumentsScreenState extends State<DocumentsScreen>
       }
       return invoiceStatusDefaultIcon(status);
     }
-    return Icons.circle;
+    return status == 'Converted' ? Icons.receipt_long_outlined : Icons.circle;
   }
 
   @override
@@ -1227,6 +1251,52 @@ class _DocumentsScreenState extends State<DocumentsScreen>
         .where((row) => _matchesStatus(row, status)).length;
   }
 
+  Future<void> _selectStatus(
+    String value,
+    List<Map<String, dynamic>> rows,
+  ) async {
+    String? selected = value;
+    if (value == _otherEstimateStatuses) {
+      selected = await showDialog<String>(
+        context: context,
+        builder: (dialog) => BriskersDialog(
+          title: tr('otherEstimateStatuses'),
+          icon: Icons.filter_list,
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (final status in _otherEstimateStatusFilters)
+                ListTile(
+                  leading: Icon(_statusIcon(status), color: _statusColor(status)),
+                  title: Text(_localizedStatusLabel(status)),
+                  trailing: _menuCount(
+                    _statusCount(rows, status),
+                    alwaysShow: true,
+                  ),
+                  selected: _selectedStatus == status,
+                  onTap: () => Navigator.pop(dialog, status),
+                ),
+            ],
+          ),
+          actions: [
+            OutlinedButton(
+              style: BriskersDialog.cancelStyle,
+              onPressed: () => Navigator.pop(dialog),
+              child: Text(tr('cancel')),
+            ),
+          ],
+        ),
+      );
+    }
+    if (!mounted || selected == null) return;
+    setState(() {
+      _futureDatedOnly = selected == '__future__';
+      _selectedStatus = selected == '__all__' || _futureDatedOnly
+          ? null
+          : selected;
+    });
+  }
+
   Widget _menuCount(int count, {bool alwaysShow = false}) {
     if (count <= 0 && !alwaysShow) return const SizedBox.shrink();
     return Padding(
@@ -1339,7 +1409,7 @@ class _DocumentsScreenState extends State<DocumentsScreen>
   Future<void> _showDocumentActions(Map<String, dynamic> row) async {
     final canExpenses =
         !_estimate && (widget.isOwner || widget.canManageExpenses);
-    final estimateConverted = _estimate && row['converted'] == true;
+    final estimateConverted = _estimate && _hasEstimateConversion(row);
     final canUndoConversion = !_estimate && widget.isOwner &&
         BriskersConnectionModeController.instance.forceOffline &&
         VerifiedLocalConversionRepair.appliesTo(
@@ -2226,22 +2296,21 @@ class _DocumentsScreenState extends State<DocumentsScreen>
             Row(
               children: [
                 if (!_withoutExpenses) ...[
-                  Text(
-                    _title,
-                    style: Theme.of(context).textTheme.headlineSmall
-                        ?.copyWith(fontWeight: FontWeight.w800, color: accent),
+                  Flexible(
+                    flex: 3,
+                    child: Text(
+                      _title,
+                      overflow: TextOverflow.ellipsis,
+                      maxLines: 1,
+                      style: Theme.of(context).textTheme.headlineSmall
+                          ?.copyWith(fontWeight: FontWeight.w800, color: accent),
+                    ),
                   ),
                   const SizedBox(width: 8),
                 ],
                 PopupMenuButton<String>(
                   tooltip: 'Filter $_title',
-                  onSelected: (value) => setState(() {
-                    _futureDatedOnly = value == '__future__';
-                    _selectedStatus =
-                        value == '__all__' || value == '__future__'
-                        ? null
-                        : value;
-                  }),
+                  onSelected: (value) => _selectStatus(value, dateRows),
                   itemBuilder: (_) => [
                     PopupMenuItem<String>(
                       value: '__all__',
@@ -2292,6 +2361,18 @@ class _DocumentsScreenState extends State<DocumentsScreen>
                         ),
                       );
                     }),
+                    if (_estimate)
+                      PopupMenuItem<String>(
+                        value: _otherEstimateStatuses,
+                        child: Row(
+                          children: [
+                            const Icon(Icons.more_horiz),
+                            const SizedBox(width: 10),
+                            Expanded(child: Text(tr('otherEstimateStatuses'))),
+                            const Icon(Icons.chevron_right),
+                          ],
+                        ),
+                      ),
                   ],
                   child: Container(
                     padding: const EdgeInsets.symmetric(

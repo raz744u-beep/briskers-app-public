@@ -608,7 +608,7 @@ void main() {
     expect(invoice.initialTab, 'payment');
     await tester.pumpWidget(const SizedBox());
   });
-  testWidgets('Owner confirms a receipt from the payment review at phone width', (tester) async {
+  testWidgets('Owner confirms a receipt from invoice-scoped payment review at phone width', (tester) async {
     await tester.binding.setSurfaceSize(const Size(360, 820));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     const match = (
@@ -620,6 +620,11 @@ void main() {
       business: 'shop', invoices: saved.invoices, jobs: [], labor: [], expenses: [],
       transactions: [
         ...saved.transactions,
+        {
+          'id': 'unrelated', 'document_id': 'unrelated-invoice', 'amount': 23,
+          'direction': 'income', 'transaction_date': '2026-11-19',
+          'counterparty': 'Unrelated customer', '_report_payment_review': true,
+        },
         if (!confirmed)
           {
             'id': 'held', 'document_id': 'invoice', 'amount': 50.01,
@@ -635,19 +640,21 @@ void main() {
       businessId: 'shop', isOwner: true, data: snapshot(false),
       period: ReportPeriod(DateTime(2026, 11, 1), DateTime(2026, 11, 30)),
       initialBasis: ReportTransactionBasis.payments, initialReviewOnly: true,
+      focusedInvoiceId: 'invoice',
       reload: () async => snapshot(confirmed),
       onSetPaymentMatch: (pair, confirm) async {
         expect(pair, match);
         confirmed = confirm;
       },
     )));
+    expect(find.text('Unrelated customer'), findsNothing);
     await tester.tap(find.text('#6380 · Jennifer'));
     await tester.pumpAndSettle();
     expect(find.textContaining(r'Receipt $50.01. Ledger $50.00.'), findsOneWidget);
     await tester.tap(find.text('Mark as same payment'));
     await tester.pumpAndSettle();
     expect(confirmed, isTrue);
-    expect(find.text('Verified income'), findsOneWidget);
+    expect(find.text('No saved payment matches need review on this invoice.'), findsOneWidget);
     expect(find.byTooltip('Review payments'), findsNothing);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());

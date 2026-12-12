@@ -453,6 +453,11 @@ void main() {
     await _waitFor(tester, item);
     await tester.longPress(item);
     await tester.pumpAndSettle();
+    final heading = tester.widget<Text>(find.text('Item actions'));
+    expect(heading.style?.color, BriskersColors.invoices);
+    final delete = find.text('Delete item');
+    expect(delete.hitTestable(), findsOneWidget);
+    expect(tester.widget<Text>(delete).style?.color, BriskersColors.destructive);
     expect(find.text('Move up'), findsOneWidget);
     expect(find.text('Move down'), findsOneWidget);
     expect(find.text('Add before'), findsOneWidget);

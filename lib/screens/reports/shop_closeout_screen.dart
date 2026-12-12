@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
 import '../../core/briskers_colors.dart';
+import '../../core/owner_report_models.dart';
 import '../../core/work_status_colors.dart';
 import '../../services/local_owner_reports.dart';
 import '../../services/local_shop_closeout.dart';
@@ -12,6 +13,7 @@ import '../jobs/job_detail_screen.dart';
 import '../jobs/job_document_screen.dart';
 import '../payroll/approved_tasks_ui.dart';
 import '../payroll/owner_payroll_screen.dart';
+import 'owner_report_transactions_screen.dart';
 
 class ShopCloseoutScreen extends StatefulWidget {
   const ShopCloseoutScreen({
@@ -22,6 +24,7 @@ class ShopCloseoutScreen extends StatefulWidget {
     this.bottomNavigationBar,
     this.onBackToDashboard,
     this.refreshToken = 0,
+    this.invoicesOnly = false,
   });
 
   final String businessId;
@@ -30,6 +33,7 @@ class ShopCloseoutScreen extends StatefulWidget {
   final Widget? bottomNavigationBar;
   final VoidCallback? onBackToDashboard;
   final int refreshToken;
+  final bool invoicesOnly;
 
   @override
   State<ShopCloseoutScreen> createState() => _ShopCloseoutScreenState();
@@ -39,23 +43,16 @@ class _ShopCloseoutScreenState extends State<ShopCloseoutScreen> {
   Future<ShopCloseout>? _agenda;
   final _reminders = LocalTaskReminders();
   bool? _reminder;
-  bool? _routeCurrent;
 
   @override
   void initState() {
     super.initState();
     if (widget.isOwner) _agenda = _load();
-    if (widget.isOwner && widget.onBackToDashboard == null) _readReminder();
-  }
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    final current = ModalRoute.isCurrentOf(context);
-    if (widget.isOwner && current == true && _routeCurrent == false) {
-      _agenda = _load();
+    if (widget.isOwner &&
+        widget.onBackToDashboard == null &&
+        !widget.invoicesOnly) {
+      _readReminder();
     }
-    _routeCurrent = current;
   }
 
   @override
@@ -64,6 +61,7 @@ class _ShopCloseoutScreenState extends State<ShopCloseoutScreen> {
     if (oldWidget.refreshToken != widget.refreshToken ||
         oldWidget.businessId != widget.businessId ||
         oldWidget.isOwner != widget.isOwner ||
+        oldWidget.invoicesOnly != widget.invoicesOnly ||
         oldWidget.reports != widget.reports) {
       _agenda = widget.isOwner ? _load() : null;
     }
@@ -97,83 +95,210 @@ class _ShopCloseoutScreenState extends State<ShopCloseoutScreen> {
     }
   }
 
-  Future<ShopCloseout> _load() => LocalShopCloseout(
-    widget.reports,
-  ).load(widget.businessId, isOwner: widget.isOwner);
+  Future<ShopCloseout> _load() => LocalShopCloseout(widget.reports).load(
+    widget.businessId,
+    isOwner: widget.isOwner,
+    invoicesOnly: widget.invoicesOnly,
+  );
 
   void _refresh() => setState(() {
     _agenda = _load();
   });
 
   Future<void> _open(CloseoutLink link) async {
-    final page = switch (link.destination) {
-      CloseoutDestination.task => OwnerPayrollScreen(
-        businessId: widget.businessId,
-        jobId: link.jobId,
-        initialTaskId: link.id,
-        database: widget.reports.db,
-        sharedBottomNavigationBar: widget.bottomNavigationBar,
+    if (!widget.isOwner) return;
+    await switch (link.destination) {
+      CloseoutDestination.task => _openPage(
+        OwnerPayrollScreen(
+          businessId: widget.businessId,
+          jobId: link.jobId,
+          initialTaskId: link.id,
+          database: widget.reports.db,
+          sharedBottomNavigationBar: widget.bottomNavigationBar,
+        ),
       ),
-      CloseoutDestination.invoice => JobDocumentScreen(
-        businessId: widget.businessId,
-        documentId: link.id,
-        isOwner: true,
-        roleCode: 'owner',
-        canManageExpenses: true,
-        initialTab: 'payment',
-        sharedBottomNavigationBar: widget.bottomNavigationBar,
+      CloseoutDestination.invoice => _openPage(
+        JobDocumentScreen(
+          businessId: widget.businessId,
+          documentId: link.id,
+          isOwner: true,
+          roleCode: 'owner',
+          canManageExpenses: true,
+          initialTab: 'payment',
+          sharedBottomNavigationBar: widget.bottomNavigationBar,
+        ),
       ),
-      CloseoutDestination.job => JobDetailScreen(
-        businessId: widget.businessId,
-        jobId: link.id,
-        roleCode: 'owner',
-        bottomNavigationBar: widget.bottomNavigationBar,
+      CloseoutDestination.job => _openPage(
+        JobDetailScreen(
+          businessId: widget.businessId,
+          jobId: link.id,
+          roleCode: 'owner',
+          bottomNavigationBar: widget.bottomNavigationBar,
+        ),
       ),
+      CloseoutDestination.paymentReview => _openPaymentReview(link.id),
     };
+  }
+
+  Future<void> _openPage(Widget page) async {
     await Navigator.of(
       context,
     ).push<void>(MaterialPageRoute(builder: (_) => page));
+    if (mounted && widget.isOwner) _refresh();
   }
 
-  Widget _section(
+  Future<void> _openEmployee(CloseoutLaborGroup group, DateTime friday) =>
+      _openPage(
+        OwnerPayrollScreen(
+          businessId: widget.businessId,
+          employeeId: group.employeeId,
+          employeeName: group.name,
+          initialTab: 1,
+          initialWeek: friday,
+          closeoutLabor: group.tasks,
+          database: widget.reports.db,
+          sharedBottomNavigationBar: widget.bottomNavigationBar,
+        ),
+      );
+
+  Future<void> _openPaymentReview(String invoiceId) async {
+    final business = widget.businessId;
+    final reports = widget.reports;
+    bool sameOwner() =>
+        mounted && widget.isOwner && widget.businessId == business;
+    Future<OwnerReportData> load() =>
+        reports.load(business, isOwner: sameOwner());
+    final saved = load();
+    await _openPage(
+      FutureBuilder<OwnerReportData>(
+        future: saved,
+        builder: (context, snapshot) {
+          final data = snapshot.data;
+          if (data == null) {
+            return Scaffold(
+              appBar: const ApprovedTasksHeader(title: 'Payment Review'),
+              body: Center(
+                child: snapshot.hasError
+                    ? const Text('Saved payments could not be read.')
+                    : const CircularProgressIndicator(),
+              ),
+            );
+          }
+          return OwnerReportTransactionsScreen(
+            businessId: business,
+            isOwner: sameOwner(),
+            data: data,
+            period: ReportPeriod.preset('allSaved', DateTime.now()),
+            initialBasis: ReportTransactionBasis.payments,
+            initialReviewOnly: true,
+            focusedInvoiceId: invoiceId,
+            reload: load,
+            onSetPaymentMatch: (match, confirm) =>
+                reports.authorizePaymentMatch(
+                  business,
+                  match,
+                  confirm: confirm,
+                  isCurrentOwner: sameOwner,
+                ),
+            sharedBottomNavigationBar: widget.bottomNavigationBar,
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _section(String title, IconData icon, int count, Widget content) =>
+      BriskersSectionCard(
+        title: title,
+        icon: icon,
+        titleMaxLines: 2,
+        margin: const EdgeInsets.only(bottom: 8),
+        action: Semantics(
+          label: count == 1 ? '1 item' : '$count items',
+          excludeSemantics: true,
+          child: Container(
+            constraints: const BoxConstraints(minWidth: 36, minHeight: 29),
+            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(16),
+            ),
+            child: Center(
+              widthFactor: 1,
+              heightFactor: 1,
+              child: Text(
+                '$count',
+                style: const TextStyle(
+                  color: taskNavy,
+                  fontSize: 16,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ),
+          ),
+        ),
+        child: content,
+      );
+
+  Widget _empty(String label) =>
+      Padding(padding: const EdgeInsets.all(14), child: Text(label));
+
+  Widget _rows(
     String title,
     IconData icon,
     Color accent,
     List<CloseoutItem> items, {
-    String? emptyLabel,
-  }) => BriskersSectionCard(
-    title: title,
-    icon: icon,
-    titleMaxLines: 2,
-    margin: const EdgeInsets.only(bottom: 8),
-    action: DecoratedBox(
-      decoration: BoxDecoration(
-        color: Colors.white24,
-        borderRadius: BorderRadius.circular(14),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 2, horizontal: 8),
-        child: Text(
-          '${items.length}',
-          style: const TextStyle(
-            color: Colors.white,
-            fontSize: 12,
-            fontWeight: FontWeight.w700,
-          ),
-        ),
-      ),
-    ),
-    child: items.isEmpty
-        ? Padding(
-            padding: const EdgeInsets.all(14),
-            child: Text(emptyLabel ?? ''),
-          )
+    String emptyLabel = '',
+  }) => _section(
+    title,
+    icon,
+    items.length,
+    items.isEmpty
+        ? _empty(emptyLabel)
         : Padding(
             padding: const EdgeInsets.all(5),
             child: Column(
               children: [
                 for (final item in items)
-                  _CloseoutRow(item: item, accent: accent, onOpen: _open),
+                  _CloseoutRow(
+                    item: item,
+                    accent: accent,
+                    onTap: item.link == null ? null : () => _open(item.link!),
+                  ),
+              ],
+            ),
+          ),
+  );
+
+  Widget _payroll(ShopCloseout data) => _section(
+    'Completed labor awaiting payroll',
+    Icons.payments_outlined,
+    data.labor.length,
+    data.laborGroups.isEmpty
+        ? _empty(
+            data.payrollAvailable
+                ? 'No completed unpaid labor found on this device.'
+                : 'Payroll records unavailable.',
+          )
+        : Padding(
+            padding: const EdgeInsets.all(5),
+            child: Column(
+              children: [
+                for (final group in data.laborGroups)
+                  _CloseoutRow(
+                    key: ValueKey('closeout-payroll-${group.employeeId}'),
+                    item: (
+                      title: group.name,
+                      invoiceInfo: null,
+                      detail:
+                          '${group.tasks.length} ${group.tasks.length == 1 ? 'task' : 'tasks'}'
+                          ' · ${(group.remainingMinutes / 60).toStringAsFixed(2)} unpaid hrs',
+                      link: null,
+                      status: null,
+                    ),
+                    accent: BriskersColors.tabGreen,
+                    onTap: () => _openEmployee(group, data.friday),
+                  ),
               ],
             ),
           ),
@@ -188,8 +313,9 @@ class _ShopCloseoutScreenState extends State<ShopCloseoutScreen> {
     }
     final back = widget.onBackToDashboard;
     final header = ApprovedTasksHeader(
-      title: 'Friday Closeout',
+      title: widget.invoicesOnly ? 'Invoice Closeout' : 'Friday Closeout',
       titleFontSize: 20,
+      titleMaxLines: 2,
       showBackButton: back == null,
       actions: [
         IconButton(
@@ -206,7 +332,10 @@ class _ShopCloseoutScreenState extends State<ShopCloseoutScreen> {
       builder: (context, snapshot) {
         final data = snapshot.data;
         final sections = <Widget>[
-          if (back != null || data != null)
+          if (data != null &&
+              snapshot.connectionState == ConnectionState.waiting)
+            const LinearProgressIndicator(),
+          if (!widget.invoicesOnly && (back != null || data != null))
             Row(
               children: [
                 if (back != null)
@@ -259,37 +388,46 @@ class _ShopCloseoutScreenState extends State<ShopCloseoutScreen> {
                 ),
               ),
             ),
-            _section(
-              'Completed labor awaiting payroll',
-              Icons.payments_outlined,
-              BriskersColors.tabGreen,
-              data.labor,
-              emptyLabel: data.payrollAvailable
-                  ? 'No completed unpaid labor found on this device.'
-                  : 'Payroll records unavailable.',
-            ),
-            _section(
+            if (!widget.invoicesOnly) _payroll(data),
+            if (!data.invoiceReview.available)
+              _empty(
+                'Some saved payment records could not be read. Invoice coverage is incomplete.',
+              ),
+            _rows(
               'Invoices ready to close',
               Icons.receipt_long_outlined,
               BriskersColors.invoices,
-              data.invoices,
-              emptyLabel: 'No invoices verified ready on this device.',
+              data.invoiceReview.ready,
+              emptyLabel: data.invoiceReview.available
+                  ? 'No invoices verified ready on this device.'
+                  : 'Invoice readiness could not be verified.',
             ),
-            _section(
-              'Open jobs to review',
-              Icons.build_outlined,
-              BriskersColors.jobs,
-              data.jobs,
-              emptyLabel: 'No open jobs found on this device.',
+            _rows(
+              'Invoices needing verification',
+              Icons.fact_check_outlined,
+              WorkStatusColors.open,
+              data.invoiceReview.verify,
+              emptyLabel: data.invoiceReview.available
+                  ? 'No invoice issues found in saved records.'
+                  : 'Invoice verification records unavailable.',
             ),
-            if (data.verify.isNotEmpty)
-              _section(
-                'Needs verification',
-                Icons.warning_amber_rounded,
-                WorkStatusColors.open,
-                data.verify,
+            if (!widget.invoicesOnly) ...[
+              _rows(
+                'Open jobs to review',
+                Icons.build_outlined,
+                BriskersColors.jobs,
+                data.jobs,
+                emptyLabel: 'No open jobs found on this device.',
               ),
-            if (back == null)
+              if (data.verify.isNotEmpty)
+                _rows(
+                  'Needs verification',
+                  Icons.warning_amber_rounded,
+                  WorkStatusColors.open,
+                  data.verify,
+                ),
+            ],
+            if (back == null && !widget.invoicesOnly)
               SwitchListTile(
                 title: const Text('Friday device reminder'),
                 subtitle: const Text('Around 3 PM Gretna time'),
@@ -299,15 +437,7 @@ class _ShopCloseoutScreenState extends State<ShopCloseoutScreen> {
           ],
         ];
         const padding = EdgeInsets.fromLTRB(12, 7, 12, 12);
-        return back == null
-            ? ListView(padding: padding, children: sections)
-            : Padding(
-                padding: padding,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: sections,
-                ),
-              );
+        return ListView(padding: padding, children: sections);
       },
     );
     if (back != null) {
@@ -316,7 +446,7 @@ class _ShopCloseoutScreenState extends State<ShopCloseoutScreen> {
         child: Column(
           children: [
             SizedBox(height: header.preferredSize.height, child: header),
-            body,
+            Expanded(child: body),
           ],
         ),
       );
@@ -332,18 +462,18 @@ class _ShopCloseoutScreenState extends State<ShopCloseoutScreen> {
 
 class _CloseoutRow extends StatelessWidget {
   const _CloseoutRow({
+    super.key,
     required this.item,
     required this.accent,
-    required this.onOpen,
+    required this.onTap,
   });
 
   final CloseoutItem item;
   final Color accent;
-  final ValueChanged<CloseoutLink> onOpen;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
-    final link = item.link;
     final status = item.status;
     final statusColor = status?.code == 'paid'
         ? WorkStatusColors.done
@@ -358,9 +488,9 @@ class _CloseoutRow extends StatelessWidget {
         borderRadius: BorderRadius.circular(10),
         clipBehavior: Clip.antiAlias,
         child: Semantics(
-          link: link == null ? null : true,
+          button: onTap == null ? null : true,
           child: InkWell(
-            onTap: link == null ? null : () => onOpen(link),
+            onTap: onTap,
             child: Ink(
               decoration: BoxDecoration(
                 border: Border(left: BorderSide(color: accent, width: 5)),
@@ -383,6 +513,23 @@ class _CloseoutRow extends StatelessWidget {
                                 fontWeight: FontWeight.w700,
                               ),
                             ),
+                            if (item.invoiceInfo case final info?) ...[
+                              const SizedBox(height: 2),
+                              Text(
+                                info.customer,
+                                style: const TextStyle(
+                                  color: taskNavy,
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              Text(
+                                info.work,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontSize: 13),
+                              ),
+                            ],
                             if (item.detail.isNotEmpty)
                               Padding(
                                 padding: const EdgeInsets.only(top: 3),
@@ -408,7 +555,7 @@ class _CloseoutRow extends StatelessWidget {
                           ),
                         ),
                       ],
-                      if (link != null) ...[
+                      if (onTap != null) ...[
                         const SizedBox(width: 5),
                         const Icon(
                           Icons.chevron_right,

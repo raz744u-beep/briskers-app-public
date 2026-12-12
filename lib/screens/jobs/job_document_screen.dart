@@ -2645,13 +2645,13 @@ class _JobDocumentScreenState extends State<JobDocumentScreen>
     }
   }
 
-  Widget _estimateMenuHeading(
+  Widget _documentMenuHeading(
     BuildContext context,
     String title,
-    IconData icon,
-  ) {
+    IconData icon, {
+    Color accent = BriskersColors.estimateAction,
+  }) {
     final colors = Theme.of(context).colorScheme;
-    const accent = BriskersColors.estimateAction;
     final ink = colors.brightness == Brightness.dark ? colors.onSurface : accent;
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
@@ -2669,14 +2669,13 @@ class _JobDocumentScreenState extends State<JobDocumentScreen>
     );
   }
 
-  Widget _estimateMenuTile(
+  Widget _documentMenuTile(
     BuildContext context, {
     required IconData icon,
     required Color color,
     required String title,
     required VoidCallback? onTap,
     String? subtitle,
-    bool chevron = false,
     bool destructive = false,
   }) {
     final theme = Theme.of(context);
@@ -2688,26 +2687,26 @@ class _JobDocumentScreenState extends State<JobDocumentScreen>
             : color;
     return ListTile(
       enabled: onTap != null,
-      shape: _estimate
-          ? RoundedRectangleBorder(borderRadius: BorderRadius.circular(10))
-          : null,
-      tileColor: _estimate && destructive
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+      tileColor: destructive
           ? Color.alphaBlend(color.withValues(alpha: .09), colors.surface)
           : null,
-      leading: _estimate
-          ? CircleAvatar(
-              radius: 16,
-              backgroundColor: color.withValues(alpha: onTap == null ? .06 : .13),
-              foregroundColor: ink,
-              child: Icon(icon, size: 19),
-            )
-          : Icon(icon),
-      title: Text(title, style: _estimate
-          ? TextStyle(fontWeight: FontWeight.w700, color: destructive ? ink : null)
-          : null),
+      leading: CircleAvatar(
+        radius: 16,
+        backgroundColor: color.withValues(alpha: onTap == null ? .06 : .13),
+        foregroundColor: ink,
+        child: Icon(icon, size: 19),
+      ),
+      title: Text(
+        title,
+        style: TextStyle(
+          fontWeight: FontWeight.w700,
+          color: destructive ? ink : null,
+        ),
+      ),
       subtitle: subtitle == null ? null : Text(subtitle),
-      trailing: _estimate || chevron
-          ? Icon(Icons.chevron_right, color: _estimate && destructive ? ink : null)
+      trailing: onTap != null
+          ? Icon(Icons.chevron_right, color: destructive ? ink : null)
           : null,
       onTap: onTap,
     );
@@ -2721,6 +2720,9 @@ class _JobDocumentScreenState extends State<JobDocumentScreen>
     if (_readOnly || _busy) return;
     final anchorId = line['id']?.toString() ?? '';
     final canInsert = anchorId.trim().isNotEmpty;
+    final accent = _estimate
+        ? BriskersColors.estimateAction
+        : _documentActionColor;
     final action = await showModalBottomSheet<String>(
       context: context,
       showDragHandle: true,
@@ -2729,61 +2731,64 @@ class _JobDocumentScreenState extends State<JobDocumentScreen>
       builder: (sheetContext) => SafeArea(
         child: ListView(
           shrinkWrap: true,
-          padding: _estimate ? const EdgeInsets.fromLTRB(12, 0, 12, 12) : null,
+          padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
           children: [
-            if (_estimate)
-              _estimateMenuHeading(sheetContext, 'Item actions', Icons.tune),
-            _estimateMenuTile(
+            _documentMenuHeading(
+              sheetContext, 'Item actions', Icons.tune, accent: accent,
+            ),
+            _documentMenuTile(
               sheetContext,
               icon: Icons.edit_outlined,
-              color: BriskersColors.estimateAction,
+              color: accent,
               title: 'Edit item',
               onTap: () => Navigator.pop(sheetContext, 'edit'),
             ),
-            _estimateMenuTile(
+            _documentMenuTile(
               sheetContext,
               icon: Icons.copy_outlined,
-              color: BriskersColors.appointments,
+              color: _estimate ? BriskersColors.appointments : accent,
               title: 'Copy item',
               onTap: () => Navigator.pop(sheetContext, 'copy'),
             ),
             if (_estimate && widget.isOwner &&
                 !RepairGroup.isGeneralCharge(line) &&
                 (line['id']?.toString().trim().isNotEmpty ?? false))
-              _estimateMenuTile(
+              _documentMenuTile(
                 sheetContext,
                 icon: Icons.drive_file_move_outline,
                 color: BriskersColors.jobs,
                 title: 'Move to repair group',
                 onTap: () => Navigator.pop(sheetContext, 'repair_group'),
               ),
-            _estimateMenuTile(
+            if (!_estimate) const Divider(height: 8),
+            _documentMenuTile(
               sheetContext,
               icon: Icons.arrow_upward,
-              color: BriskersColors.jobs,
+              color: _estimate ? BriskersColors.jobs : accent,
               title: 'Move up',
               onTap: canMoveUp
                   ? () => Navigator.pop(sheetContext, 'up')
                   : null,
             ),
-            _estimateMenuTile(
+            _documentMenuTile(
               sheetContext,
               icon: Icons.arrow_downward,
-              color: BriskersColors.jobs,
+              color: _estimate ? BriskersColors.jobs : accent,
               title: 'Move down',
               onTap: canMoveDown
                   ? () => Navigator.pop(sheetContext, 'down')
                   : null,
             ),
             if (canInsert) ...[
-              _estimateMenuTile(
+              if (!_estimate) const Divider(height: 8),
+              _documentMenuTile(
                 sheetContext,
                 icon: Icons.add_circle_outline,
                 color: BriskersColors.invoices,
                 title: 'Add before',
                 onTap: () => Navigator.pop(sheetContext, 'before'),
               ),
-              _estimateMenuTile(
+              _documentMenuTile(
                 sheetContext,
                 icon: Icons.add_circle_outline,
                 color: BriskersColors.invoices,
@@ -2791,11 +2796,11 @@ class _JobDocumentScreenState extends State<JobDocumentScreen>
                 onTap: () => Navigator.pop(sheetContext, 'after'),
               ),
             ],
-            Divider(height: _estimate ? 12 : 1),
-            _estimateMenuTile(
+            const Divider(height: 12),
+            _documentMenuTile(
               sheetContext,
               icon: Icons.delete_outline,
-              color: const Color(0xFFB91C1C),
+              color: BriskersColors.destructive,
               title: 'Delete item',
               destructive: true,
               onTap: () => Navigator.pop(sheetContext, 'delete'),
@@ -5134,103 +5139,84 @@ class _JobDocumentScreenState extends State<JobDocumentScreen>
     final label = _estimate ? 'Estimate' : 'Invoice';
     final title = number.isEmpty ? 'Send $label' : 'Send $label #$number';
 
+    final accent = _estimate
+        ? BriskersColors.estimateAction
+        : _documentActionColor;
     final action = await showModalBottomSheet<String>(
       context: context,
       showDragHandle: true,
       isScrollControlled: true,
-      constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.8),
+      useSafeArea: true,
+      constraints: BoxConstraints(
+        maxHeight: MediaQuery.sizeOf(context).height * 0.8,
+      ),
       builder: (sheetContext) => SafeArea(
-        child: Padding(
+        child: ListView(
+          shrinkWrap: true,
           padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-          child: SingleChildScrollView(child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (_estimate)
-                _estimateMenuHeading(sheetContext, title, Icons.send_outlined)
-              else
-                Align(
-                alignment: Alignment.centerLeft,
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(8, 0, 8, 6),
-                  child: Text(
-                    title,
-                    style: const TextStyle(
-                      fontSize: 19,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ),
-              ),
-              if (!_estimate && _canManageInvoiceExpenses)
-                ListTile(
-                  leading: const Icon(Icons.draw_outlined,color:BriskersColors.invoices),
-                  title: const Text('Customer signature'),
-                  subtitle: const Text('Review and sign on this device, including offline'),
-                  onTap: () => Navigator.pop(sheetContext,'signature'),
-                ),
-              if (!_estimate &&
-                  _warrantyDetail['extended_warranty'] == true)
-                ListTile(
-                  leading: const Icon(
-                    Icons.shield_outlined,
-                    color: BriskersColors.invoices,
-                  ),
-                  title: const Text(
-                    'Submit to warranty company',
-                    style: TextStyle(fontWeight: FontWeight.w800),
-                  ),
-                  subtitle: Text(
-                    _submissionReadiness['ready'] == true
-                        ? 'All required information is complete'
-                        : 'Checks VIN, mileage, authorization and signature',
-                  ),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () =>
-                      Navigator.pop(sheetContext, 'warranty_submit'),
-                ),
-              if (!_estimate &&
-                  _warrantyDetail['extended_warranty'] == true)
-                const Divider(height: 1),
-              _estimateMenuTile(
+          children: [
+            _documentMenuHeading(
+              sheetContext, title, Icons.send_outlined, accent: accent,
+            ),
+            if (!_estimate && _canManageInvoiceExpenses)
+              _documentMenuTile(
                 sheetContext,
-                icon: Icons.email_outlined,
-                color: BriskersColors.appointments,
-                title: 'Email',
-                subtitle: 'Send the PDF through an email app',
-                chevron: true,
-                onTap: () => Navigator.pop(sheetContext, 'email'),
+                icon: Icons.draw_outlined,
+                color: accent,
+                title: 'Customer signature',
+                subtitle: 'Review and sign on this device, including offline',
+                onTap: () => Navigator.pop(sheetContext, 'signature'),
               ),
-              const Divider(height: 1),
-              _estimateMenuTile(
+            if (!_estimate && _warrantyDetail['extended_warranty'] == true)
+              _documentMenuTile(
                 sheetContext,
-                icon: Icons.print_outlined,
-                color: BriskersColors.estimateAction,
-                title: 'Print PDF',
-                subtitle: 'Android print service • US Letter',
-                chevron: true,
-                onTap: () => Navigator.pop(sheetContext, 'print'),
+                icon: Icons.shield_outlined,
+                color: accent,
+                title: 'Submit to warranty company',
+                subtitle: _submissionReadiness['ready'] == true
+                    ? 'All required information is complete'
+                    : 'Checks VIN, mileage, authorization and signature',
+                onTap: () => Navigator.pop(sheetContext, 'warranty_submit'),
               ),
-              const Divider(height: 1),
-              _estimateMenuTile(
-                sheetContext,
-                icon: Icons.picture_as_pdf_outlined,
-                color: const Color(0xFFA75408),
-                title: 'Open in printer / PDF app',
-                subtitle: 'Choose an installed app that opens PDFs',
-                chevron: true,
-                onTap: () => Navigator.pop(sheetContext, 'open_app'),
-              ),
-              const Divider(height: 1),
-              _estimateMenuTile(
-                sheetContext,
-                icon: Icons.share_outlined,
-                color: BriskersColors.jobs,
-                title: 'Share PDF',
-                chevron: true,
-                onTap: () => Navigator.pop(sheetContext, 'share'),
-              ),
-            ],
-          )),
+            if (!_estimate &&
+                (_canManageInvoiceExpenses ||
+                    _warrantyDetail['extended_warranty'] == true))
+              const Divider(height: 12),
+            _documentMenuTile(
+              sheetContext,
+              icon: Icons.email_outlined,
+              color: _estimate ? BriskersColors.appointments : accent,
+              title: 'Email',
+              subtitle: 'Send the PDF through an email app',
+              onTap: () => Navigator.pop(sheetContext, 'email'),
+            ),
+            const Divider(height: 1),
+            _documentMenuTile(
+              sheetContext,
+              icon: Icons.print_outlined,
+              color: accent,
+              title: 'Print PDF',
+              subtitle: 'Android print service • US Letter',
+              onTap: () => Navigator.pop(sheetContext, 'print'),
+            ),
+            const Divider(height: 1),
+            _documentMenuTile(
+              sheetContext,
+              icon: Icons.picture_as_pdf_outlined,
+              color: _estimate ? const Color(0xFFA75408) : accent,
+              title: 'Open in printer / PDF app',
+              subtitle: 'Choose an installed app that opens PDFs',
+              onTap: () => Navigator.pop(sheetContext, 'open_app'),
+            ),
+            const Divider(height: 1),
+            _documentMenuTile(
+              sheetContext,
+              icon: Icons.share_outlined,
+              color: _estimate ? BriskersColors.jobs : accent,
+              title: 'Share PDF',
+              onTap: () => Navigator.pop(sheetContext, 'share'),
+            ),
+          ],
         ),
       ),
     );
@@ -5976,6 +5962,10 @@ class _JobDocumentScreenState extends State<JobDocumentScreen>
   Widget _customerHeader() {
     final customer = _detail?['customer_name']?.toString().trim() ?? '';
     final vehicle = _detail?['vehicle']?.toString().trim() ?? '';
+    final vin = _detail?['vehicle_vin']?.toString().trim() ?? '';
+    final vehicleColor = _detail?['vehicle_color']?.toString().trim() ?? '';
+    final plate = _detail?['vehicle_license_plate']?.toString().trim() ?? '';
+    final plateState = _detail?['vehicle_license_state']?.toString().trim() ?? '';
     final mileage = _visibleInvoiceMileage;
     final mileageName = _usesInvoiceMileageOut ? 'Miles Out' : 'Miles';
     final documentDateRaw =
@@ -6047,9 +6037,17 @@ class _JobDocumentScreenState extends State<JobDocumentScreen>
             );
     }
 
-    // Always show invoice mileage independently of the vehicle name.
-    // New schema uses departure mileage; older invoices use the legacy field.
-    final vehicleMileage = vehicle;
+    const vehicleDetailStyle = TextStyle(
+      fontSize: 12.5,
+      color: Color(0xFF405064),
+      fontWeight: FontWeight.w600,
+    );
+
+    Widget vehicleDetail(String value) => Padding(
+      padding: const EdgeInsets.only(left: 30, top: 3),
+      child: Text(value, style: vehicleDetailStyle),
+    );
+
     Widget mileageLine() => Padding(
       padding: const EdgeInsets.only(left: 30, top: 3),
       child: InkWell(
@@ -6062,10 +6060,7 @@ class _JobDocumentScreenState extends State<JobDocumentScreen>
             Expanded(
               child: Text(
                 '$mileageName: ${mileage.isEmpty ? 'Not entered' : '${_quantity(mileage)} mi'}',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 12.5,
-                    color: Color(0xFF405064), fontWeight: FontWeight.w600),
+                style: vehicleDetailStyle,
               ),
             ),
             if (_canReopenForMileageOut)
@@ -6080,6 +6075,22 @@ class _JobDocumentScreenState extends State<JobDocumentScreen>
           ],
         ),
       ),
+    );
+
+    final vehicleInfo = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        infoLine(
+          Icons.directions_car_outlined,
+          vehicle.isEmpty ? 'No vehicle' : vehicle,
+        ),
+        if (!_estimate && vin.isNotEmpty) vehicleDetail('VIN: $vin'),
+        if (!_estimate && vehicleColor.isNotEmpty)
+          vehicleDetail('Color: $vehicleColor'),
+        if (!_estimate && plate.isNotEmpty)
+          vehicleDetail('Plate: ${plateState.isEmpty ? plate : '$plateState $plate'}'),
+        if (!_estimate) mileageLine(),
+      ],
     );
 
     final customerInfo = Column(
@@ -6097,12 +6108,7 @@ class _JobDocumentScreenState extends State<JobDocumentScreen>
           problemFlag: _detail?['customer_problem_flag'] == true,
         ),
         const SizedBox(height: 8),
-        infoLine(
-          Icons.directions_car_outlined,
-          vehicleMileage.isEmpty ? 'No vehicle' : vehicleMileage,
-          maxLines: 2,
-        ),
-        if (!_estimate) mileageLine(),
+        vehicleInfo,
       ],
     );
 
@@ -6151,18 +6157,6 @@ class _JobDocumentScreenState extends State<JobDocumentScreen>
               ],
             );
 
-            final compactVehicle = Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                infoLine(
-                  Icons.directions_car_outlined,
-                  vehicleMileage.isEmpty ? 'No vehicle' : vehicleMileage,
-                  maxLines: 2,
-                ),
-                if (!_estimate) mileageLine(),
-              ],
-            );
-
             return Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -6171,7 +6165,7 @@ class _JobDocumentScreenState extends State<JobDocumentScreen>
                   children: [
                     Expanded(child: compactCustomer),
                     const SizedBox(width: 14),
-                    Expanded(child: compactVehicle),
+                    Expanded(child: vehicleInfo),
                   ],
                 ),
                 const SizedBox(height: 8),

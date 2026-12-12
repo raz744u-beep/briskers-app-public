@@ -31,6 +31,7 @@ class WeeklyLaborReview extends StatefulWidget {
     required this.week,
     this.embedded = false,
     this.profileLayout = false,
+    this.closeoutReview = false,
     this.paymentHistory = const [],
     this.savedRateCents,
     this.onOpenJob,
@@ -60,6 +61,7 @@ class WeeklyLaborReview extends StatefulWidget {
   final DateTime week;
   final bool embedded;
   final bool profileLayout;
+  final bool closeoutReview;
   final List<Map<String,dynamic>> paymentHistory;
   final int? savedRateCents;
   final ValueChanged<String>? onOpenJob;
@@ -231,6 +233,7 @@ class _WeeklyLaborReviewState extends State<WeeklyLaborReview> {
     _resetPreparation();
     _selected.clear();
     _excluded.clear();
+    if (widget.closeoutReview) return;
     for (final task in _eligible) {
       final remaining = _available(task);
       if (remaining > 0 &&
@@ -890,6 +893,7 @@ class _WeeklyLaborReviewState extends State<WeeklyLaborReview> {
   }
 
   Widget _weekSelector() {
+    if (widget.closeoutReview) return _compactWeekSelector();
     final start = _start(_week);
     final end = _end(_week).subtract(const Duration(days: 1));
     return Row(children: [
@@ -930,6 +934,13 @@ class _WeeklyLaborReviewState extends State<WeeklyLaborReview> {
   Widget _compactWeekSelector() {
     final start = _start(_week);
     final end = _end(_week).subtract(const Duration(days: 1));
+    if (widget.closeoutReview) {
+      return ListTile(
+        dense: true,
+        title: const Text('Friday Closeout payroll'),
+        subtitle: Text('${_date.format(start)} – ${DateFormat.yMMMd().format(end)}'),
+      );
+    }
     return Padding(
       padding: const EdgeInsets.fromLTRB(6, 2, 6, 2),
       child: SizedBox(
@@ -1341,7 +1352,7 @@ class _WeeklyLaborReviewState extends State<WeeklyLaborReview> {
     final id = _id(task), expanded = _expandedTasks.contains(_id(task));
     final hours = _selected[id] ?? _available(task);
     final amount = NumberFormat.simpleCurrency(locale:'en_US').format(_amount(task,hours)/100);
-    final description = '${task['description'] ?? 'Labor'}';
+    final description = (task['closeout_label'] ?? task['description'] ?? 'Labor').toString();
     return Card(
       key: ValueKey('payable-$id'),
       margin: const EdgeInsets.fromLTRB(0, 4, 0, 6),
@@ -1643,20 +1654,21 @@ class _WeeklyLaborReviewState extends State<WeeklyLaborReview> {
           runSpacing: 8,
           alignment: WrapAlignment.spaceBetween,
           children: [
-            OutlinedButton(
-              onPressed: _saving || widget.saveDraft == null ||
-                      payAdjustment == null || !_deductionIsApplied
-                  ? null
-                  : () async {
-                      final saved = await _savePreparationDraft();
-                      if (mounted && saved) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(content: Text('Payroll draft saved locally.')),
-                        );
-                      }
-                    },
-              child: const Text('Save (Draft)'),
-            ),
+            if (!widget.closeoutReview)
+              OutlinedButton(
+                onPressed: _saving || widget.saveDraft == null ||
+                        payAdjustment == null || !_deductionIsApplied
+                    ? null
+                    : () async {
+                        final saved = await _savePreparationDraft();
+                        if (mounted && saved) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(content: Text('Payroll draft saved locally.')),
+                          );
+                        }
+                      },
+                child: const Text('Save (Draft)'),
+              ),
             FilledButton.icon(
               key: const Key('verify-weekly-payment'),
               style: FilledButton.styleFrom(backgroundColor: const Color(0xFF0A8F53)),

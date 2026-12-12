@@ -1,11 +1,18 @@
+import 'dart:async';
 import 'dart:convert';
 
+import 'package:briskers_app/core/connection_mode.dart';
+import 'package:briskers_app/core/friday_closeout_schedule.dart';
+import 'package:briskers_app/core/owner_report_models.dart';
 import 'package:briskers_app/local/briskers_local_database.dart';
+import 'package:briskers_app/local/local_database_provider.dart';
+import 'package:briskers_app/screens/home_screen.dart';
 import 'package:briskers_app/screens/jobs/job_detail_screen.dart';
 import 'package:briskers_app/screens/jobs/job_document_screen.dart';
 import 'package:briskers_app/screens/payroll/owner_payroll_screen.dart';
 import 'package:briskers_app/screens/reports/shop_closeout_screen.dart';
 import 'package:briskers_app/services/employee_nickname_store.dart';
+import 'package:briskers_app/services/friday_closeout_preferences.dart';
 import 'package:briskers_app/services/local_owner_reports.dart';
 import 'package:briskers_app/services/local_payroll_repository.dart';
 import 'package:briskers_app/services/local_shop_closeout.dart';
@@ -47,10 +54,17 @@ void main() {
         result.labor.single.detail,
         contains('2.00 unpaid hrs · Prior-week carryover'),
       );
-      expect(result.invoices.map((row) => row.link?.id), ['paid']);
+      expect(result.invoiceReview.ready.map((row) => row.link?.id), ['paid']);
+      expect(result.invoiceReview.ready.single.invoiceInfo?.work,
+          'Other work on the same invoice · Replace oil filter housing gasket');
+      final group = result.laborGroups.single;
+      expect(group.employeeId, 'mechanic');
+      expect(group.name, 'Mac');
+      expect(group.remainingMinutes, 120);
+      expect(group.tasks, {'allocation': 'Replace oil filter housing gasket'});
       expect(result.jobs.map((row) => row.link?.id), ['job']);
       expect(
-        result.verify
+        result.invoiceReview.verify
             .singleWhere((row) => row.title.startsWith('Invoice #101'))
             .link,
         (
@@ -81,7 +95,10 @@ void main() {
     await _seedCloseout(db);
     final reports = LocalOwnerReports(database: db);
     await reports.saveOwnerLaborProfile(
-      'shop', 'owner', 4000, assertOwnerGrant: () {},
+      'shop',
+      'owner',
+      4000,
+      assertOwnerGrant: () {},
     );
     await db.customStatement(
       "INSERT INTO regular_payroll_employees VALUES ('shop','owner','Owner',0,0)",
@@ -101,10 +118,13 @@ void main() {
         [rate],
       );
       final before = await reports.revision();
-      final result = await LocalShopCloseout(reports).load(
-        'shop', isOwner: true, now: DateTime.utc(2026, 11, 27, 21),
+      final result = await LocalShopCloseout(
+        reports,
+      ).load('shop', isOwner: true, now: DateTime.utc(2026, 11, 27, 21));
+      expect(
+        result.verify.where((item) => item.link?.id == 'check-task'),
+        isEmpty,
       );
-      expect(result.verify.where((item) => item.link?.id == 'check-task'), isEmpty);
       expect(result.labor.map((item) => item.link?.id), ['task']);
       expect(result.jobs.map((item) => item.link?.id), ['job']);
       expect(await reports.revision(), before);
@@ -128,23 +148,22 @@ void main() {
   });
 
   testWidgets(
-    'closeout rows open the exact task, invoice payments, and job at phone width',
+    'closeout opens employee payroll and exact verification and job records at phone width',
     (tester) async {
       await tester.binding.setSurfaceSize(const Size(360, 800));
       addTearDown(() => tester.binding.setSurfaceSize(null));
       final db = BriskersLocalDatabase(NativeDatabase.memory());
-      addTearDown(db.close);
-      await tester.runAsync(() => _seedCloseout(db));
+      try {
+        await tester.runAsync(() => _seedCloseout(db));
 
-      final observer = _CloseoutRouteObserver();
-      final reports = LocalOwnerReports(database: db);
-      var wentBack = false;
-      await tester.pumpWidget(
-        MaterialApp(
-          navigatorObservers: [observer],
-          home: Scaffold(
-            body: SingleChildScrollView(
-              child: ShopCloseoutScreen(
+        final observer = _CloseoutRouteObserver();
+        final reports = LocalOwnerReports(database: db);
+        var wentBack = false;
+        await tester.pumpWidget(
+          MaterialApp(
+            navigatorObservers: [observer],
+            home: Scaffold(
+              body: ShopCloseoutScreen(
                 businessId: 'shop',
                 isOwner: true,
                 reports: reports,
@@ -152,52 +171,250 @@ void main() {
               ),
             ),
           ),
-        ),
-      );
-      final verification = find.text('Needs verification');
-      for (var i = 0; i < 100 && verification.evaluate().isEmpty; i++) {
-        await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 10)),
         );
-        await tester.pump(const Duration(milliseconds: 10));
+        final ready = find.text('Invoices ready to close');
+        for (var i = 0; i < 100 && ready.evaluate().isEmpty; i++) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 10)),
+          );
+          await tester.pump(const Duration(milliseconds: 10));
+        }
+        expect(ready, findsOneWidget);
+        expect(find.text('Invoices needing verification'), findsOneWidget);
+        expect(find.text('1 task · 2.00 unpaid hrs'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+
+        Future<Widget> open(String label) async {
+          final row = find.text(label);
+          if (row.evaluate().isEmpty) {
+            await tester.scrollUntilVisible(row, 160);
+          }
+          await tester.ensureVisible(row);
+          await tester.pump();
+          await tester.tap(row);
+          final route = observer.lastPushed!;
+          final page = route.builder(
+            tester.element(find.byType(ShopCloseoutScreen)),
+          );
+          // Check the target boundary before opening another feature's real screen.
+          observer.navigator!.removeRoute(route);
+          await tester.pump();
+          for (
+            var i = 0;
+            i < 100 &&
+                find.byType(LinearProgressIndicator).evaluate().isNotEmpty;
+            i++
+          ) {
+            await tester.runAsync(
+              () => Future<void>.delayed(const Duration(milliseconds: 5)),
+            );
+            await tester.pump(const Duration(milliseconds: 12));
+          }
+          expect(find.byType(LinearProgressIndicator), findsNothing);
+          return page;
+        }
+
+        final payroll = await open('Mac') as OwnerPayrollScreen;
+        expect(payroll.employeeId, 'mechanic');
+        expect(payroll.initialTab, 1);
+        expect(payroll.closeoutLabor, {
+          'allocation': 'Replace oil filter housing gasket',
+        });
+        expect(payroll.database, same(db));
+
+        final readyInvoice =
+            await open('Invoice #100 · J-1') as JobDocumentScreen;
+        expect(readyInvoice.documentId, 'paid');
+        expect(readyInvoice.initialTab, 'payment');
+        final task =
+            await open('Mac · J-1 · Replace drive belt') as OwnerPayrollScreen;
+        expect(task.initialTaskId, 'check-task');
+        expect(task.jobId, 'job');
+        expect(task.database, same(db));
+        final invoice = await open('Invoice #101 · J-1') as JobDocumentScreen;
+        expect(invoice.documentId, 'unverified');
+        expect(invoice.initialTab, 'payment');
+        final job = await open('J-1 · Repair') as JobDetailScreen;
+        expect(job.jobId, 'job');
+
+        final back = find.text('Back to Dashboard');
+        await tester.scrollUntilVisible(back, -180);
+        await tester.ensureVisible(back);
+        await tester.tap(back);
+        expect(wentBack, isTrue);
+        expect(tester.takeException(), isNull);
+      } finally {
+        await _disposeWidgetDatabase(tester, db);
       }
-      expect(verification, findsOneWidget);
-      expect(find.text('Completion date missing.'), findsOneWidget);
-      expect(find.text('In progress'), findsOneWidget);
-      expect(tester.takeException(), isNull);
-
-      Future<Widget> open(String label) async {
-        final row = find.text(label);
-        await tester.ensureVisible(row);
-        await tester.tap(row);
-        final route = observer.lastPushed!;
-        final page = route.builder(
-          tester.element(find.byType(ShopCloseoutScreen)),
-        );
-        // Check the target boundary before opening another feature's real screen.
-        observer.navigator!.removeRoute(route);
-        await tester.pump();
-        return page;
-      }
-
-      final task =
-          await open('Mac · J-1 · Replace drive belt') as OwnerPayrollScreen;
-      expect(task.initialTaskId, 'check-task');
-      expect(task.jobId, 'job');
-      expect(task.database, same(db));
-      final invoice = await open('Invoice #101 · J-1') as JobDocumentScreen;
-      expect(invoice.documentId, 'unverified');
-      expect(invoice.initialTab, 'payment');
-      final job = await open('J-1 · Repair') as JobDetailScreen;
-      expect(job.jobId, 'job');
-
-      final back = find.text('Back to Dashboard');
-      await tester.ensureVisible(back);
-      await tester.tap(back);
-      expect(wentBack, isTrue);
-      expect(tester.takeException(), isNull);
-      await tester.pumpWidget(const SizedBox.shrink());
     },
+  );
+
+  test(
+    'a fully covered invoice with an ambiguous ledger match opens payment review',
+    () async {
+      final db = BriskersLocalDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      final reports = LocalShopCloseout(LocalOwnerReports(database: db));
+      final review = await reports.reviewInvoices(
+        OwnerReportData(
+          business: 'shop',
+          invoices: [
+            {
+              'id': 'reviewed',
+              'kind': 'invoice',
+              'business_id': 'shop',
+              'document_number': '803',
+              'display_status_code': 'pending_close',
+            },
+          ],
+          transactions: [
+            {
+              'id': 'receipt',
+              'document_id': 'reviewed',
+              'business_id': 'shop',
+              'direction': 'income',
+              '_report_payment_review': true,
+            },
+          ],
+          jobs: [],
+          expenses: [],
+          labor: [],
+        ),
+        isOwner: true,
+      );
+      expect(review.ready, isEmpty);
+      expect(
+        review.verify.single.link?.destination,
+        CloseoutDestination.paymentReview,
+      );
+      expect(review.verify.single.link?.id, 'reviewed');
+    },
+  );
+
+  testWidgets(
+    'Friday replaces Home and the regular invoice shortcut uses the same records',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(360, 800);
+      addTearDown(tester.view.reset);
+      final db = BriskersLocalDatabase(NativeDatabase.memory());
+      debugUseLocalDatabase(db);
+      try {
+        await tester.runAsync(() => _seedCloseout(db));
+        await BriskersConnectionModeController.instance.setMode(
+          BriskersConnectionMode.offline,
+        );
+        await const FridayCloseoutPreferences(
+          'shop',
+        ).save(const FridayCloseoutSchedule(enabled: true));
+        var now = DateTime.utc(2026, 11, 28, 5, 59);
+        final reports = LocalOwnerReports(database: db);
+        final routeObserver = _CloseoutRouteObserver();
+        await tester.pumpWidget(
+          MaterialApp(
+            navigatorObservers: [routeObserver],
+            home: Scaffold(
+              body: HomeScreen(
+                businessId: 'shop',
+                roleCode: 'owner',
+                jobsCount: 0,
+                dashboardReports: reports,
+                closeoutNow: () => now,
+                onCustomersTap: () {},
+                onAppointmentsTap: () {},
+                onJobsTap: () {},
+                onInvoicesTap: () {},
+                onMoreTap: () {},
+              ),
+              bottomNavigationBar: const SizedBox(
+                height: 60,
+                child: Text('Main dock'),
+              ),
+            ),
+          ),
+        );
+
+        Future<void> waitFor(Finder finder) async {
+          for (var i = 0; i < 100 && finder.evaluate().isEmpty; i++) {
+            await tester.pump(const Duration(milliseconds: 12));
+            await tester.runAsync(
+              () => Future<void>.delayed(const Duration(milliseconds: 5)),
+            );
+          }
+          expect(finder, findsOneWidget);
+        }
+
+        await waitFor(find.text('Friday Closeout'));
+        expect(find.text('Owner Dashboard'), findsNothing);
+        expect(find.text('Needs Attention'), findsNothing);
+        expect(find.text('Main dock'), findsOneWidget);
+        await tester.tap(find.text('Back to Dashboard'));
+        await waitFor(find.text('Owner Dashboard'));
+        expect(find.text('Needs Attention'), findsOneWidget);
+        expect(find.text('Friday Closeout'), findsOneWidget);
+
+        final shortcut = find.text('Invoice Closeout');
+        final tile = find
+            .ancestor(of: shortcut, matching: find.byType(InkWell))
+            .first;
+        await waitFor(find.descendant(of: tile, matching: find.text('2')));
+        await tester.ensureVisible(shortcut);
+        await tester.tap(shortcut);
+        final route = routeObserver.lastPushed!;
+        final page =
+            route.builder(tester.element(find.byType(HomeScreen)))
+                as ShopCloseoutScreen;
+        expect(page.invoicesOnly, isTrue);
+        await waitFor(find.text('Invoice #100 · J-1'));
+        expect(find.text('Invoice #101 · J-1'), findsOneWidget);
+        expect(find.text('Completed labor awaiting payroll'), findsNothing);
+        Navigator.of(tester.element(find.text('Invoice #100 · J-1'))).pop();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+        final homeScroll = find
+            .descendant(
+              of: find.byType(HomeScreen),
+              matching: find.byType(Scrollable),
+            )
+            .first;
+        await waitFor(homeScroll);
+        tester.state<ScrollableState>(homeScroll).position.jumpTo(0);
+        await waitFor(find.text('Owner Dashboard'));
+
+        await tester.ensureVisible(find.text('Friday Closeout'));
+        await tester.tap(find.text('Friday Closeout'));
+        await waitFor(find.text('Invoices ready to close'));
+        expect(find.text('Owner Dashboard'), findsNothing);
+        now = now.add(const Duration(minutes: 2));
+        await tester.pump(const Duration(minutes: 2));
+        expect(find.text('Owner Dashboard'), findsOneWidget);
+        expect(find.text('Friday Closeout'), findsNothing);
+        expect(tester.takeException(), isNull);
+      } finally {
+        await _disposeWidgetDatabase(tester, db);
+        debugUseLocalDatabase(null);
+      }
+    },
+  );
+}
+
+Future<void> _disposeWidgetDatabase(
+  WidgetTester tester,
+  BriskersLocalDatabase db,
+) async {
+  await tester.pumpWidget(const SizedBox.shrink());
+  var closed = false;
+  unawaited(db.close().then((_) => closed = true));
+  for (var i = 0; i < 100 && !closed; i++) {
+    await tester.pump(const Duration(milliseconds: 12));
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 5)),
+    );
+  }
+  expect(
+    closed,
+    isTrue,
+    reason: 'Drain local reads before ending the widget test.',
   );
 }
 

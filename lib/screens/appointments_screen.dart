@@ -1,4 +1,3 @@
-import '../widgets/briskers_curved_tabs.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -8,6 +7,7 @@ import 'package:drift/drift.dart' show Variable;
 import '../local/local_database_provider.dart';
 
 import '../core/briskers_colors.dart';
+import '../core/module_modal_theme.dart';
 import '../core/briskers_i18n.dart';
 import '../core/connection_mode.dart';
 import '../core/supabase_config.dart';
@@ -21,6 +21,8 @@ import '../services/job_sync_service.dart';
 import '../services/job_summary_visibility.dart';
 import '../services/local_appointment_repository.dart';
 import '../services/website_appointment_inbox.dart';
+import '../widgets/briskers_curved_tabs.dart';
+import '../widgets/briskers_dialog.dart';
 import 'appointments/appointment_manage_screen.dart';
 import 'appointments/website_appointment_inbox_screen.dart';
 import 'jobs/job_detail_screen.dart';
@@ -903,29 +905,78 @@ class _AppointmentsScreenState extends State<AppointmentsScreen> {
         return;
       }
       if (jobs.isNotEmpty || estimates.isNotEmpty) {
+        final accent =
+            BriskersPageAccent.of(context) ?? BriskersColors.appointments;
         final selected = await showDialog<String>(
           context: context,
-          builder: (dialogContext) => SimpleDialog(
-            title: const Text('Continue this appointment'),
-            children: [
-              for (final estimate in estimates)
-                SimpleDialogOption(
-                  onPressed: () =>
-                      Navigator.pop(dialogContext, 'estimate:${estimate['id']}'),
-                  child: Text('Open estimate ${estimate['document_number'] ?? ''}'),
+          builder: (dialogContext) => BriskersDialog(
+            title: 'Continue appointment',
+            icon: Icons.event_available_outlined,
+            content: ListTileTheme(
+              data: ListTileThemeData(
+                minTileHeight: 52,
+                contentPadding: const EdgeInsets.symmetric(horizontal: 12),
+                tileColor: Color.alphaBlend(
+                  accent.withValues(alpha: .08),
+                  BriskersColors.surface,
                 ),
-              for (final job in jobs)
-                SimpleDialogOption(
-                  onPressed: () => Navigator.pop(dialogContext, job['id']),
-                  child: Text([
-                    job['job_number'],
-                    job['title'],
-                    job['status_name'] ?? job['status'],
-                  ].whereType<String>().where((value) => value.isNotEmpty).join(' · ')),
+                textColor: BriskersColors.text,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
                 ),
-              SimpleDialogOption(
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (final estimate in estimates)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: ListTile(
+                        leading: const Icon(
+                          Icons.description_outlined,
+                          color: BriskersColors.estimateAction,
+                        ),
+                        title: Text(
+                          'Open estimate ${estimate['document_number'] ?? ''}'
+                              .trimRight(),
+                        ),
+                        trailing: Icon(Icons.chevron_right, color: accent),
+                        onTap: () => Navigator.pop(
+                          dialogContext, 'estimate:${estimate['id']}',
+                        ),
+                      ),
+                    ),
+                  for (final job in jobs)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: ListTile(
+                        leading: const Icon(
+                          Icons.build_outlined, color: BriskersColors.jobs,
+                        ),
+                        title: Text([
+                          job['job_number'],
+                          job['title'],
+                          job['status_name'] ?? job['status'],
+                        ].whereType<String>().where((value) => value.isNotEmpty)
+                            .join(' · ')),
+                        trailing: Icon(Icons.chevron_right, color: accent),
+                        onTap: () => Navigator.pop(dialogContext, job['id']),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            actions: [
+              OutlinedButton(
+                style: BriskersDialog.cancelStyle,
+                onPressed: () => Navigator.pop(dialogContext),
+                child: const Text('Cancel'),
+              ),
+              OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(foregroundColor: accent),
                 onPressed: () => Navigator.pop(dialogContext, 'new'),
-                child: const Text('Create a new job'),
+                icon: const Icon(Icons.add),
+                label: const Text('Create a new job'),
               ),
             ],
           ),
@@ -1155,144 +1206,205 @@ class _AppointmentsScreenState extends State<AppointmentsScreen> {
       conflict: false,
     );
 
+    final sheetTheme = moduleModalTheme(
+      Theme.of(context),
+      BriskersColors.appointments,
+    );
     final action = await showModalBottomSheet<String>(
       context: context,
-      showDragHandle: true,
+      backgroundColor: sheetTheme.colorScheme.surface,
+      clipBehavior: Clip.antiAlias,
+      showDragHandle: false,
+      useSafeArea: true,
       isScrollControlled: true,
-      builder: (sheetContext) => SafeArea(
-        child: ListView(
-          shrinkWrap: true,
-          children: [
-            ListTile(
-              title: Text(
-                item['customer']?.toString() ?? 'Appointment',
-                style: const TextStyle(fontWeight: FontWeight.w800),
-              ),
-              subtitle: Text(
-                <String>[
-                  if (DateTime.tryParse(item['starts_at']?.toString() ?? '') case final start?)
-                    DateFormat.MMMd().add_jm().format(
-                      appointmentShopTime(start),
+      builder: (sheetContext) => Theme(
+        data: sheetTheme,
+        child: SafeArea(
+          child: ListView(
+            shrinkWrap: true,
+            padding: EdgeInsets.zero,
+            children: [
+              DecoratedBox(
+                decoration: const BoxDecoration(
+                  gradient: BriskersColors.blueHeader,
+                ),
+                child: ListTile(
+                  leading: const Icon(
+                    Icons.event_outlined,
+                    color: Colors.white,
+                  ),
+                  trailing: IconButton(
+                    tooltip: MaterialLocalizations.of(
+                      sheetContext,
+                    ).closeButtonTooltip,
+                    onPressed: () => Navigator.pop(sheetContext),
+                    icon: const Icon(Icons.close, color: Colors.white),
+                  ),
+                  title: Text(
+                    item['customer']?.toString() ?? 'Appointment',
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w800,
+                      fontSize: 19,
+                      color: Colors.white,
                     ),
-                  item['title']?.toString() ?? '',
-                  item['vehicle']?.toString() ?? '',
-                ].where((value) => value.isNotEmpty).join(' • '),
-              ),
-            ),
-            if (canEdit)
-              ListTile(
-                leading: const Icon(
-                  Icons.edit_outlined,
-                  color: BriskersColors.appointments,
+                  ),
                 ),
-                title: const Text('Edit appointment'),
-                onTap: () => Navigator.pop(sheetContext, 'edit'),
               ),
-            if (canCheckIn || canChooseJob)
               ListTile(
-                leading: const Icon(
-                  Icons.login_outlined,
-                  color: BriskersColors.appointments,
+                contentPadding: const EdgeInsets.symmetric(horizontal: 20),
+                title: Text(
+                  <String>[
+                    if (DateTime.tryParse(item['starts_at']?.toString() ?? '')
+                        case final start?)
+                      DateFormat.MMMd().add_jm().format(
+                        appointmentShopTime(start),
+                      ),
+                    item['title']?.toString() ?? '',
+                    item['vehicle']?.toString() ?? '',
+                  ].where((value) => value.isNotEmpty).join(' • '),
                 ),
-                title: Text(canChooseJob ? 'Continue check-in' : 'Check in'),
-                onTap: () => Navigator.pop(sheetContext, 'checkin'),
               ),
-            if (canOpenJob)
-              ListTile(
-                leading: const Icon(Icons.build_outlined,
-                    color: BriskersColors.appointments),
-                title: const Text('Open job'),
-                onTap: () => Navigator.pop(sheetContext, 'open_job'),
-              ),
-            if (_canMarkNoShow(item))
-              ListTile(
-                leading: const Icon(Icons.person_off_outlined,
-                    color: BriskersColors.appointments),
-                title: Text(tr('noShow')),
-                onTap: () => Navigator.pop(sheetContext, 'no_show'),
-              ),
-            if (queued && status == 'no_show')
-              const ListTile(
-                leading: Icon(Icons.cloud_upload_outlined),
-                title: Text('No show saved locally'),
-                subtitle: Text('Waiting to sync'),
-              )
-            else if (checkInPending)
-              ListTile(
-                leading: const Icon(Icons.check_circle_outline),
-                title: const Text('Checked in on this device'),
-                subtitle: canChooseJob
-                    ? const Text('Open a saved estimate or choose a job')
-                    : null,
-              )
-            else if (queued)
-              const ListTile(
-                leading: Icon(Icons.cloud_upload_outlined),
-                title: Text('Appointment changes saved locally'),
-                subtitle: Text('Waiting to sync'),
-              ),
-            if (conflict && status == 'no_show')
-              const ListTile(
-                leading: Icon(Icons.warning_amber_rounded, color: Colors.orange),
-                title: Text('No-show sync conflict'),
-                subtitle: Text('The appointment changed on another device'),
-              )
-            else if (conflict)
-              ListTile(
-                leading: const Icon(
-                  Icons.warning_amber_rounded,
-                  color: Colors.orange,
+              if (canEdit)
+                ListTile(
+                  leading: const Icon(
+                    Icons.edit_outlined,
+                    color: BriskersColors.appointments,
+                  ),
+                  title: const Text('Edit appointment'),
+                  onTap: () => Navigator.pop(sheetContext, 'edit'),
                 ),
-                title: const Text('Check-in sync conflict'),
-                subtitle: Text(canOpenJob
-                    ? 'The local job is available. The appointment link needs review.'
-                    : 'Reconnect and refresh before retrying'),
-              ),
-            if (canCancel)
-              ListTile(
-                leading: const Icon(Icons.event_busy_outlined, color: Colors.red),
-                title: const Text(
-                  'Cancel appointment',
-                  style: TextStyle(color: Colors.red),
+              if (canCheckIn || canChooseJob)
+                ListTile(
+                  leading: const Icon(
+                    Icons.login_outlined,
+                    color: BriskersColors.appointments,
+                  ),
+                  title: Text(canChooseJob ? 'Continue check-in' : 'Check in'),
+                  onTap: () => Navigator.pop(sheetContext, 'checkin'),
                 ),
-                onTap: () => Navigator.pop(sheetContext, 'cancel'),
-              ),
-            if (widget.roleCode == 'owner')
-              ListTile(
-                leading: const Icon(Icons.account_tree_outlined),
-                title: const Text('View dependencies / deletion options'),
-                onTap: () => Navigator.pop(sheetContext, 'dependencies'),
-              ),
-            if (widget.roleCode == 'owner' &&
-                item['id']?.toString() == '93356a11-f16a-4939-aaec-db5593273de3')
-              ListTile(
-                leading: const Icon(Icons.rule_folder_outlined),
-                title: const Text('Inspect J-8 test cleanup'),
-                onTap: () => Navigator.pop(sheetContext, 'repair_j8'),
-              ),
-            if (widget.roleCode == 'owner' &&
-                item['id']?.toString() ==
-                    AppointmentSyncService.orphanMockAppointmentId &&
-                queued)
-              ListTile(
-                leading: const Icon(Icons.delete_forever_outlined,
-                    color: Colors.red),
-                title: const Text('Delete orphan test appointment',
-                    style: TextStyle(color: Colors.red)),
-                subtitle: const Text('Includes its one stuck edit; protects linked records'),
-                onTap: () => Navigator.pop(sheetContext, 'delete_orphan_mock'),
-              ),
-            if (canDelete)
-              ListTile(
-                leading: const Icon(Icons.delete_outline, color: Colors.red),
-                title: const Text(
-                  'Delete appointment',
-                  style: TextStyle(color: Colors.red),
+              if (canOpenJob)
+                ListTile(
+                  leading: const Icon(
+                    Icons.build_outlined,
+                    color: BriskersColors.appointments,
+                  ),
+                  title: const Text('Open job'),
+                  onTap: () => Navigator.pop(sheetContext, 'open_job'),
                 ),
-                onTap: () => Navigator.pop(sheetContext, 'delete'),
-              ),
-            const SizedBox(height: 8),
-          ],
+              if (_canMarkNoShow(item))
+                ListTile(
+                  leading: const Icon(
+                    Icons.person_off_outlined,
+                    color: BriskersColors.appointments,
+                  ),
+                  title: Text(tr('noShow')),
+                  onTap: () => Navigator.pop(sheetContext, 'no_show'),
+                ),
+              if (queued && status == 'no_show')
+                const ListTile(
+                  leading: Icon(Icons.cloud_upload_outlined),
+                  title: Text('No show saved locally'),
+                  subtitle: Text('Waiting to sync'),
+                )
+              else if (checkInPending)
+                ListTile(
+                  leading: const Icon(
+                    Icons.check_circle_outline,
+                    color: BriskersColors.tabGreen,
+                  ),
+                  title: const Text('Checked in on this device'),
+                  subtitle: canChooseJob
+                      ? const Text('Open a saved estimate or choose a job')
+                      : null,
+                )
+              else if (queued)
+                const ListTile(
+                  leading: Icon(Icons.cloud_upload_outlined),
+                  title: Text('Appointment changes saved locally'),
+                  subtitle: Text('Waiting to sync'),
+                ),
+              if (conflict && status == 'no_show')
+                const ListTile(
+                  leading: Icon(
+                    Icons.warning_amber_rounded,
+                    color: Colors.orange,
+                  ),
+                  title: Text('No-show sync conflict'),
+                  subtitle: Text('The appointment changed on another device'),
+                )
+              else if (conflict)
+                ListTile(
+                  leading: const Icon(
+                    Icons.warning_amber_rounded,
+                    color: Colors.orange,
+                  ),
+                  title: const Text('Check-in sync conflict'),
+                  subtitle: Text(
+                    canOpenJob
+                        ? 'The local job is available. The appointment link needs review.'
+                        : 'Reconnect and refresh before retrying',
+                  ),
+                ),
+              if (canCancel)
+                ListTile(
+                  leading: const Icon(
+                    Icons.event_busy_outlined,
+                    color: Colors.red,
+                  ),
+                  title: const Text(
+                    'Cancel appointment',
+                    style: TextStyle(color: Colors.red),
+                  ),
+                  onTap: () => Navigator.pop(sheetContext, 'cancel'),
+                ),
+              if (widget.roleCode == 'owner')
+                ListTile(
+                  leading: const Icon(
+                    Icons.account_tree_outlined,
+                    color: BriskersColors.appointments,
+                  ),
+                  title: const Text('View dependencies / deletion options'),
+                  onTap: () => Navigator.pop(sheetContext, 'dependencies'),
+                ),
+              if (widget.roleCode == 'owner' &&
+                  item['id']?.toString() ==
+                      '93356a11-f16a-4939-aaec-db5593273de3')
+                ListTile(
+                  leading: const Icon(Icons.rule_folder_outlined),
+                  title: const Text('Inspect J-8 test cleanup'),
+                  onTap: () => Navigator.pop(sheetContext, 'repair_j8'),
+                ),
+              if (widget.roleCode == 'owner' &&
+                  item['id']?.toString() ==
+                      AppointmentSyncService.orphanMockAppointmentId &&
+                  queued)
+                ListTile(
+                  leading: const Icon(
+                    Icons.delete_forever_outlined,
+                    color: Colors.red,
+                  ),
+                  title: const Text(
+                    'Delete orphan test appointment',
+                    style: TextStyle(color: Colors.red),
+                  ),
+                  subtitle: const Text(
+                    'Includes its one stuck edit; protects linked records',
+                  ),
+                  onTap: () =>
+                      Navigator.pop(sheetContext, 'delete_orphan_mock'),
+                ),
+              if (canDelete)
+                ListTile(
+                  leading: const Icon(Icons.delete_outline, color: Colors.red),
+                  title: const Text(
+                    'Delete appointment',
+                    style: TextStyle(color: Colors.red),
+                  ),
+                  onTap: () => Navigator.pop(sheetContext, 'delete'),
+                ),
+              const SizedBox(height: 8),
+            ],
+          ),
         ),
       ),
     );

@@ -154,6 +154,7 @@ const Map<String, Map<String, String>> _translations = {
     'noNewCustomersAvailable': 'These customers are no longer available.',
     'invoicePaidPendingClose': 'Paid · Pending Close',
     'documentConverted': 'Converted',
+    'otherEstimateStatuses': 'Other statuses',
 
     'repairImportedData': 'Repair imported data',
     'repairImportedDataHelp': 'Compare the phone with server records. Remove only obsolete local customers and jobs. Unsent changes or device photos block cleanup. No server records are changed.',
@@ -564,6 +565,8 @@ const Map<String, Map<String, String>> _translations = {
     'searchByName': 'Search by name',
     'newPayee': 'New payee',
     'selectCategory': 'Select a category',
+    'searchCategories': 'Search categories',
+    'noMatchingCategories': 'No matching categories',
     'selectPayer': 'Select a payer',
     'selectPayee': 'Select a payee',
     'selectDepositAccount': 'Select deposit account',
@@ -716,6 +719,7 @@ const Map<String, Map<String, String>> _translations = {
     'noNewCustomersAvailable': 'Estos clientes ya no están disponibles.',
     'invoicePaidPendingClose': 'Pagada · Pendiente de cierre',
     'documentConverted': 'Convertida',
+    'otherEstimateStatuses': 'Otros estados',
 
     'repairImportedData': 'Reparar datos importados',
     'repairImportedDataHelp': 'Compara el teléfono con el servidor. Elimina solo clientes y trabajos locales obsoletos. Los cambios pendientes o fotos locales detienen la limpieza. No cambia el servidor.',
@@ -1135,6 +1139,8 @@ const Map<String, Map<String, String>> _translations = {
     'searchByName': 'Buscar por nombre',
     'newPayee': 'Nuevo proveedor',
     'selectCategory': 'Selecciona una categoría',
+    'searchCategories': 'Buscar categorías',
+    'noMatchingCategories': 'No hay categorías que coincidan',
     'selectPayer': 'Selecciona un pagador',
     'selectPayee': 'Selecciona un proveedor',
     'selectDepositAccount': 'Selecciona la cuenta de depósito',

@@ -31,6 +31,7 @@ class OwnerReportTransactionsScreen extends StatefulWidget {
     required this.period,
     this.initialBasis = ReportTransactionBasis.invoices,
     this.initialReviewOnly = false,
+    this.focusedInvoiceId,
     this.restoreSavedView = false,
     this.showReconciliation = false,
     this.onPeriodChanged,
@@ -44,6 +45,7 @@ class OwnerReportTransactionsScreen extends StatefulWidget {
   final ReportPeriod period;
   final ReportTransactionBasis initialBasis;
   final bool initialReviewOnly;
+  final String? focusedInvoiceId;
   final bool restoreSavedView;
   final bool showReconciliation;
   final Future<void> Function(ReportPeriod)? onPeriodChanged;
@@ -186,7 +188,11 @@ class _OwnerReportTransactionsScreenState
     final doc = entry.invoice ?? (match == null ? null : _data.invoices.where(
       (invoice) => invoice['id']?.toString() == match.invoiceId,
     ).firstOrNull);
-    if (doc == null || !widget.isOwner) return;
+    if (doc != null) await _openInvoice(doc, showPayment: showPayment);
+  }
+
+  Future<void> _openInvoice(ReportRow doc, {required bool showPayment}) async {
+    if (!widget.isOwner) return;
     await Navigator.push<void>(
       context,
       MaterialPageRoute(
@@ -1112,12 +1118,84 @@ class _OwnerReportTransactionsScreenState
     ]);
   }
 
+  Widget _paymentReviewTile(ReportPeriodEntry entry) {
+    final date = entry.date;
+    final invoice = entry.invoiceNumber.isEmpty
+        ? entry.name : '#${entry.invoiceNumber} · ${entry.name}';
+    return ListTile(
+      title: Text(invoice),
+      subtitle: Text([
+        if (date != null) DateFormat('MMM d, yyyy').format(date),
+        entry.paymentReviewLabel ?? 'Check the saved payment.',
+      ].join('\n')),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(_money(entry.gross)),
+          const Icon(Icons.chevron_right, size: 18),
+        ],
+      ),
+      onTap: () => _paymentReview(entry),
+    );
+  }
+
+  Widget _focusedPaymentReview(String invoiceId) {
+    final invoice = _data.invoices.where(
+      (row) => row['id']?.toString() == invoiceId,
+    ).firstOrNull;
+    final entries = OwnerReportPeriod(
+      _data, _period, ReportTransactionBasis.payments, includeBalances: false,
+    ).paymentsNeedingReview.where((entry) =>
+      (entry.invoice?['id'] ?? entry.row['document_id'] ?? entry.row['invoice_id'])
+          ?.toString() == invoiceId,
+    ).toList();
+    return Scaffold(
+      backgroundColor: taskCanvas,
+      appBar: ApprovedTasksHeader(
+        title: 'Payment Review',
+        titleFontSize: 17,
+        titleMaxLines: 2,
+        actions: [
+          IconButton(
+            tooltip: 'Refresh local transactions',
+            onPressed: _loading || widget.reload == null ? null : _refresh,
+            icon: const Icon(Icons.refresh, color: Colors.white),
+          ),
+        ],
+      ),
+      bottomNavigationBar: widget.sharedBottomNavigationBar,
+      body: ListView(
+        padding: const EdgeInsets.all(12),
+        children: [
+          if (_loading) const LinearProgressIndicator(),
+          if (_error case final error?) ListTile(title: Text(error)),
+          if (entries.isEmpty)
+            ListTile(title: Text(
+              _data.readIssues.contains('Saved financial records could not be read.')
+                  ? 'Saved payment coverage is incomplete.'
+                  : 'No saved payment matches need review on this invoice.',
+            )),
+          for (final entry in entries) _paymentReviewTile(entry),
+          if (invoice != null)
+            OutlinedButton.icon(
+              onPressed: () => _openInvoice(invoice, showPayment: true),
+              icon: const Icon(Icons.receipt_long_outlined),
+              label: const Text('View invoice payments'),
+            ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     if (!widget.isOwner || widget.data.business != widget.businessId) {
       return const Scaffold(
         body: Center(child: Text('Owner access is required.')),
       );
+    }
+    if (widget.focusedInvoiceId case final invoiceId?) {
+      return _focusedPaymentReview(invoiceId);
     }
     final report = OwnerReportPeriod(_data, _period, _basis);
     final payments = _basis == ReportTransactionBasis.payments;
@@ -1241,27 +1319,7 @@ class _OwnerReportTransactionsScreenState
               ? const Center(child: Text('No payments need review.'))
               : ListView.builder(
                   itemCount: entries.length,
-                  itemBuilder: (context, index) {
-                    final entry = entries[index];
-                    final date = entry.date;
-                    final invoice = entry.invoiceNumber.isEmpty
-                        ? entry.name : '#${entry.invoiceNumber} · ${entry.name}';
-                    return ListTile(
-                      title: Text(invoice),
-                      subtitle: Text([
-                        if (date != null) DateFormat('MMM d, yyyy').format(date),
-                        entry.paymentReviewLabel!,
-                      ].join('\n')),
-                      trailing: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(_money(entry.gross)),
-                          const Icon(Icons.chevron_right, size: 18),
-                        ],
-                      ),
-                      onTap: () => _paymentReview(entry),
-                    );
-                  },
+                  itemBuilder: (_, index) => _paymentReviewTile(entries[index]),
                 ))
           else if ((unpaid || balanceDue) && entries.isEmpty)
             Expanded(

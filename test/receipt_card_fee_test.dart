@@ -126,6 +126,49 @@ void main() {
   );
 
   testWidgets(
+    'expense category search filters cached options above the phone keyboard',
+    (tester) async {
+      await _prepareForm(tester);
+      await _openForm(
+        tester,
+        const ExpenseEntryScreen(businessId: 'shop', documentId: 'invoice'),
+      );
+      final category = find.widgetWithText(InputDecorator, 'Category');
+      await _waitFor(tester, find.text('Customer Parts'));
+      await tester.ensureVisible(category);
+      await tester.tap(category);
+      await tester.pumpAndSettle();
+
+      final search = find.widgetWithText(TextField, 'Search categories');
+      expect(tester.widget<TextField>(search).autofocus, isTrue);
+      tester.view.viewInsets = FakeViewPadding(
+        bottom: 320 * tester.view.devicePixelRatio,
+      );
+      addTearDown(tester.view.resetViewInsets);
+      await tester.enterText(search, 'unmatched');
+      await tester.pumpAndSettle();
+      expect(find.text('No matching categories'), findsOneWidget);
+
+      await tester.enterText(search, '  INSUR  ');
+      await tester.pumpAndSettle();
+      final sheet = find.byType(BottomSheet);
+      expect(
+        find.descendant(of: sheet, matching: find.text('Customer Parts')),
+        findsNothing,
+      );
+      final result = find.widgetWithText(ListTile, 'Car Insurance');
+      expect(result.hitTestable(), findsOneWidget);
+      expect(tester.getBottomRight(result).dy, lessThanOrEqualTo(500));
+      await tester.tap(result);
+      tester.view.resetViewInsets();
+      await tester.pumpAndSettle();
+      expect(find.descendant(of: category, matching: find.text('Car Insurance')),
+          findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
     'old expense keeps its saved amount unless the fee is explicitly enabled',
     (tester) async {
       final cache = await _prepareForm(tester);
@@ -198,6 +241,11 @@ Future<LocalFinancialCache> _prepareForm(WidgetTester tester) async {
         {
           'id': 'parts',
           'name': 'Customer Parts',
+          'normal_direction': 'expense',
+        },
+        {
+          'id': 'insurance',
+          'name': 'Car Insurance',
           'normal_direction': 'expense',
         },
       ],
