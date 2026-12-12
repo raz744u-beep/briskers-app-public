@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 
+import '../../core/briskers_colors.dart';
+import '../../widgets/briskers_dialog.dart';
 import '../../local/briskers_local_database.dart';
 import '../../services/device_owner_authorization.dart';
 import '../../services/local_payroll_expense_review.dart';
@@ -51,34 +53,53 @@ Future<void> showPayrollExpenseReview(
     }
     final reconcile = await showDialog<bool>(
       context: context,
-      builder: (dialog) => AlertDialog(
-        title: Text(
-          'Payroll expenses · ${DateFormat.MMMd().format(monday)} week',
-        ),
-        content: SizedBox(
-          width: 450,
-          child: rows.isEmpty
-              ? const Text(
-                  'This phone has no verified payroll payments for this week.',
-                )
-              : ListView(
-                  shrinkWrap: true,
-                  children: [
-                    for (final row in rows)
-                      ListTile(
-                        contentPadding: EdgeInsets.zero,
-                        title: Text(
-                          '${row['employee']} · ${currency.format((row['net_cents'] as int) / 100)}',
-                        ),
-                        subtitle: Text(
-                          '${row['payment_date']} · ${row['payment_method']}\n${row['status']}',
-                        ),
-                      ),
-                  ],
-                ),
+      builder: (dialog) => BriskersDialog(
+        title: 'Payroll expenses',
+        icon: Icons.payments_outlined,
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text('Week of ${DateFormat.yMMMd().format(monday)}',
+                style: const TextStyle(fontWeight: FontWeight.w700)),
+            if (rows.isEmpty)
+              const Padding(
+                padding: EdgeInsets.only(top: 12),
+                child: Text('This phone has no verified payroll payments for this week.'),
+              ),
+            for (final row in rows) ...[
+              const Divider(height: 24),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(child: Text('${row['employee']}',
+                      style: const TextStyle(fontWeight: FontWeight.w700))),
+                  const SizedBox(width: 8),
+                  Flexible(
+                    fit: FlexFit.tight,
+                    child: FittedBox(
+                      alignment: Alignment.centerRight,
+                      fit: BoxFit.scaleDown,
+                      child: Text(currency.format((row['net_cents'] as int) / 100),
+                          style: const TextStyle(color: BriskersColors.expenses,
+                              fontSize: 17, fontWeight: FontWeight.w800)),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 4),
+              Text('${row['payment_date']} · ${row['payment_method']}'),
+              Text('${row['status']}', style: TextStyle(
+                fontWeight: FontWeight.w600,
+                color: row['status'] == 'In Expenses'
+                    ? const Color(0xFF16724D) : const Color(0xFF875000),
+              )),
+            ],
+          ],
         ),
         actions: [
-          TextButton(
+          OutlinedButton(
+            style: BriskersDialog.cancelStyle,
             onPressed: () => Navigator.pop(dialog),
             child: const Text('Close'),
           ),
@@ -90,11 +111,13 @@ Future<void> showPayrollExpenseReview(
                     (row['possible_expenses'] as List).isEmpty,
               ))
             FilledButton(
+              style: FilledButton.styleFrom(backgroundColor: BriskersColors.expenses),
               onPressed: () => Navigator.pop(dialog, true),
               child: const Text('Reconcile missing expenses'),
             ),
           if (rows.isNotEmpty)
-            TextButton(
+            TextButton.icon(
+              icon: const Icon(Icons.copy_outlined, size: 18),
               onPressed: () async {
                 if (!identity.matches(authority.currentIdentity())) return;
                 await Clipboard.setData(
@@ -117,7 +140,7 @@ Future<void> showPayrollExpenseReview(
                   );
                 }
               },
-              child: const Text('Copy report'),
+              label: const Text('Copy report'),
             ),
         ],
       ),
@@ -149,12 +172,13 @@ Future<void> showPayrollExpenseReview(
     }
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (dialog) => AlertDialog(
-        title: Text('Add ${preview.payouts.length} payroll expenses?'),
+      builder: (dialog) => BriskersDialog(
+        icon: Icons.payments_outlined,
+        title: 'Add ${preview.payouts.length} payroll expenses?',
         content: SizedBox(
           width: 450,
-          child: ListView(
-            shrinkWrap: true,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
             children: [
               Text('${preview.account} · Payroll'),
               for (final payout in preview.payouts)
@@ -172,11 +196,13 @@ Future<void> showPayrollExpenseReview(
           ),
         ),
         actions: [
-          TextButton(
+          OutlinedButton(
+            style: BriskersDialog.cancelStyle,
             onPressed: () => Navigator.pop(dialog),
             child: const Text('Cancel'),
           ),
           FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: BriskersColors.expenses),
             onPressed: () => Navigator.pop(dialog, true),
             child: const Text('Add expenses'),
           ),
