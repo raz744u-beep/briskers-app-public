@@ -85,6 +85,7 @@ class _ExpensesScreenState extends State<ExpensesScreen>
 
   bool _loading = true;
   bool _loadingMore = false;
+  bool _showTransactionTools = false;
   bool _downloadingHistory = false;
   int _downloadedHistoryCount = 0;
   String? _historyRecoveryMessage;
@@ -2505,31 +2506,6 @@ class _ExpensesScreenState extends State<ExpensesScreen>
                       ),
                     ],
                   ),
-                  if (_owner) ...[
-                    const SizedBox(height: 8),
-                    Align(
-                      alignment: Alignment.centerLeft,
-                      child: OutlinedButton.icon(
-                        onPressed: _downloadingHistory
-                            ? null : _downloadSavedHistory,
-                        icon: _downloadingHistory
-                            ? const SizedBox.square(
-                                dimension: 16,
-                                child: CircularProgressIndicator(strokeWidth: 2))
-                            : const Icon(Icons.download_for_offline_outlined),
-                        label: Text(_downloadingHistory
-                            ? 'Saving history… $_downloadedHistoryCount records'
-                            : 'Download missing history to this device'),
-                      ),
-                    ),
-                    if (_historyRecoveryMessage != null)
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(4, 3, 4, 5),
-                        child: Text(_historyRecoveryMessage!,
-                          style: const TextStyle(fontSize: 12,
-                            color: Color(0xFF526171))),
-                      ),
-                  ],
                   if (_searching)
                     Padding(
                       padding: const EdgeInsets.only(top: 5, left: 4),
@@ -2562,7 +2538,7 @@ class _ExpensesScreenState extends State<ExpensesScreen>
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(fontWeight: FontWeight.w700),
                         ),
-                        subtitle: const Text('Manage schedules and view history'),
+                        dense: true,
                         trailing: const Icon(Icons.chevron_right),
                         onTap: () async {
                           await Navigator.push<void>(
@@ -2578,136 +2554,26 @@ class _ExpensesScreenState extends State<ExpensesScreen>
                       ),
                     ),
                   ],
-                  if (_owner && Platform.isAndroid) ...[
-                    const SizedBox(height: 10),
-                    Card(
-                      margin: EdgeInsets.zero,
-                      child: ExpansionTile(
-                        leading: const Icon(
-                          Icons.photo_library_outlined,
-                          color: BriskersColors.expenses,
-                        ),
-                        title: const Text(
-                          'ExpenseIQ photos • Local & sync',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(fontWeight: FontWeight.w700),
-                        ),
-                        childrenPadding: const EdgeInsets.fromLTRB(
-                          16,
-                          4,
-                          16,
-                          12,
-                        ),
-                        children: [
-                          Text(
-                            _importing
-                                ? 'Indexing locally: $_indexProcessed '
-                                      'of $_indexExpected references saved'
-                                : _photoQueueError != null
-                                ? 'Local photo queue error: $_photoQueueError'
-                                : _photoCounts == null
-                                ? 'Reading local photo queue...'
-                                : 'Indexed: ${_photoCounts!.indexed}  •  '
-                                      'Uploaded: ${_photoCounts!.uploaded}  •  '
-                                      'Waiting: ${_photoCounts!.pending}\n'
-                                      'Uploading: ${_photoCounts!.uploading}  •  '
-                                      'Failed: ${_photoCounts!.failed}  •  '
-                                      'Unmatched: ${_photoCounts!.missing}',
-                          ),
-                          if (_importing && _indexExpected > 0) ...[
-                            const SizedBox(height: 8),
-                            LinearProgressIndicator(
-                              value: _indexProcessed / _indexExpected,
-                            ),
-                          ],
-                          const SizedBox(height: 8),
-                          SwitchListTile(
-                            dense: true,
-                            contentPadding: EdgeInsets.zero,
-                            title: const Text('Automatic background sync'),
-                            subtitle: const Text(
-                              'Android uploads in small batches',
-                            ),
-                            value: _photoCounts?.enabled ?? true,
-                            onChanged: _importing || _photoCounts == null
-                                ? null
-                                : _togglePhotoSync,
-                          ),
-                          SwitchListTile(
-                            dense: true,
-                            contentPadding: EdgeInsets.zero,
-                            title: const Text('Wi-Fi only'),
-                            value: _photoCounts?.wifiOnly ?? true,
-                            onChanged: _importing || _photoCounts == null
-                                ? null
-                                : _toggleWifiOnly,
-                          ),
-                          Row(
-                            children: [
-                              Expanded(
-                                child: OutlinedButton.icon(
-                                  onPressed: _importing
-                                      ? null
-                                      : _importExpenseIqReceipts,
-                                  icon: _importing
-                                      ? const SizedBox.square(
-                                          dimension: 16,
-                                          child: CircularProgressIndicator(
-                                            strokeWidth: 2,
-                                          ),
-                                        )
-                                      : const Icon(Icons.folder_outlined),
-                                  label: Text(
-                                    _importing
-                                        ? 'Indexing...'
-                                        : 'Index locally',
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: FilledButton.icon(
-                                  onPressed:
-                                      _requestingPhotoSync ||
-                                          _photoCounts == null ||
-                                          _photoCounts?.enabled == false ||
-                                          _photoCounts?.pending == 0
-                                      ? null
-                                      : _requestPhotoSync,
-                                  icon: const Icon(Icons.cloud_upload_outlined),
-                                  label: Text(
-                                    _requestingPhotoSync
-                                        ? 'Scheduling...'
-                                        : 'Sync now',
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 4),
-                          const Text(
-                            'Leave the original ExpenseIQ folder in place. '
-                            'Android may postpone background transfers to '
-                            'save battery; the queue will resume later.',
-                            style: TextStyle(fontSize: 12),
-                          ),
-                        ],
+                  Row(
+                    children: [
+                      const Expanded(
+                        child: Text('Transactions', style: TextStyle(
+                          fontSize: 22, fontWeight: FontWeight.w900,
+                        )),
                       ),
-                    ),
-                  ],
-                  const SizedBox(height: 12),
-                  const Align(
-                    alignment: Alignment.centerLeft,
-                    child: Text(
-                      'Transactions',
-                      style: TextStyle(
-                        fontSize: 22,
-                        fontWeight: FontWeight.w900,
-                      ),
-                    ),
+                      if (_owner)
+                        IconButton(
+                          tooltip: _showTransactionTools
+                              ? 'Hide transaction tools' : 'Transaction tools',
+                          icon: Icon(_showTransactionTools
+                              ? Icons.expand_less : Icons.more_vert),
+                          onPressed: () => setState(() {
+                            _showTransactionTools = !_showTransactionTools;
+                          }),
+                        ),
+                    ],
                   ),
-                  if (_owner)
+                  if (_owner && _showTransactionTools) ...[
                     Align(
                       alignment: Alignment.centerLeft,
                       child: TextButton.icon(
@@ -2718,8 +2584,151 @@ class _ExpensesScreenState extends State<ExpensesScreen>
                           onReconciled: () => unawaited(_load(showLoading: false, forceTotals: true))),
                       ),
                     ),
+                    const SizedBox(height: 8),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: OutlinedButton.icon(
+                        onPressed: _downloadingHistory
+                            ? null : _downloadSavedHistory,
+                        icon: _downloadingHistory
+                            ? const SizedBox.square(
+                                dimension: 16,
+                                child: CircularProgressIndicator(strokeWidth: 2))
+                            : const Icon(Icons.download_for_offline_outlined),
+                        label: Text(_downloadingHistory
+                            ? 'Saving history… $_downloadedHistoryCount records'
+                            : 'Download missing history to this device'),
+                      ),
+                    ),
+                    if (_historyRecoveryMessage != null)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(4, 3, 4, 5),
+                        child: Text(_historyRecoveryMessage!,
+                          style: const TextStyle(fontSize: 12,
+                            color: Color(0xFF526171))),
+                      ),
+                    if (_owner && Platform.isAndroid) ...[
+                      const SizedBox(height: 10),
+                      Card(
+                        margin: EdgeInsets.zero,
+                        child: ExpansionTile(
+                          leading: const Icon(
+                            Icons.photo_library_outlined,
+                            color: BriskersColors.expenses,
+                          ),
+                          title: const Text(
+                            'ExpenseIQ photos',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(fontWeight: FontWeight.w700),
+                          ),
+                          childrenPadding: const EdgeInsets.fromLTRB(
+                            16,
+                            4,
+                            16,
+                            12,
+                          ),
+                          children: [
+                            Text(
+                              _importing
+                                  ? 'Indexing locally: $_indexProcessed '
+                                        'of $_indexExpected references saved'
+                                  : _photoQueueError != null
+                                  ? 'Local photo queue error: $_photoQueueError'
+                                  : _photoCounts == null
+                                  ? 'Reading local photo queue...'
+                                  : 'Indexed: ${_photoCounts!.indexed}  •  '
+                                        'Uploaded: ${_photoCounts!.uploaded}  •  '
+                                        'Waiting: ${_photoCounts!.pending}\n'
+                                        'Uploading: ${_photoCounts!.uploading}  •  '
+                                        'Failed: ${_photoCounts!.failed}  •  '
+                                        'Unmatched: ${_photoCounts!.missing}',
+                            ),
+                            if (_importing && _indexExpected > 0) ...[
+                              const SizedBox(height: 8),
+                              LinearProgressIndicator(
+                                value: _indexProcessed / _indexExpected,
+                              ),
+                            ],
+                            const SizedBox(height: 8),
+                            SwitchListTile(
+                              dense: true,
+                              contentPadding: EdgeInsets.zero,
+                              title: const Text('Automatic background sync'),
+                              subtitle: const Text(
+                                'Android uploads in small batches',
+                              ),
+                              value: _photoCounts?.enabled ?? true,
+                              onChanged: _importing || _photoCounts == null
+                                  ? null
+                                  : _togglePhotoSync,
+                            ),
+                            SwitchListTile(
+                              dense: true,
+                              contentPadding: EdgeInsets.zero,
+                              title: const Text('Wi-Fi only'),
+                              value: _photoCounts?.wifiOnly ?? true,
+                              onChanged: _importing || _photoCounts == null
+                                  ? null
+                                  : _toggleWifiOnly,
+                            ),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: OutlinedButton.icon(
+                                    onPressed: _importing
+                                        ? null
+                                        : _importExpenseIqReceipts,
+                                    icon: _importing
+                                        ? const SizedBox.square(
+                                            dimension: 16,
+                                            child: CircularProgressIndicator(
+                                              strokeWidth: 2,
+                                            ),
+                                          )
+                                        : const Icon(Icons.folder_outlined),
+                                    label: Text(
+                                      _importing
+                                          ? 'Indexing...'
+                                          : 'Index locally',
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: FilledButton.icon(
+                                    onPressed:
+                                        _requestingPhotoSync ||
+                                            _photoCounts == null ||
+                                            _photoCounts?.enabled == false ||
+                                            _photoCounts?.pending == 0
+                                        ? null
+                                        : _requestPhotoSync,
+                                    icon: const Icon(Icons.cloud_upload_outlined),
+                                    label: Text(
+                                      _requestingPhotoSync
+                                          ? 'Scheduling...'
+                                          : 'Sync now',
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 4),
+                            const Text(
+                              'Leave the original ExpenseIQ folder in place. '
+                              'Android may postpone background transfers to '
+                              'save battery; the queue will resume later.',
+                              style: TextStyle(fontSize: 12),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ],
                   const SizedBox(height: 8),
-                  Row(
+                  Wrap(
+                    spacing: 8,
                     children: [
                       OutlinedButton(
                         onPressed: _chooseDirection,
@@ -2731,7 +2740,6 @@ class _ExpensesScreenState extends State<ExpensesScreen>
                               : tr('expenses'),
                         ),
                       ),
-                      const SizedBox(width: 8),
                       OutlinedButton.icon(
                         onPressed: _chooseDateRange,
                         icon: const Icon(
@@ -2740,7 +2748,6 @@ class _ExpensesScreenState extends State<ExpensesScreen>
                         ),
                         label: Text(_rangeLabel),
                       ),
-                      const SizedBox(width: 8),
                       IconButton.outlined(
                         tooltip: 'Transaction filters',
                         onPressed: _showAdvancedFilters,
@@ -2767,13 +2774,19 @@ class _ExpensesScreenState extends State<ExpensesScreen>
                   ],
                   const SizedBox(height: 12),
                   if (receiptsUnverified)
-                    Padding(
-                      padding: const EdgeInsets.all(8),
-                      child: Text(
-                        unverifiedCount == null
-                  ? 'Some income receipts lack verified invoice/payment evidence. Gross amounts remain shown; processing-fee adjustments are not assumed.'
-                  : '$unverifiedCount income receipt${unverifiedCount == 1 ? '' : 's'} need${unverifiedCount == 1 ? 's' : ''} verification. Gross amounts remain shown for those rows; no processing fee is assumed.',
-                      ),
+                    ExpansionTile(
+                      dense: true,
+                      tilePadding: EdgeInsets.zero,
+                      leading: const Icon(Icons.info_outline, size: 18),
+                      title: Text(unverifiedCount == null
+                          ? 'Some receipts shown at gross'
+                          : '$unverifiedCount income receipt${unverifiedCount == 1 ? '' : 's'} shown at gross'),
+                      childrenPadding: const EdgeInsets.only(bottom: 12),
+                      children: const [
+                        Text('For this period, the app could not verify all invoice, '
+                            'payment or fee details for these receipts. No fee was '
+                            'deducted from them. This does not indicate an unpaid balance.'),
+                      ],
                     ),
                   if (_loading && visible.isEmpty)
                     const Card(
@@ -2856,7 +2869,7 @@ class _ExpensesScreenState extends State<ExpensesScreen>
                               ? null
                               : () => _showTransactionActions(transaction),
                           child: Padding(
-                            padding: const EdgeInsets.fromLTRB(12, 10, 10, 10),
+                            padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: [
@@ -2864,7 +2877,7 @@ class _ExpensesScreenState extends State<ExpensesScreen>
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
                                 CircleAvatar(
-                                  radius: 20,
+                                  radius: 16,
                                   backgroundColor: directionColor.withValues(
                                     alpha: 0.10,
                                   ),
@@ -2873,7 +2886,7 @@ class _ExpensesScreenState extends State<ExpensesScreen>
                                         ? Icons.south_west
                                         : Icons.north_east,
                                     color: directionColor,
-                                    size: 22,
+                                    size: 18,
                                   ),
                                 ),
                                 const SizedBox(width: 10),
@@ -2884,7 +2897,7 @@ class _ExpensesScreenState extends State<ExpensesScreen>
                                     children: [
                                       Text(
                                         counterparty,
-                                        maxLines: 1,
+                                        maxLines: 2,
                                         overflow: TextOverflow.ellipsis,
                                         style: const TextStyle(
                                           fontSize: 16.5,
@@ -2894,7 +2907,7 @@ class _ExpensesScreenState extends State<ExpensesScreen>
                                       if (contextLine.isNotEmpty)
                                         Text(
                                           contextLine,
-                                          maxLines: 1,
+                                          maxLines: 2,
                                           overflow: TextOverflow.ellipsis,
                                           style: const TextStyle(
                                             fontWeight: FontWeight.w600,
@@ -2918,8 +2931,8 @@ class _ExpensesScreenState extends State<ExpensesScreen>
                                             children: [
                                               const Icon(Icons.event_repeat_outlined, size: 15),
                                               const SizedBox(width: 4),
-                                              Text(tr('recurringTransactionBadge'),
-                                                style: const TextStyle(fontSize: 12.5)),
+                                              Flexible(child: Text(tr('recurringTransactionBadge'),
+                                                style: const TextStyle(fontSize: 12.5))),
                                             ],
                                           ),
                                         // Always show the actual saved date,
@@ -2953,152 +2966,149 @@ class _ExpensesScreenState extends State<ExpensesScreen>
                                   ),
                                 ),
                                 const SizedBox(width: 8),
-                                Column(
-                                  crossAxisAlignment: CrossAxisAlignment.end,
-                                  children: [
-                                    Text(
-                                      '${incomeRow ? '+' : '-'}${_money(WarrantyReceiptReporting.amount(transaction))}',
-                                      style: TextStyle(
-                                        fontSize: 17.5,
-                                        fontWeight: FontWeight.w900,
-                                        color: directionColor,
-                                      ),
-                                    ),
-                                    if (invoiceReceipt) ...[
-                                      const SizedBox(height: 6),
-                                      Tooltip(
-                                        message: InvoicePaymentFeed.syncLabel(transaction),
-                                        child: Stack(alignment: Alignment.center, children: [
-                                        Icon(
-                                          transaction['_receipt_state'] == 'posted'
-                                              ? Icons.cloud : Icons.cloud_outlined,
-                                          size: 32,
-                                          color: transaction['_receipt_state'] == 'posted'
-                                              ? const Color(0xFF169B62)
-                                              : transaction['_receipt_state'] == 'pending'
-                                                  ? const Color(0xFFD56D08)
-                                                  : const Color(0xFF667085),
-                                        ),
-                                        Icon(
-                                          transaction['_receipt_state'] == 'posted'
-                                              ? Icons.check
-                                              : transaction['_receipt_state'] == 'pending'
-                                                  ? Icons.schedule
-                                                  : Icons.priority_high,
-                                          size: 17,
-                                          color: transaction['_receipt_state'] == 'posted'
-                                              ? Colors.white
-                                              : transaction['_receipt_state'] == 'pending'
-                                                  ? const Color(0xFFD56D08)
-                                                  : const Color(0xFF667085),
-                                        ),
-                                      ]),
-                                      ),
-                                    ],
-                                    if (!invoiceReceipt) ...[
-                                      const SizedBox(height: 6),
-                                      Builder(builder: (context) {
-                                        final state = transaction['sync_state']
-                                            ?.toString().toLowerCase() ?? '';
-                                        final pending = state == 'pending' ||
-                                            state == 'pending_sync' ||
-                                            state == 'queued';
-                                        final failed = state == 'error' ||
-                                            state == 'failed' ||
-                                            state == 'conflict';
-                                        // Do not infer transaction sync from
-                                        // the list switching cache -> server.
-                                        // An unreported state stays unknown.
-                                        final verifiedId =
-                                            transaction['id']?.toString() ?? '';
-                                        final previouslyConfirmed =
-                                            verifiedId.isNotEmpty &&
-                                            _previousServerTransactionProofs[
-                                              verifiedId] ==
-                                            LocalFinancialCache
-                                                .serverTransactionSignature(
-                                                  transaction);
-                                        final currentConfirmed =
-                                            _serverConfirmedTransactionIds
-                                                .contains(verifiedId);
-                                        final synced = state == 'synced' ||
-                                            (!pending && !failed &&
-                                                verifiedId.isNotEmpty &&
-                                                (currentConfirmed ||
-                                                    previouslyConfirmed));
-                                        return Tooltip(
-                                          message: failed
-                                              ? 'Transaction sync needs attention'
-                                              : pending
-                                                  ? 'Transaction awaiting sync'
-                                                  : currentConfirmed || state == 'synced'
-                                                      ? 'Transaction confirmed in shop database'
-                                                      : previouslyConfirmed
-                                                          ? 'Previously confirmed on server; refresh to recheck'
-                                                          : 'Transaction sync not verified',
-                                          child: Icon(
-                                            failed
-                                                ? Icons.cloud_off_outlined
-                                                : pending
-                                                    ? Icons.cloud_upload_outlined
-                                                    : synced
-                                                        ? Icons.cloud_done
-                                                        : Icons.cloud_outlined,
-                                            color: failed
-                                                ? const Color(0xFFC62828)
-                                                : synced
-                                                    ? const Color(0xFF169B62)
-                                                    : const Color(0xFF667085),
-                                            size: 26,
-                                          ),
-                                        );
-                                      }),
-                                    ],
-                                    if (!invoiceReceipt && (num.tryParse(
-                                              transaction['reporting_processor_fee']
-                                                      ?.toString() ??
-                                                  '',
-                                            ) ??
-                                            0) >
-                                        0)
-                                      Text(
-                                        'Net · fee ${_money(transaction['reporting_processor_fee'])}',
-                                        style: const TextStyle(fontSize: 11),
-                                      ),
-                                    if (!invoiceReceipt && incomeRow &&
-                                        transaction['reporting_status'] !=
-                                            'verified')
-                                      const Text(
-                                        'Gross · fee unverified',
-                                        style: TextStyle(fontSize: 11),
-                                      ),
-                                    const SizedBox(height: 8),
-                                    Row(
-                                      mainAxisSize: MainAxisSize.min,
+                                Flexible(
+                                  fit: FlexFit.tight,
+                                  child: FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    alignment: Alignment.topRight,
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.end,
                                       children: [
-                                        if (receiptCount > 0) ...[
-                                          Icon(
-                                            Icons.photo_outlined,
-                                            size: 17,
-                                            color: directionColor,
-                                          ),
-                                          const SizedBox(width: 2),
-                                          Text(
-                                            '$receiptCount',
-                                            style: TextStyle(
-                                              color: directionColor,
-                                              fontWeight: FontWeight.w700,
+                                        Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            if (invoiceReceipt)
+                                              Tooltip(
+                                                message: InvoicePaymentFeed.syncLabel(transaction),
+                                                child: Icon(
+                                                  transaction['_receipt_state'] == 'posted'
+                                                      ? Icons.cloud_done
+                                                      : transaction['_receipt_state'] == 'pending'
+                                                          ? Icons.cloud_upload_outlined
+                                                          : Icons.cloud_outlined,
+                                                  size: 18,
+                                                      color: transaction['_receipt_state'] == 'posted'
+                                                          ? const Color(0xFF169B62)
+                                                          : transaction['_receipt_state'] == 'pending'
+                                                              ? const Color(0xFFD56D08)
+                                                              : const Color(0xFF667085),
+                                                    ),
+                                              )
+                                            else
+                                              Builder(builder: (context) {
+                                                final state = transaction['sync_state']
+                                                    ?.toString().toLowerCase() ?? '';
+                                                final pending = state == 'pending' ||
+                                                    state == 'pending_sync' ||
+                                                    state == 'queued';
+                                                final failed = state == 'error' ||
+                                                    state == 'failed' ||
+                                                    state == 'conflict';
+                                                // Do not infer transaction sync from
+                                                // the list switching cache -> server.
+                                                // An unreported state stays unknown.
+                                                final verifiedId =
+                                                    transaction['id']?.toString() ?? '';
+                                                final previouslyConfirmed =
+                                                    verifiedId.isNotEmpty &&
+                                                    _previousServerTransactionProofs[
+                                                      verifiedId] ==
+                                                    LocalFinancialCache
+                                                        .serverTransactionSignature(
+                                                          transaction);
+                                                final currentConfirmed =
+                                                    _serverConfirmedTransactionIds
+                                                        .contains(verifiedId);
+                                                final synced = state == 'synced' ||
+                                                    (!pending && !failed &&
+                                                        verifiedId.isNotEmpty &&
+                                                        (currentConfirmed ||
+                                                            previouslyConfirmed));
+                                                return Tooltip(
+                                                  message: failed
+                                                      ? 'Transaction sync needs attention'
+                                                      : pending
+                                                          ? 'Transaction awaiting sync'
+                                                          : currentConfirmed || state == 'synced'
+                                                              ? 'Transaction confirmed in shop database'
+                                                              : previouslyConfirmed
+                                                                  ? 'Previously confirmed on server; refresh to recheck'
+                                                                  : 'Transaction sync not verified',
+                                                  child: Icon(
+                                                    failed
+                                                        ? Icons.cloud_off_outlined
+                                                        : pending
+                                                            ? Icons.cloud_upload_outlined
+                                                            : synced
+                                                                ? Icons.cloud_done
+                                                                : Icons.cloud_outlined,
+                                                    color: failed
+                                                        ? const Color(0xFFC62828)
+                                                        : synced
+                                                            ? const Color(0xFF169B62)
+                                                            : const Color(0xFF667085),
+                                                    size: 18,
+                                                  ),
+                                                );
+                                              }),
+                                            const SizedBox(width: 4),
+                                            Text(
+                                              '${incomeRow ? '+' : '-'}${_money(WarrantyReceiptReporting.amount(transaction))}',
+                                              style: TextStyle(
+                                                fontSize: 17.5,
+                                                fontWeight: FontWeight.w900,
+                                                color: directionColor,
+                                              ),
                                             ),
+                                          ],
+                                        ),
+                                        if (!invoiceReceipt && (num.tryParse(
+                                                  transaction['reporting_processor_fee']
+                                                          ?.toString() ??
+                                                      '',
+                                                ) ??
+                                                0) >
+                                            0)
+                                          Text(
+                                            'Net · fee ${_money(transaction['reporting_processor_fee'])}',
+                                            style: const TextStyle(fontSize: 11),
                                           ),
-                                          const SizedBox(width: 6),
-                                        ],
-                                        const Icon(
-                                          Icons.chevron_right,
-                                          size: 21,
+                                        if (!invoiceReceipt && incomeRow &&
+                                            transaction['reporting_status'] !=
+                                                'verified')
+                                          const Text(
+                                            'Gross · fee unverified',
+                                            style: TextStyle(fontSize: 11),
+                                          ),
+                                        const SizedBox(height: 3),
+                                        Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            if (receiptCount > 0) ...[
+                                              Icon(
+                                                Icons.photo_outlined,
+                                                size: 17,
+                                                color: directionColor,
+                                              ),
+                                              const SizedBox(width: 2),
+                                              Text(
+                                                '$receiptCount',
+                                                style: TextStyle(
+                                                  color: directionColor,
+                                                  fontWeight: FontWeight.w700,
+                                                ),
+                                              ),
+                                              const SizedBox(width: 6),
+                                            ],
+                                            const Icon(
+                                              Icons.chevron_right,
+                                              size: 21,
+                                            ),
+                                          ],
                                         ),
                                       ],
                                     ),
-                                  ],
+                                  ),
                                 ),
                                   ],
                                 ),
