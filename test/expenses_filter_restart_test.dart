@@ -46,7 +46,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('Expense date choice survives screen destruction and cold preferences offline', (tester) async {
+  testWidgets('Offline expense filters survive restart and owner tools and receipt actions work at phone width', (tester) async {
     await tester.binding.setSurfaceSize(const Size(390, 844));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     SharedPreferences.setMockInitialValues({});
@@ -90,22 +90,9 @@ void main() {
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
     await drain();
-  });
 
-  testWidgets('owner can reveal and hide transaction tools at phone width',
-      (tester) async {
+    // Keep the preferences write queue and both roles on one Flutter test clock.
     await tester.binding.setSurfaceSize(const Size(360, 800));
-    addTearDown(() => tester.binding.setSurfaceSize(null));
-    SharedPreferences.setMockInitialValues({});
-    final mode = BriskersConnectionModeController.instance;
-    await mode.setMode(BriskersConnectionMode.offline);
-    final db = BriskersLocalDatabase(NativeDatabase.memory());
-    debugUseLocalDatabase(db);
-    addTearDown(() async {
-      debugUseLocalDatabase(null);
-      await db.close();
-      await mode.setMode(BriskersConnectionMode.auto);
-    });
     await tester.pumpWidget(MaterialApp(
       home: ExpensesScreen(businessId: 'shop', roleCode: 'owner', invoiceFeed: _ReviewFeed()),
     ));
@@ -132,7 +119,8 @@ void main() {
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 25)));
       await tester.pump(const Duration(milliseconds: 25));
     }
-    expect(hint, findsOneWidget);
+    expect(hint, findsOneWidget, reason: tester.widgetList<Text>(find.byType(Text))
+        .map((text) => text.data).join(' | '));
     final receipt = find.text('Test customer 101');
     await tester.scrollUntilVisible(receipt, 140,
         maxScrolls: 10,
