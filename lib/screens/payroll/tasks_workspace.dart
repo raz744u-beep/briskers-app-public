@@ -838,7 +838,7 @@ class _TasksWorkspaceState extends State<TasksWorkspace> {
     return Column(
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+          padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
           child: Column(
             children: [
               if (widget.scopedJob != null)
@@ -870,7 +870,7 @@ class _TasksWorkspaceState extends State<TasksWorkspace> {
                   ],
                 ),
               ),
-              const SizedBox(height: 10),
+              const SizedBox(height: 6),
               Row(
                 children: [
                   Expanded(
