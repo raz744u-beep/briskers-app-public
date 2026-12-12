@@ -2531,7 +2531,7 @@ class _ExpensesScreenState extends State<ExpensesScreen>
                           : '$unverifiedCount income receipt${unverifiedCount == 1 ? '' : 's'} with unverified details'),
                       childrenPadding: const EdgeInsets.only(bottom: 12),
                       children: const [
-                        Text('The period totals include these receipts at their full amount, without deducting fees. '
+                        Text('These receipts count at their full amount because no processing fee is assumed. '
                             'The app could not verify the invoice, payment or fee details. '
                             'This count does not indicate an unpaid balance.'),
                       ],
