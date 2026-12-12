@@ -10,6 +10,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   testWidgets('Expense date choice survives screen destruction and cold preferences offline', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
     SharedPreferences.setMockInitialValues({});
     final mode = BriskersConnectionModeController.instance;
     await mode.setMode(BriskersConnectionMode.offline);
@@ -29,6 +31,9 @@ void main() {
     const screen = MaterialApp(home: ExpensesScreen(businessId: 'shop', roleCode: 'secretary'));
     await tester.pumpWidget(screen);
     await drain();
+    final search = tester.widget<SearchBar>(find.byType(SearchBar));
+    expect(search.elevation, isNull);
+    expect(search.shadowColor, isNull);
     await tester.tap(find.text('All Time'));
     await drain();
     await tester.tap(find.text('Last 30 days'));
