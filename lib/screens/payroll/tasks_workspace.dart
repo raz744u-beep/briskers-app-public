@@ -383,45 +383,53 @@ class _TasksWorkspaceState extends State<TasksWorkspace> {
                 16,
                 MediaQuery.viewInsetsOf(context).bottom + 8,
               ),
-              child: SizedBox(
-                height:
-                    (MediaQuery.sizeOf(context).height * .82 -
-                            MediaQuery.viewInsetsOf(context).bottom)
-                        .clamp(120.0, 900.0),
-                child: Column(
+              child: DraggableScrollableSheet(
+                expand: false,
+                initialChildSize: .82,
+                maxChildSize: .82,
+                minChildSize: .50,
+                snap: true,
+                builder: (context, scrollController) => Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
+                    Row(
+                      children: [
+                        const Expanded(
+                          child: Text(
+                            'Task Filters',
+                            style: TextStyle(
+                              fontSize: 20,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ),
+                        TextButton(
+                          onPressed: () => refresh(() {
+                            employee = '';
+                            status = 'Active';
+                            type = 'All Types';
+                            category = 'All Categories';
+                            job = 'All Jobs';
+                            date = 'Any';
+                            sort = 'Newest First';
+                            period = 'Any time';
+                          }),
+                          child: const Text('Reset'),
+                        ),
+                        IconButton(
+                          tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
+                          icon: const Icon(Icons.close),
+                          onPressed: () => Navigator.pop(sheet),
+                        ),
+                      ],
+                    ),
                     Expanded(
                       child: SingleChildScrollView(
+                        controller: scrollController,
+                        physics: const ClampingScrollPhysics(),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            Row(
-                              children: [
-                                const Expanded(
-                                  child: Text(
-                                    'Task Filters',
-                                    style: TextStyle(
-                                      fontSize: 20,
-                                      fontWeight: FontWeight.w800,
-                                    ),
-                                  ),
-                                ),
-                                TextButton(
-                                  onPressed: () => refresh(() {
-                                    employee = '';
-                                    status = 'Active';
-                                    type = 'All Types';
-                                    category = 'All Categories';
-                                    job = 'All Jobs';
-                                    date = 'Any';
-                                    sort = 'Newest First';
-                                    period = 'Any time';
-                                  }),
-                                  child: const Text('Reset'),
-                                ),
-                              ],
-                            ),
                             dropdown(
                               'Employee',
                               employee.isEmpty
