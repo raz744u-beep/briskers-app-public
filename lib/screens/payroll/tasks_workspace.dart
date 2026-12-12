@@ -383,45 +383,53 @@ class _TasksWorkspaceState extends State<TasksWorkspace> {
                 16,
                 MediaQuery.viewInsetsOf(context).bottom + 8,
               ),
-              child: SizedBox(
-                height:
-                    (MediaQuery.sizeOf(context).height * .82 -
-                            MediaQuery.viewInsetsOf(context).bottom)
-                        .clamp(120.0, 900.0),
-                child: Column(
+              child: DraggableScrollableSheet(
+                expand: false,
+                initialChildSize: .82,
+                maxChildSize: .82,
+                minChildSize: .50,
+                snap: true,
+                builder: (context, scrollController) => Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
+                    Row(
+                      children: [
+                        const Expanded(
+                          child: Text(
+                            'Task Filters',
+                            style: TextStyle(
+                              fontSize: 20,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ),
+                        TextButton(
+                          onPressed: () => refresh(() {
+                            employee = '';
+                            status = 'Active';
+                            type = 'All Types';
+                            category = 'All Categories';
+                            job = 'All Jobs';
+                            date = 'Any';
+                            sort = 'Newest First';
+                            period = 'Any time';
+                          }),
+                          child: const Text('Reset'),
+                        ),
+                        IconButton(
+                          tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
+                          icon: const Icon(Icons.close),
+                          onPressed: () => Navigator.pop(sheet),
+                        ),
+                      ],
+                    ),
                     Expanded(
                       child: SingleChildScrollView(
+                        controller: scrollController,
+                        physics: const ClampingScrollPhysics(),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            Row(
-                              children: [
-                                const Expanded(
-                                  child: Text(
-                                    'Task Filters',
-                                    style: TextStyle(
-                                      fontSize: 20,
-                                      fontWeight: FontWeight.w800,
-                                    ),
-                                  ),
-                                ),
-                                TextButton(
-                                  onPressed: () => refresh(() {
-                                    employee = '';
-                                    status = 'Active';
-                                    type = 'All Types';
-                                    category = 'All Categories';
-                                    job = 'All Jobs';
-                                    date = 'Any';
-                                    sort = 'Newest First';
-                                    period = 'Any time';
-                                  }),
-                                  child: const Text('Reset'),
-                                ),
-                              ],
-                            ),
                             dropdown(
                               'Employee',
                               employee.isEmpty
@@ -830,7 +838,7 @@ class _TasksWorkspaceState extends State<TasksWorkspace> {
     return Column(
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+          padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
           child: Column(
             children: [
               if (widget.scopedJob != null)
@@ -862,35 +870,27 @@ class _TasksWorkspaceState extends State<TasksWorkspace> {
                   ],
                 ),
               ),
-              const SizedBox(height: 10),
+              const SizedBox(height: 6),
               Row(
                 children: [
                   Expanded(
-                    child: TextField(
-                      controller: _search,
+                    child: TapRegion(
                       onTapOutside: (_) =>
                           FocusManager.instance.primaryFocus?.unfocus(),
-                      decoration: InputDecoration(
-                        filled: true,
-                        fillColor: Colors.white,
-                        isDense: true,
-                        contentPadding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 10,
-                        ),
+                      child: SearchBar(
+                        controller: _search,
                         hintText: _general
                             ? 'Search general tasks, jobs, customers...'
                             : 'Search service tasks, jobs, customers...',
-                        prefixIcon: const Icon(Icons.search, size: 21),
-                        suffixIcon: _search.text.isEmpty
-                            ? null
-                            : IconButton(
-                                icon: const Icon(Icons.close, size: 19),
-                                onPressed: _search.clear,
-                              ),
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(22),
-                        ),
+                        leading: const Icon(Icons.search),
+                        trailing: [
+                          if (_search.text.isNotEmpty)
+                            IconButton(
+                              tooltip: 'Clear',
+                              onPressed: _search.clear,
+                              icon: const Icon(Icons.close),
+                            ),
+                        ],
                       ),
                     ),
                   ),

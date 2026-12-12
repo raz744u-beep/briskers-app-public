@@ -318,9 +318,46 @@ void main(){
     await tester.scrollUntilVisible(find.text('Tasks'),-100,scrollable:find.descendant(of:find.byType(HomeScreen),matching:find.byType(Scrollable)).first);
     await click(find.text('Tasks'));
     await until(find.byType(TasksWorkspace));
+    final taskSearch = find.descendant(
+      of: find.byType(TasksWorkspace),
+      matching: find.byType(SearchBar),
+    );
+    expect(taskSearch.hitTestable(), findsOneWidget);
+    await tester.enterText(
+      find.descendant(of: taskSearch, matching: find.byType(TextField)),
+      'diagnostic',
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.descendant(of: taskSearch, matching: find.byIcon(Icons.close)));
+    await tester.pumpAndSettle();
+    expect(tester.widget<SearchBar>(taskSearch).controller!.text, isEmpty);
     await click(find.byKey(const Key('toggle-task-filters')));
     await tester.tap(find.byKey(const ValueKey('Status:Active')));await tester.pumpAndSettle();
     await tester.tap(find.text('All').last);await tester.pumpAndSettle();
+    // A downward gesture over the form must cancel the draft selection.
+    await tester.fling(
+      find.byKey(const ValueKey('Employee:All Employees')),
+      const Offset(0, 340),
+      1400,
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Task Filters'), findsNothing);
+    await click(find.byKey(const Key('toggle-task-filters')));
+    expect(find.byKey(const ValueKey('Status:Active')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('Status:Active')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('All').last);
+    await tester.pumpAndSettle();
+    await click(find.descendant(
+      of: find.byType(BottomSheet),
+      matching: find.byIcon(Icons.close),
+    ));
+    await click(find.byKey(const Key('toggle-task-filters')));
+    expect(find.byKey(const ValueKey('Status:Active')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('Status:Active')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('All').last);
+    await tester.pumpAndSettle();
     await click(find.text('Apply Filters'));
     await until(find.text('Tasks · 2 (All)'));
     expect(find.text('Shared diagnostic labor'),findsOneWidget);

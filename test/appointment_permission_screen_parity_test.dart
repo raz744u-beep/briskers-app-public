@@ -82,12 +82,15 @@ void main() {
     expect(form, isNot(contains('_customerDropdownVersion')));
   });
 
-  test('expenses search has matching elevated pill style', () async {
+  test('expenses search inherits the shared search theme', () async {
     final expenses = await File('lib/screens/expenses_screen.dart').readAsString();
     expect(expenses, contains('SearchBar('));
     expect(expenses, contains("hintText: 'Search transactions…'"));
-    expect(expenses, contains('WidgetStatePropertyAll<double>(3)'));
-    expect(expenses, contains('WidgetStatePropertyAll<Color>('));
+    final search = expenses.split('SearchBar(').last.split('onChanged:').first;
+    expect(search, contains('controller: _searchController'));
+    expect(search, isNot(contains('elevation:')));
+    expect(search, isNot(contains('shadowColor:')));
+    expect(search, isNot(contains('backgroundColor:')));
     expect(expenses, contains("ValueKey('expenses-new-floating')"));
   });
 
