@@ -40,6 +40,26 @@ import 'expenses/expense_entry_style.dart';
 import 'settings/expense_settings_screen.dart';
 import 'settings/offline_recurring_screen.dart';
 
+class ExpensePreviewLine extends StatelessWidget {
+  const ExpensePreviewLine({super.key, required this.notes, required this.category});
+
+  final String notes;
+  final String category;
+
+  @override
+  Widget build(BuildContext context) {
+    final description = notes.trim().replaceAll(RegExp(r'\s+'), ' ');
+    final fallback = description.isEmpty ||
+        description.startsWith('S36 Active Screen, Snap TBL-');
+    return Text(
+      fallback ? category.trim() : description,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: const TextStyle(fontWeight: FontWeight.w600),
+    );
+  }
+}
+
 class ExpensesScreen extends StatefulWidget {
   const ExpensesScreen({
     super.key,
@@ -1141,11 +1161,14 @@ class _ExpensesScreenState extends State<ExpensesScreen>
   }
 
   Future<void> _viewInvoiceReceipt(Map<String, dynamic> row) async {
-    await showModalBottomSheet<void>(
+    final business = widget.businessId;
+    final role = widget.roleCode;
+    final linked = row['document_id']?.toString().trim().isNotEmpty == true;
+    final open = await showModalBottomSheet<bool>(
       context: context,
       showDragHandle: true,
       builder: (context) => SafeArea(
-        child: Padding(
+        child: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -1161,16 +1184,33 @@ class _ExpensesScreenState extends State<ExpensesScreen>
               const SizedBox(height: 12),
               const Text('Payment details and finalization are managed on the invoice.'),
               const SizedBox(height: 12),
-              Align(
-                alignment: Alignment.centerRight,
-                child: TextButton(onPressed: () => Navigator.pop(context),
-                    child: const Text('Close')),
+              Text(InvoicePaymentFeed.syncLabel(row)),
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 12,
+                children: [
+                  OutlinedButton(
+                    style: BriskersDialog.cancelStyle,
+                    onPressed: () => Navigator.pop(context),
+                    child: const Text('Close'),
+                  ),
+                  if (linked)
+                    FilledButton.icon(
+                      onPressed: () => Navigator.pop(context, true),
+                      icon: const Icon(Icons.receipt_long_outlined),
+                      label: const Text('Open invoice'),
+                    ),
+                ],
               ),
             ],
           ),
         ),
       ),
     );
+    if (open == true && linked && mounted &&
+        business == widget.businessId && role == widget.roleCode) {
+      await _openInvoiceReceipt(row);
+    }
   }
 
   Future<void> _loadMore() async {
@@ -2804,7 +2844,16 @@ class _ExpensesScreenState extends State<ExpensesScreen>
                                  : 'No matches in saved records. This device cannot confirm whether older records exist elsewhere.')
                              : 'No transactions in this view.'),
                        ),
-                     )
+                     ),
+                  if (visible.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 6),
+                      child: Text(
+                        tr('longPressForOptions'),
+                        textAlign: TextAlign.end,
+                        style: const TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+                      ),
+                    ),
                     ]),
                   ),
                   SliverPadding(
@@ -2838,15 +2887,11 @@ class _ExpensesScreenState extends State<ExpensesScreen>
                       final remarks =
                           transaction['remarks']?.toString().trim() ?? '';
                       final contextLine = <String>[
+                        if (jobNumber.isNotEmpty) jobNumber,
+                        if (documentNumber.isNotEmpty) 'Invoice #$documentNumber',
                         if (customerName.isNotEmpty) customerName,
-                        if (jobNumber.isNotEmpty || jobTitle.isNotEmpty)
-                          <String>[
-                            if (jobNumber.isNotEmpty) jobNumber,
-                            if (jobTitle.isNotEmpty) jobTitle,
-                          ].join(' — '),
-                        if (documentNumber.isNotEmpty)
-                          'Invoice #$documentNumber',
-                      ].join(' • ');
+                        if (jobTitle.isNotEmpty) jobTitle,
+                      ].join(' · ');
                       final receiptCount =
                           int.tryParse(
                             transaction['receipt_count']?.toString() ?? '',
@@ -2856,6 +2901,103 @@ class _ExpensesScreenState extends State<ExpensesScreen>
                       final directionColor = incomeRow
                           ? const Color(0xFF169B62)
                           : const Color(0xFFC62828);
+                      final recurring = !invoiceReceipt &&
+                          LocalFinancialCache.isRecurringOccurrence(transaction);
+                      final payment = invoiceReceipt
+                          ? InvoicePaymentFeed.paymentLabel(transaction) : '';
+                      final parsedDate = DateTime.tryParse(date);
+                      final dateLabel = parsedDate == null
+                          ? (date.isEmpty ? 'Date unavailable' : date)
+                          : DateFormat.yMMMd().format(parsedDate);
+                      final amount =
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (invoiceReceipt)
+                              Tooltip(
+                                message: InvoicePaymentFeed.syncLabel(transaction),
+                                child: Icon(
+                                  transaction['_receipt_state'] == 'posted'
+                                      ? Icons.cloud_done
+                                      : transaction['_receipt_state'] == 'pending'
+                                          ? Icons.cloud_upload_outlined
+                                          : Icons.cloud_outlined,
+                                  size: 18,
+                                      color: transaction['_receipt_state'] == 'posted'
+                                          ? const Color(0xFF169B62)
+                                          : transaction['_receipt_state'] == 'pending'
+                                              ? const Color(0xFFD56D08)
+                                              : const Color(0xFF667085),
+                                    ),
+                              )
+                            else
+                              Builder(builder: (context) {
+                                final state = transaction['sync_state']
+                                    ?.toString().toLowerCase() ?? '';
+                                final pending = state == 'pending' ||
+                                    state == 'pending_sync' ||
+                                    state == 'queued';
+                                final failed = state == 'error' ||
+                                    state == 'failed' ||
+                                    state == 'conflict';
+                                // Do not infer transaction sync from
+                                // the list switching cache -> server.
+                                // An unreported state stays unknown.
+                                final verifiedId =
+                                    transaction['id']?.toString() ?? '';
+                                final previouslyConfirmed =
+                                    verifiedId.isNotEmpty &&
+                                    _previousServerTransactionProofs[
+                                      verifiedId] ==
+                                    LocalFinancialCache
+                                        .serverTransactionSignature(
+                                          transaction);
+                                final currentConfirmed =
+                                    _serverConfirmedTransactionIds
+                                        .contains(verifiedId);
+                                final synced = state == 'synced' ||
+                                    (!pending && !failed &&
+                                        verifiedId.isNotEmpty &&
+                                        (currentConfirmed ||
+                                            previouslyConfirmed));
+                                return Tooltip(
+                                  message: failed
+                                      ? 'Transaction sync needs attention'
+                                      : pending
+                                          ? 'Transaction awaiting sync'
+                                          : currentConfirmed || state == 'synced'
+                                              ? 'Transaction confirmed in shop database'
+                                              : previouslyConfirmed
+                                                  ? 'Previously confirmed on server; refresh to recheck'
+                                                  : 'Transaction sync not verified',
+                                  child: Icon(
+                                    failed
+                                        ? Icons.cloud_off_outlined
+                                        : pending
+                                            ? Icons.cloud_upload_outlined
+                                            : synced
+                                                ? Icons.cloud_done
+                                                : Icons.cloud_outlined,
+                                    color: failed
+                                        ? const Color(0xFFC62828)
+                                        : synced
+                                            ? const Color(0xFF169B62)
+                                            : const Color(0xFF667085),
+                                    size: 18,
+                                  ),
+                                );
+                              }),
+                            const SizedBox(width: 4),
+                            Text(
+                              '${incomeRow ? '+' : '-'}${_money(WarrantyReceiptReporting.amount(transaction))}',
+                              style: TextStyle(
+                                fontSize: 17.5,
+                                fontWeight: FontWeight.w900,
+                                color: directionColor,
+                              ),
+                            ),
+                          ],
+                        );
 
                       return Card(
                         margin: const EdgeInsets.only(bottom: 8),
@@ -2865,16 +3007,12 @@ class _ExpensesScreenState extends State<ExpensesScreen>
                               ? _openInvoiceReceipt(transaction)
                               : _openTransaction(transaction),
                           onLongPress: invoiceReceipt
-                              ? null
+                              ? () => _viewInvoiceReceipt(transaction)
                               : () => _showTransactionActions(transaction),
                           child: Padding(
                             padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                            child: Row(
                               children: [
-                                Row(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
                                 CircleAvatar(
                                   radius: 16,
                                   backgroundColor: directionColor.withValues(
@@ -2891,236 +3029,103 @@ class _ExpensesScreenState extends State<ExpensesScreen>
                                 const SizedBox(width: 10),
                                 Expanded(
                                   child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
+                                    crossAxisAlignment: CrossAxisAlignment.stretch,
                                     children: [
-                                      Text(
-                                        counterparty,
-                                        maxLines: 2,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: const TextStyle(
-                                          fontSize: 16.5,
-                                          fontWeight: FontWeight.w800,
-                                        ),
-                                      ),
-                                      if (contextLine.isNotEmpty)
-                                        Text(
-                                          contextLine,
-                                          maxLines: 2,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: const TextStyle(
-                                            fontWeight: FontWeight.w600,
-                                          ),
-                                        ),
-                                      if (invoiceReceipt) Text(
-                                        InvoicePaymentFeed.paymentLabel(transaction),
-                                        style: TextStyle(
-                                          color: InvoicePaymentFeed.paymentLabel(transaction) == 'Paid'
-                                              ? const Color(0xFF168A4B)
-                                              : InvoicePaymentFeed.paymentLabel(transaction) == 'Partial'
-                                                ? const Color(0xFFD56D08)
-                                                : const Color(0xFF64748B),
-                                          fontWeight: FontWeight.w800,
-                                        ),
-                                      ),
-                                      if (!invoiceReceipt) ...[
-                                        if (LocalFinancialCache.isRecurringOccurrence(transaction))
-                                          Row(
-                                            mainAxisSize: MainAxisSize.min,
-                                            children: [
-                                              const Icon(Icons.event_repeat_outlined, size: 15),
-                                              const SizedBox(width: 4),
-                                              Flexible(child: Text(tr('recurringTransactionBadge'),
-                                                style: const TextStyle(fontSize: 12.5))),
-                                            ],
-                                          ),
-                                        // Always show the actual saved date,
-                                        // even when imported remarks exist.
-                                        Text(
-                                          date.isEmpty ? 'Date unavailable' : date,
-                                          style: const TextStyle(
-                                            fontWeight: FontWeight.w700,
-                                            fontSize: 12.5,
-                                          ),
-                                        ),
-                                        if (category.isNotEmpty)
-                                          Text(
-                                            category,
+                                      Row(children: [
+                                        Expanded(
+                                          child: Text(counterparty,
                                             maxLines: 1,
                                             overflow: TextOverflow.ellipsis,
-                                          ),
-                                        if (remarks.isNotEmpty &&
-                                            !remarks.startsWith('S36 Active Screen, Snap TBL-'))
-                                          Text(
-                                            remarks,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: TextStyle(
-                                              color: Theme.of(context)
-                                                  .colorScheme.onSurfaceVariant,
+                                            style: const TextStyle(
+                                              fontSize: 16.5, fontWeight: FontWeight.w800,
                                             ),
                                           ),
-                                      ],
+                                        ),
+                                        const SizedBox(width: 4),
+                                        ConstrainedBox(
+                                          constraints: BoxConstraints(
+                                            maxWidth: MediaQuery.sizeOf(context).width * .40,
+                                          ),
+                                          child: FittedBox(
+                                            fit: BoxFit.scaleDown,
+                                            alignment: Alignment.centerRight,
+                                            child: amount,
+                                          ),
+                                        ),
+                                      ]),
+                                      if (invoiceReceipt)
+                                        Text(contextLine, maxLines: 2,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(fontWeight: FontWeight.w600))
+                                      else
+                                        Row(children: [
+                                          Expanded(child: ExpensePreviewLine(
+                                            notes: remarks,
+                                            category: category,
+                                          )),
+                                          const SizedBox(width: 6),
+                                          ConstrainedBox(
+                                            constraints: BoxConstraints(
+                                              maxWidth: MediaQuery.sizeOf(context).width * .32,
+                                            ),
+                                            child: Text(dateLabel,
+                                              textAlign: TextAlign.end,
+                                              style: const TextStyle(fontSize: 12.5),
+                                            ),
+                                          ),
+                                        ]),
+                                      Row(children: [
+                                        if (recurring)
+                                          Tooltip(
+                                            message: tr('recurringTransactionBadge'),
+                                            child: const Icon(Icons.event_repeat_outlined, size: 16),
+                                          ),
+                                        Expanded(
+                                          child: invoiceReceipt
+                                              ? Text(payment, style: TextStyle(
+                                                  color: payment == 'Paid'
+                                                      ? const Color(0xFF168A4B)
+                                                      : payment == 'Partial'
+                                                          ? const Color(0xFFD56D08)
+                                                          : const Color(0xFF64748B),
+                                                  fontWeight: FontWeight.w800,
+                                                ))
+                                              : Text(
+                                                  contextLine.isEmpty && recurring
+                                                      ? tr('recurringTransactionBadge')
+                                                      : contextLine,
+                                                  maxLines: 2,
+                                                  overflow: TextOverflow.ellipsis,
+                                                  style: const TextStyle(fontSize: 13),
+                                                ),
+                                        ),
+                                        if (receiptCount > 0) ...[
+                                          const Icon(Icons.attach_file, size: 16),
+                                          Text('$receiptCount'),
+                                        ],
+                                        const Icon(Icons.chevron_right, size: 20),
+                                      ]),
+                                      if (!invoiceReceipt && (num.tryParse(
+                                                transaction['reporting_processor_fee']
+                                                        ?.toString() ??
+                                                    '',
+                                              ) ??
+                                              0) >
+                                          0)
+                                        Text(
+                                          'Net · fee ${_money(transaction['reporting_processor_fee'])}',
+                                          style: const TextStyle(fontSize: 11),
+                                        ),
+                                      if (!invoiceReceipt && incomeRow &&
+                                          transaction['reporting_status'] !=
+                                              'verified')
+                                        const Text(
+                                          'Gross · fee unverified',
+                                          style: TextStyle(fontSize: 11),
+                                        ),
                                     ],
                                   ),
                                 ),
-                                const SizedBox(width: 8),
-                                Flexible(
-                                  fit: FlexFit.tight,
-                                  child: FittedBox(
-                                    fit: BoxFit.scaleDown,
-                                    alignment: Alignment.topRight,
-                                    child: Column(
-                                      crossAxisAlignment: CrossAxisAlignment.end,
-                                      children: [
-                                        Row(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            if (invoiceReceipt)
-                                              Tooltip(
-                                                message: InvoicePaymentFeed.syncLabel(transaction),
-                                                child: Icon(
-                                                  transaction['_receipt_state'] == 'posted'
-                                                      ? Icons.cloud_done
-                                                      : transaction['_receipt_state'] == 'pending'
-                                                          ? Icons.cloud_upload_outlined
-                                                          : Icons.cloud_outlined,
-                                                  size: 18,
-                                                      color: transaction['_receipt_state'] == 'posted'
-                                                          ? const Color(0xFF169B62)
-                                                          : transaction['_receipt_state'] == 'pending'
-                                                              ? const Color(0xFFD56D08)
-                                                              : const Color(0xFF667085),
-                                                    ),
-                                              )
-                                            else
-                                              Builder(builder: (context) {
-                                                final state = transaction['sync_state']
-                                                    ?.toString().toLowerCase() ?? '';
-                                                final pending = state == 'pending' ||
-                                                    state == 'pending_sync' ||
-                                                    state == 'queued';
-                                                final failed = state == 'error' ||
-                                                    state == 'failed' ||
-                                                    state == 'conflict';
-                                                // Do not infer transaction sync from
-                                                // the list switching cache -> server.
-                                                // An unreported state stays unknown.
-                                                final verifiedId =
-                                                    transaction['id']?.toString() ?? '';
-                                                final previouslyConfirmed =
-                                                    verifiedId.isNotEmpty &&
-                                                    _previousServerTransactionProofs[
-                                                      verifiedId] ==
-                                                    LocalFinancialCache
-                                                        .serverTransactionSignature(
-                                                          transaction);
-                                                final currentConfirmed =
-                                                    _serverConfirmedTransactionIds
-                                                        .contains(verifiedId);
-                                                final synced = state == 'synced' ||
-                                                    (!pending && !failed &&
-                                                        verifiedId.isNotEmpty &&
-                                                        (currentConfirmed ||
-                                                            previouslyConfirmed));
-                                                return Tooltip(
-                                                  message: failed
-                                                      ? 'Transaction sync needs attention'
-                                                      : pending
-                                                          ? 'Transaction awaiting sync'
-                                                          : currentConfirmed || state == 'synced'
-                                                              ? 'Transaction confirmed in shop database'
-                                                              : previouslyConfirmed
-                                                                  ? 'Previously confirmed on server; refresh to recheck'
-                                                                  : 'Transaction sync not verified',
-                                                  child: Icon(
-                                                    failed
-                                                        ? Icons.cloud_off_outlined
-                                                        : pending
-                                                            ? Icons.cloud_upload_outlined
-                                                            : synced
-                                                                ? Icons.cloud_done
-                                                                : Icons.cloud_outlined,
-                                                    color: failed
-                                                        ? const Color(0xFFC62828)
-                                                        : synced
-                                                            ? const Color(0xFF169B62)
-                                                            : const Color(0xFF667085),
-                                                    size: 18,
-                                                  ),
-                                                );
-                                              }),
-                                            const SizedBox(width: 4),
-                                            Text(
-                                              '${incomeRow ? '+' : '-'}${_money(WarrantyReceiptReporting.amount(transaction))}',
-                                              style: TextStyle(
-                                                fontSize: 17.5,
-                                                fontWeight: FontWeight.w900,
-                                                color: directionColor,
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                        if (!invoiceReceipt && (num.tryParse(
-                                                  transaction['reporting_processor_fee']
-                                                          ?.toString() ??
-                                                      '',
-                                                ) ??
-                                                0) >
-                                            0)
-                                          Text(
-                                            'Net · fee ${_money(transaction['reporting_processor_fee'])}',
-                                            style: const TextStyle(fontSize: 11),
-                                          ),
-                                        if (!invoiceReceipt && incomeRow &&
-                                            transaction['reporting_status'] !=
-                                                'verified')
-                                          const Text(
-                                            'Gross · fee unverified',
-                                            style: TextStyle(fontSize: 11),
-                                          ),
-                                        const SizedBox(height: 3),
-                                        Row(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            if (receiptCount > 0) ...[
-                                              Icon(
-                                                Icons.photo_outlined,
-                                                size: 17,
-                                                color: directionColor,
-                                              ),
-                                              const SizedBox(width: 2),
-                                              Text(
-                                                '$receiptCount',
-                                                style: TextStyle(
-                                                  color: directionColor,
-                                                  fontWeight: FontWeight.w700,
-                                                ),
-                                              ),
-                                              const SizedBox(width: 6),
-                                            ],
-                                            const Icon(
-                                              Icons.chevron_right,
-                                              size: 21,
-                                            ),
-                                          ],
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                                  ],
-                                ),
-                                if (!invoiceReceipt) ...[
-                                  const SizedBox(height: 3),
-                                  Align(
-                                    alignment: Alignment.centerRight,
-                                    child: Text(
-                                      tr('longPressForOptions'),
-                                      style: const TextStyle(fontSize: 10.5, color: Color(0xFF64748B)),
-                                    ),
-                                  ),
-                                ],
                               ],
                             ),
                           ),
