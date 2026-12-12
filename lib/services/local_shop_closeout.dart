@@ -1,3 +1,7 @@
+import 'dart:convert';
+
+import 'package:shared_preferences/shared_preferences.dart';
+
 import '../core/briskers_i18n.dart';
 import '../core/document_presentation.dart';
 import '../core/owner_report_models.dart';
@@ -19,6 +23,7 @@ typedef CloseoutLink = ({
 
 typedef CloseoutItem = ({
   String title,
+  String? dismissalId,
   ({String customer, String work})? invoiceInfo,
   String detail,
   CloseoutLink? link,
@@ -27,12 +32,14 @@ typedef CloseoutItem = ({
 
 CloseoutItem _item(
   String title, {
+  String? dismissalId,
   ({String customer, String work})? invoiceInfo,
   String detail = '',
   CloseoutLink? link,
   ({String label, String code})? status,
 }) => (
   title: title,
+  dismissalId: dismissalId,
   invoiceInfo: invoiceInfo,
   detail: detail,
   link: link,
@@ -66,6 +73,29 @@ typedef ShopCloseout = ({
 class LocalShopCloseout {
   LocalShopCloseout(this.reports);
   final LocalOwnerReports reports;
+
+  static String _key(String business, String id) =>
+      'closeout.zeroHours.v1.${jsonEncode([business, id])}';
+
+  static Future<void> setDismissed(
+    String business,
+    String id, {
+    required bool isOwner,
+    required bool dismissed,
+  }) async {
+    if (!isOwner || business.isEmpty || id.isEmpty) {
+      throw StateError('Owner access is required.');
+    }
+    final prefs = await SharedPreferences.getInstance();
+    final key = _key(business, id);
+    final saved = dismissed
+        ? await prefs.setBool(key, true)
+        : await prefs.remove(key);
+    if (!saved) {
+      await prefs.reload();
+      throw StateError('Could not save closeout preference.');
+    }
+  }
 
   Future<ShopCloseout> load(
     String business, {
@@ -196,8 +226,37 @@ class LocalShopCloseout {
               'Payroll rate missing',
         ];
         if (issues.isNotEmpty) {
+          String? dismissalId;
+          // Only a standalone zero-hour warning can be hidden. A changed credit
+          // or assignment must be reviewed again.
+          if (issues.length == 1 &&
+              minutes == 0 &&
+              taskId.isNotEmpty &&
+              row['actual_minutes'] == 0 &&
+              row['paid_minutes'] == 0 &&
+              row['estimated_minutes'] == 0 &&
+              row['recorded_actual_minutes'] == 0 &&
+              row['paid_cents'] == 0 &&
+              row['credit_completed'] == 1) {
+            dismissalId = jsonEncode([
+              jobId,
+              taskId,
+              employeeId,
+              allocationId,
+              row['version'],
+              row['completed_date'],
+              row['source_line_id'],
+            ]);
+            final prefs = await SharedPreferences.getInstance();
+            if (prefs.getBool(_key(business, dismissalId)) == true) continue;
+          }
           laborIssues.add(
-            _item(title, detail: '${issues.join(' · ')}.', link: link),
+            _item(
+              title,
+              dismissalId: dismissalId,
+              detail: '${issues.join(' · ')}.',
+              link: link,
+            ),
           );
           continue;
         }

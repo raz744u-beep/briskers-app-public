@@ -55,8 +55,10 @@ void main() {
         contains('2.00 unpaid hrs · Prior-week carryover'),
       );
       expect(result.invoiceReview.ready.map((row) => row.link?.id), ['paid']);
-      expect(result.invoiceReview.ready.single.invoiceInfo?.work,
-          'Other work on the same invoice · Replace oil filter housing gasket');
+      expect(
+        result.invoiceReview.ready.single.invoiceInfo?.work,
+        'Other work on the same invoice · Replace oil filter housing gasket',
+      );
       final group = result.laborGroups.single;
       expect(group.employeeId, 'mechanic');
       expect(group.name, 'Mac');
@@ -145,6 +147,63 @@ void main() {
           .link,
       isNull,
     );
+  });
+
+  testWidgets('dismiss a zero-hour warning locally and undo at phone width', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(360, 800));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final db = BriskersLocalDatabase(NativeDatabase.memory());
+    final reports = LocalOwnerReports(database: db);
+    await tester.runAsync(() async {
+      await _seedCloseout(db);
+      await db.customStatement(
+        "INSERT INTO regular_payroll_tasks VALUES ('shop','zero','job','zero-line','Diagnosis',0)",
+      );
+      await db.customStatement(
+        "INSERT INTO regular_payroll_portions VALUES ('shop','zero-id','zero','mechanic','Done',0,'2026-11-19')",
+      );
+      await db.customStatement(
+        "INSERT INTO local_mechanic_work_credits_v1 (business_id,allocation_id,job_id,labor_line_id,task_id,employee_id,actual_minutes,rate_cents,completed) VALUES ('shop','zero-id','job','zero-line','zero','mechanic',0,4000,1)",
+      );
+    });
+    Future<void> settle() async {
+      for (var i = 0; i < 40; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 8)),
+        );
+        await tester.pump(const Duration(milliseconds: 15));
+      }
+    }
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ShopCloseoutScreen(
+            businessId: 'shop',
+            isOwner: true,
+            reports: reports,
+            onBackToDashboard: () {},
+          ),
+        ),
+      ),
+    );
+    await settle();
+    final button = find.text('Dismiss');
+    await tester.scrollUntilVisible(button, 150);
+    await tester.pump();
+    expect(button.hitTestable(), findsOneWidget);
+    await tester.tap(button);
+    await settle();
+    expect(button, findsNothing);
+    expect(find.text('Completion date missing.'), findsOneWidget);
+    await tester.tap(find.text('Undo'));
+    await settle();
+    expect(button, findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+    await tester.runAsync(db.close);
   });
 
   testWidgets(

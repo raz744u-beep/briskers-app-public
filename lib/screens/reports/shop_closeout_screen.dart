@@ -105,6 +105,43 @@ class _ShopCloseoutScreenState extends State<ShopCloseoutScreen> {
     _agenda = _load();
   });
 
+  Future<void> _dismiss(String business, String id, {bool undo = false}) async {
+    if (!mounted || !widget.isOwner || widget.businessId != business) return;
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      await LocalShopCloseout.setDismissed(
+        business,
+        id,
+        isOwner: widget.isOwner,
+        dismissed: !undo,
+      );
+      if (!mounted || !widget.isOwner || widget.businessId != business) return;
+      _refresh();
+      if (!undo) {
+        messenger.hideCurrentSnackBar();
+        messenger.showSnackBar(
+          SnackBar(
+            content: const Text(
+              'Warning dismissed on this device. Payroll unchanged.',
+            ),
+            action: SnackBarAction(
+              label: 'Undo',
+              onPressed: () => _dismiss(business, id, undo: true),
+            ),
+          ),
+        );
+      }
+    } catch (_) {
+      if (mounted && widget.businessId == business) {
+        messenger.showSnackBar(
+          const SnackBar(
+            content: Text('Could not update the warning. Try again.'),
+          ),
+        );
+      }
+    }
+  }
+
   Future<void> _open(CloseoutLink link) async {
     if (!widget.isOwner) return;
     await switch (link.destination) {
@@ -262,6 +299,9 @@ class _ShopCloseoutScreenState extends State<ShopCloseoutScreen> {
                 for (final item in items)
                   _CloseoutRow(
                     item: item,
+                    onDismiss: item.dismissalId == null
+                        ? null
+                        : () => _dismiss(widget.businessId, item.dismissalId!),
                     accent: accent,
                     onTap: item.link == null ? null : () => _open(item.link!),
                   ),
@@ -289,6 +329,7 @@ class _ShopCloseoutScreenState extends State<ShopCloseoutScreen> {
                     key: ValueKey('closeout-payroll-${group.employeeId}'),
                     item: (
                       title: group.name,
+                      dismissalId: null,
                       invoiceInfo: null,
                       detail:
                           '${group.tasks.length} ${group.tasks.length == 1 ? 'task' : 'tasks'}'
@@ -466,11 +507,13 @@ class _CloseoutRow extends StatelessWidget {
     required this.item,
     required this.accent,
     required this.onTap,
+    this.onDismiss,
   });
 
   final CloseoutItem item;
   final Color accent;
   final VoidCallback? onTap;
+  final VoidCallback? onDismiss;
 
   @override
   Widget build(BuildContext context) {
@@ -539,6 +582,19 @@ class _CloseoutRow extends StatelessWidget {
                                     color: BriskersColors.secondaryText,
                                     fontSize: 12,
                                   ),
+                                ),
+                              ),
+                            if (onDismiss != null)
+                              Align(
+                                alignment: Alignment.centerRight,
+                                child: TextButton.icon(
+                                  onPressed: onDismiss,
+                                  style: TextButton.styleFrom(
+                                    foregroundColor:
+                                        BriskersColors.customerSave,
+                                  ),
+                                  icon: const Icon(Icons.close, size: 18),
+                                  label: const Text('Dismiss'),
                                 ),
                               ),
                           ],
