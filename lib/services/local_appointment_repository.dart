@@ -36,7 +36,8 @@ class LocalAppointmentRepository {
   }
 
   static const _scheduleProjection = '''
-    SELECT a.*, c.display_name AS linked_customer_name,
+    SELECT a.*, j.status AS linked_job_status,
+           c.display_name AS linked_customer_name,
            v.year AS linked_vehicle_year, v.make AS linked_vehicle_make,
            v.model AS linked_vehicle_model,
            EXISTS (
@@ -50,6 +51,7 @@ class LocalAppointmentRepository {
                AND o.entity_type = 'appointment_edit' AND o.state = 'pending'
            ) AS edit_pending
     FROM local_appointments a
+    LEFT JOIN local_jobs j ON j.business_id = a.business_id AND j.id = a.job_id
     LEFT JOIN local_customers c ON c.business_id = a.business_id
       AND c.id = a.customer_id
     LEFT JOIN local_vehicles v ON v.business_id = a.business_id
@@ -280,6 +282,7 @@ class LocalAppointmentRepository {
       'starts_at': _isoFromDb(row.data['starts_at']),
       'ends_at': _isoFromDb(row.data['ends_at']),
       'status': row.read<String>('status'),
+      'linked_job_status': row.data['linked_job_status'],
       'title': row.read<String>('title'),
       'description': row.readNullable<String>('description'),
       'customer': _nonblank(row.data['customer_name']) ?? row.data['linked_customer_name'],
